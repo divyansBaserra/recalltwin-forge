@@ -498,9 +498,12 @@ export const App: React.FC = () => {
     <div className="rt-shell">
       <div className="rt-header">
         <div>
+          <span className="rt-eyebrow">
+            RecallTwin · Enterprise Quality Twin{state.projectKey ? ` · ${state.projectKey}` : ''}
+          </span>
           <h1 className="rt-title">RecallTwin Quality &amp; Release Governance</h1>
           <p className="rt-subtitle">
-            Cross-Product Lineage, Containment Simulator &amp; Jira Release Gate{state.projectKey ? ` | Project ${state.projectKey}` : ''}
+            Cross-product supplier lineage, containment simulator, and automated Jira CAPA release gates.
           </p>
         </div>
         <div className="rt-actions">
@@ -575,29 +578,44 @@ export const App: React.FC = () => {
       )}
 
       {lots.length === 0 || !blast ? (
-        <div className="rt-card">
-          <h2 style={{ marginTop: 0, fontSize: 16 }}>Initialize Quality Lineage Workspace</h2>
-          <p style={{ fontSize: 13, color: '#44546f', marginBottom: 12 }}>
-            Connect supplier component lots to regulated assemblies, Jira CAPA gates, and Confluence 8D containment records.
+        <div className="rt-card" style={{ padding: 26 }}>
+          <span className="rt-eyebrow" style={{ color: '#0071e3' }}>Workspace Setup</span>
+          <h2 style={{ margin: '2px 0 6px', fontSize: 22, letterSpacing: '-0.025em' }}>
+            Recall intelligence, engineered for regulated teams.
+          </h2>
+          <p style={{ fontSize: 13.5, color: '#6e6e73', margin: '0 0 18px', maxWidth: 680 }}>
+            Connect supplier component batches to downstream regulated assemblies, Jira release clearance gates, Teamwork Graph SMEs, and Confluence 8D containment dossiers.
           </p>
           <div className="rt-onboarding-grid">
-            <div className="rt-card" style={{ background: '#fafbfc' }}>
-              <h3 style={{ marginTop: 0, fontSize: 14 }}>Load MedTech &amp; EV Reference Case Study</h3>
-              <p style={{ fontSize: 12, color: '#44546f' }}>
-                Populates 4 component lots (FDA 21 CFR 820 + ISO 26262), backup supplier capacity curves, burn-in IQC logs, and a linked Jira CAPA issue.
-              </p>
-              <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleSeedDemo()}>
-                Load Reference Case Study
-              </button>
+            <div className="rt-bento-feature">
+              <div>
+                <h3 style={{ margin: '0 0 6px', fontSize: 16, letterSpacing: '-0.015em' }}>
+                  MedTech &amp; EV Reference Case Study
+                </h3>
+                <p style={{ fontSize: 13, color: '#6e6e73', margin: 0 }}>
+                  Explore 4 traceable lots (FDA 21 CFR 820 + ISO 26262), backup supplier capacity curves, IQC burn-in logs, and a linked Jira CAPA issue in seconds.
+                </p>
+              </div>
+              <div>
+                <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleSeedDemo()}>
+                  Load Reference Case Study
+                </button>
+              </div>
             </div>
-            <div className="rt-card" style={{ background: '#fafbfc' }}>
-              <h3 style={{ marginTop: 0, fontSize: 14 }}>Register Custom Component Lot</h3>
-              <p style={{ fontSize: 12, color: '#44546f' }}>
-                Enter your own supplier batch, part number, regulated assembly SLA, and IQC defect notes with optional Jira CAPA creation.
-              </p>
-              <button className="rt-btn" disabled={busy} onClick={() => setShowCreateModal(true)}>
-                + Register Production Lot
-              </button>
+            <div className="rt-bento-feature">
+              <div>
+                <h3 style={{ margin: '0 0 6px', fontSize: 16, letterSpacing: '-0.015em' }}>
+                  Register Production Component Lot
+                </h3>
+                <p style={{ fontSize: 13, color: '#6e6e73', margin: 0 }}>
+                  Add your own supplier batch, part specification, regulated assembly SLA, and IQC defect observations with optional auto-CAPA creation.
+                </p>
+              </div>
+              <div>
+                <button className="rt-btn" disabled={busy} onClick={() => setShowCreateModal(true)}>
+                  + Register Production Lot
+                </button>
+              </div>
             </div>
           </div>
         </div>
