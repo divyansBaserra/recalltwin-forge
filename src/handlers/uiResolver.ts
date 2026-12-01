@@ -15,7 +15,7 @@ import {
   resolveNodeIdByQuery,
   updateLotStatus,
 } from '../storage/repository';
-import { postClearanceComment, publishConfluenceDossier } from '../services/atlassianSync';
+import { assignJiraIssue, postClearanceComment, publishConfluenceDossier } from '../services/atlassianSync';
 import { seedRecallScenario } from '../services/demoSeeder';
 import { createCustomLotAndLineage, CreateLotInput, linkJiraIssueToLot } from '../services/lotService';
 import { fetchTeamworkContext, syncLotsToTeamworkGraph } from '../services/twgService';
@@ -188,6 +188,43 @@ resolver.define('linkIssueToLotAction', async (req: Request<Record<string, unkno
     lotId: payload.lotId ?? '',
     issueKey: payload.issueKey ?? ctxIssueKey ?? '',
   });
+});
+
+resolver.define('assignSmeToIssueAction', async (req: Request<Record<string, unknown>>) => {
+  const { accountId, issueKey: ctxIssueKey } = extractContextIds(req);
+  const actorId = requireUiActor(accountId, 'assignSmeToIssueAction');
+  const payload = (req.payload ?? {}) as {
+    lotId?: string;
+    issueKey?: string;
+    assigneeAccountId?: string;
+    assigneeName?: string;
+    rationale?: string;
+  };
+  const safeLotId = assertSafeId(payload.lotId ?? 'lot-402', 'lotId');
+  const safeIssueKey = assertJiraIssueKey((payload.issueKey ?? ctxIssueKey ?? '').trim().toUpperCase());
+  const safeAssigneeId = assertNonEmptyText(payload.assigneeAccountId, 'assigneeAccountId', 128);
+  const safeAssigneeName = assertNonEmptyText(payload.assigneeName ?? safeAssigneeId, 'assigneeName', 120);
+  const safeRationale = assertNonEmptyText(
+    payload.rationale ?? 'Workload-verified via Teamwork Graph',
+    'rationale',
+    240,
+  );
+
+  const ok = await assignJiraIssue(safeIssueKey, safeAssigneeId);
+  if (!ok) {
+    throw new ValidationError(`Unable to assign ${safeIssueKey}; check Jira Assign Issues permission.`);
+  }
+  await postClearanceComment(
+    safeIssueKey,
+    `[RecallTwin] Containment Lead assigned to ${safeAssigneeName} (${safeRationale}).`,
+  );
+  await recordAuditEvent(
+    safeLotId,
+    actorId,
+    'SME_ASSIGNED',
+    `Assigned ${safeAssigneeName} to ${safeIssueKey} (${safeRationale})`,
+  );
+  return { assigned: true, issueKey: safeIssueKey, assigneeName: safeAssigneeName };
 });
 
 resolver.define('runMcpToolPreview', async (req: Request<Record<string, unknown>>) => {

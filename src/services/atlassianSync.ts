@@ -84,6 +84,17 @@ export async function fetchJiraIssueSummary(
   };
 }
 
+export async function assignJiraIssue(issueKey: string, accountId: string): Promise<boolean> {
+  const safeKey = assertJiraIssueKey(issueKey);
+  const safeAccount = assertNonEmptyText(accountId, 'accountId', 128);
+  const res = await api.asUser().requestJira(route`/rest/api/3/issue/${safeKey}/assignee`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ accountId: safeAccount }),
+  });
+  return res.ok;
+}
+
 export async function postClearanceComment(issueKey: string, commentText: string): Promise<boolean> {
   const safeKey = assertJiraIssueKey(issueKey);
   const safeText = assertNonEmptyText(commentText, 'commentText', 1800);

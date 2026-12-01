@@ -17,6 +17,7 @@ export interface CreateLotFormPayload {
   newAssemblySlaPerDay?: number;
   issueKey?: string;
   autoCreateCapa?: boolean;
+  qaNote?: string;
 }
 
 interface Props {
@@ -28,9 +29,9 @@ interface Props {
 }
 
 export const LotManagerModal: React.FC<Props> = ({ suppliers, assemblies, busy, onClose, onSubmit }) => {
-  const [lotCode, setLotCode] = useState('LOT-2026-715A');
-  const [partNumber, setPartNumber] = useState('VALVE-304');
-  const [partName, setPartName] = useState('Microfluidic Check Valve');
+  const [lotCode, setLotCode] = useState('LOT-2026-W44-B');
+  const [partNumber, setPartNumber] = useState('OFM-3120-C');
+  const [partName, setPartName] = useState('Piezo Differential Flow Manifold');
   const [status, setStatus] = useState<'AT_RISK' | 'QUARANTINED' | 'CLEARED'>('AT_RISK');
   const [unitCount, setUnitCount] = useState('350');
   const [unitCostUsd, setUnitCostUsd] = useState('160');
@@ -47,6 +48,7 @@ export const LotManagerModal: React.FC<Props> = ({ suppliers, assemblies, busy, 
   const [newAssemblySlaPerDay, setNewAssemblySlaPerDay] = useState('14500');
   const [issueKey, setIssueKey] = useState('');
   const [autoCreateCapa, setAutoCreateCapa] = useState(true);
+  const [qaNote, setQaNote] = useState('IQC lot inspection flagged for thermal offset check @ 37C');
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -93,6 +95,7 @@ export const LotManagerModal: React.FC<Props> = ({ suppliers, assemblies, busy, 
       newAssemblySlaPerDay: useNewAssembly ? Number(newAssemblySlaPerDay) || 12000 : undefined,
       issueKey: issueKey.trim() || undefined,
       autoCreateCapa: !issueKey.trim() && autoCreateCapa,
+      qaNote: qaNote.trim() || undefined,
     });
   }
 
@@ -198,6 +201,11 @@ export const LotManagerModal: React.FC<Props> = ({ suppliers, assemblies, busy, 
               </select>
             )}
           </div>
+
+          <label className="rt-field" style={{ gridColumn: '1 / -1' }}>
+            <span>IQC / QA Lab Observation Note (Optional)</span>
+            <input className="rt-input" placeholder="e.g. 9/100 samples drifted >2.5% after burn-in" value={qaNote} onChange={(e) => setQaNote(e.target.value)} maxLength={200} />
+          </label>
 
           <label className="rt-field" style={{ gridColumn: '1 / -1' }}>
             <span>Link Existing Jira CAPA Issue (Optional, e.g. KAN-1)</span>
