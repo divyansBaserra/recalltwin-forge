@@ -166,8 +166,8 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
             {filteredAudit.map((evt) => (
               <tr key={evt.id}>
                 <td>{evt.created_at}</td>
-                <td>{evt.lot_id}</td>
-                <td><strong>{evt.action_type}</strong></td>
+                <td><span className="rt-mono-chip">{evt.lot_id}</span></td>
+                <td><span className="rt-mono-chip">{evt.action_type}</span></td>
                 <td>{evt.detail}</td>
               </tr>
             ))}
