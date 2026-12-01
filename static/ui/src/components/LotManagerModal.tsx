@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Assembly, Supplier } from '../types';
 
 export interface CreateLotFormPayload {
@@ -49,6 +49,16 @@ export const LotManagerModal: React.FC<Props> = ({ suppliers, assemblies, busy, 
   const [autoCreateCapa, setAutoCreateCapa] = useState(true);
   const [localError, setLocalError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const onKeyDown = (evt: KeyboardEvent) => {
+      if (evt.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   async function handleFormSubmit(e: React.FormEvent) {
     e.preventDefault();
     const units = Number(unitCount);
@@ -87,7 +97,15 @@ export const LotManagerModal: React.FC<Props> = ({ suppliers, assemblies, busy, 
   }
 
   return (
-    <div className="rt-modal-backdrop" role="dialog" aria-modal="true" aria-label="Register Component Lot">
+    <div
+      className="rt-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Register Component Lot"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="rt-modal">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
           <h2 style={{ margin: 0, fontSize: 17 }}>Register Component Lot &amp; Lineage</h2>

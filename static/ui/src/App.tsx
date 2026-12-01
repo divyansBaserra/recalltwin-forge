@@ -25,6 +25,7 @@ export const App: React.FC = () => {
   const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
   const [showIssueLinkBox, setShowIssueLinkBox] = useState<boolean>(false);
   const [linkLotId, setLinkLotId] = useState<string>('');
+  const [actionReason, setActionReason] = useState<string>('');
   const [simulation, setSimulation] = useState<SimulationDelta | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('GRAPH');
   const [busy, setBusy] = useState<boolean>(false);
@@ -132,13 +133,15 @@ export const App: React.FC = () => {
   async function handleStatusChange(status: 'QUARANTINED' | 'CLEARED') {
     setBusy(true);
     setErrorMsg(null);
+    const reasonText = actionReason.trim() || `Status set to ${status} via RecallTwin UI`;
     try {
       await invoke('updateLotStatusAction', {
         lotId: selectedLotId,
         status,
-        reason: `Status set to ${status} via RecallTwin UI`,
+        reason: reasonText,
       });
-      setNotice({ text: `Lot ${selectedLotId} updated to ${status}.` });
+      setActionReason('');
+      setNotice({ text: `Lot ${selectedLotId} updated to ${status} (${reasonText}).` });
       await refreshDashboard(selectedLotId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Status update failed.');
@@ -573,6 +576,15 @@ export const App: React.FC = () => {
                         <option key={h} value={h}>Depth: {h} {h === 1 ? 'Hop' : 'Hops'}</option>
                       ))}
                     </select>
+                    <input
+                      className="rt-input"
+                      style={{ width: 220 }}
+                      placeholder="Containment / QA reason (optional)"
+                      aria-label="Containment or QA disposition reason"
+                      maxLength={200}
+                      value={actionReason}
+                      onChange={(e) => setActionReason(e.target.value)}
+                    />
                     <button className="rt-btn rt-btn-danger" disabled={busy} onClick={() => void handleStatusChange('QUARANTINED')}>
                       Quarantine Lot
                     </button>

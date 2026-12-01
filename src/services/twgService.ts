@@ -89,17 +89,26 @@ const USER_LOAD_QUERY = `
   }
 `;
 
+interface TwgGraphPayload {
+  atlassianUserInTeams?: { edges?: Array<{ node?: { id?: string; displayName?: string } }> };
+  atlassianUserAssignedJiraWorkItems?: {
+    edges?: Array<{ node?: { id?: string; key?: string; summary?: string } }>;
+  };
+  atlassianUserGoalsAndProjects?: { edges?: Array<{ node?: { __typename?: string } }> };
+  atlassianTeamMembers?: { edges?: Array<{ node?: { id?: string; accountId?: string; name?: string } }> };
+}
+
 async function queryTwg(
   query: string,
   variables: Record<string, unknown>,
-): Promise<{ data: Record<string, any> | null; note?: string }> {
+): Promise<{ data: TwgGraphPayload | null; note?: string }> {
   try {
     const res = await api.asUser().requestTeamworkGraph(query, variables);
     if (!res.ok) {
       console.warn('[RecallTwin] TWG query returned non-OK status', { status: res.status });
       return { data: null, note: `Teamwork Graph HTTP ${res.status}; using Jira user fallback.` };
     }
-    const json = (await res.json()) as { data?: Record<string, any>; errors?: Array<{ message?: string }> };
+    const json = (await res.json()) as { data?: TwgGraphPayload; errors?: Array<{ message?: string }> };
     if (!json.data) {
       const msg = json.errors?.[0]?.message ?? 'empty data';
       console.warn('[RecallTwin] TWG query returned no data', { msg });
@@ -164,7 +173,7 @@ async function fetchFallbackJiraCandidates(projectKey?: string): Promise<SmeCand
 
 export async function fetchTeamworkContext(
   accountId: string,
-  cloudId: string,
+  _cloudId: string,
   projectKey?: string,
 ): Promise<TwgContextSnapshot> {
   const userAri = `ari:cloud:identity::user/${accountId}`;
@@ -233,7 +242,7 @@ export async function fetchTeamworkContext(
     assignedWorkItemsCount: data.atlassianUserAssignedJiraWorkItems?.edges?.length ?? 0,
     rankedSmes: rankUnloadedSme(finalCandidates),
     connectorConnected: Boolean(activeConnection),
-    lastSyncSummary: lastSyncSummary ?? (cloudId ? null : null),
+    lastSyncSummary,
     diagnosticNote:
       candidates.length === 0
         ? 'Teamwork Graph query succeeded (0 Atlassian Teams configured yet; SMEs supplemented from Jira project).'
