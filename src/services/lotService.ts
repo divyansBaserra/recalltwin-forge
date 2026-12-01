@@ -281,3 +281,32 @@ export async function spawnEightDActionPlan(params: {
   );
   return { lotCode: lot.lotCode, createdKeys };
 }
+
+export async function recordPublishedDossierArtifact(params: {
+  lotId: string;
+  actorAccountId: string;
+  pageId: string;
+  pageTitle: string;
+  pageUrl: string;
+  sourceNote?: string;
+}): Promise<void> {
+  await ensureSchema();
+  const safeLotId = assertSafeId(params.lotId, 'lotId');
+  const artId = `art-conf-${assertSafeId(params.pageId, 'pageId')}`;
+  await upsertArtifact({
+    id: artId,
+    kind: 'CONFLUENCE_SOP',
+    externalKey: `8D-${params.pageId}`,
+    title: params.pageTitle.slice(0, 140),
+    ownerAccountId: params.actorAccountId,
+    status: 'APPROVED',
+    url: params.pageUrl,
+  });
+  await upsertEdge({ sourceId: safeLotId, targetId: artId, relation: 'GOVERNED_BY_SOP' });
+  await recordAuditEvent(
+    safeLotId,
+    params.actorAccountId,
+    'DOSSIER_PUBLISHED',
+    `Published ${params.pageTitle}${params.sourceNote ? ` ${params.sourceNote}` : ''}`,
+  );
+}

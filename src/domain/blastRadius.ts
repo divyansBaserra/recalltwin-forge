@@ -314,3 +314,14 @@ export function findSiblingExposedLots(
   }
   return siblings;
 }
+
+export function matchLotMentionInText(text: string, lots: ComponentLot[]): ComponentLot | null {
+  const upper = text.trim().toUpperCase();
+  if (!upper) return null;
+  for (const lot of lots.slice(0, MAX_VISITED_NODES)) {
+    if (upper.includes(lot.lotCode.toUpperCase()) || upper.includes(lot.partNumber.toUpperCase())) {
+      return lot;
+    }
+  }
+  return null;
+}

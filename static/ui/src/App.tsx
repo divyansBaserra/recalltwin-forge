@@ -59,8 +59,11 @@ export const App: React.FC = () => {
           setSelectedLotId(nextRoot);
         }
       }
-      if (!linkLotId && data.dataset.lots[0]?.id) {
-        setLinkLotId(data.dataset.lots[0].id);
+      if (!linkLotId) {
+        const preferredLotId = data.suggestedLotId ?? data.dataset.lots[0]?.id;
+        if (preferredLotId) {
+          setLinkLotId(preferredLotId);
+        }
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load RecallTwin data.');
@@ -482,6 +485,11 @@ export const App: React.FC = () => {
               <strong>Link {state.issueKey} to Component Lot</strong>
               <span className="rt-badge rt-badge-AT_RISK">UNLINKED ISSUE</span>
             </div>
+            {state.suggestedLotCode ? (
+              <div className="rt-banner rt-banner-info" style={{ marginBottom: 10 }}>
+                Auto-detected {state.suggestedLotCode} reference in {state.issueKey} summary.
+              </div>
+            ) : null}
             <p style={{ fontSize: 12, color: '#5e6c84', margin: '0 0 10px' }}>
               Associate {state.issueKey} with a component lot to enforce automated release clearance checks.
             </p>

@@ -1,5 +1,5 @@
 import Resolver, { Request } from '@forge/resolver';
-import { computeBlastRadius, simulateMitigation } from '../domain/blastRadius';
+import { computeBlastRadius, matchLotMentionInText, simulateMitigation } from '../domain/blastRadius';
 import {
   assertJiraIssueKey,
   assertLotStatus,
@@ -17,6 +17,7 @@ import {
 } from '../storage/repository';
 import {
   assignJiraIssue,
+  fetchJiraIssueSummary,
   postClearanceComment,
   publishConfluenceDossier,
   scanProjectJiraIssues,
@@ -26,6 +27,7 @@ import {
   createCustomLotAndLineage,
   CreateLotInput,
   linkJiraIssueToLot,
+  recordPublishedDossierArtifact,
   spawnEightDActionPlan,
 } from '../services/lotService';
 import { fetchTeamworkContext, syncLotsToTeamworkGraph } from '../services/twgService';
@@ -70,11 +72,27 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
   const initialDataset = await loadGraphDataset('lot-402');
 
   const issueResolvedId = issueKey ? await resolveNodeIdByQuery(issueKey) : null;
+  let suggestedLotId: string | undefined;
+  let suggestedLotCode: string | undefined;
+  if (issueKey && !issueResolvedId && initialDataset.lots.length > 0) {
+    try {
+      const summaryRow = await fetchJiraIssueSummary(issueKey);
+      const matchedLot = summaryRow ? matchLotMentionInText(summaryRow.summary, initialDataset.lots) : null;
+      if (matchedLot) {
+        suggestedLotId = matchedLot.id;
+        suggestedLotCode = matchedLot.lotCode;
+      }
+    } catch {
+      // Non-fatal: manual lot selection remains available in the issue panel.
+    }
+  }
   let rootId: string | null = null;
   if (payload.selectedRootId) {
     rootId = await resolveNodeIdByQuery(payload.selectedRootId);
   } else if (issueResolvedId) {
     rootId = issueResolvedId;
+  } else if (suggestedLotId) {
+    rootId = suggestedLotId;
   }
   if (!rootId && initialDataset.lots[0]?.id) {
     rootId = initialDataset.lots[0].id;
@@ -94,6 +112,8 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
     projectKey,
     issueKey,
     issueLinked: Boolean(issueResolvedId),
+    suggestedLotId,
+    suggestedLotCode,
     dataset: initialDataset,
     blast,
     auditEvents,
@@ -155,7 +175,13 @@ resolver.define('publishDossierAction', async (req: Request<Record<string, unkno
   const blast = computeBlastRadius(dataset);
   const result = await publishConfluenceDossier(lot, blast, payload.spaceKey);
   if (result.published && result.page) {
-    await recordAuditEvent(lot.id, actorId, 'DOSSIER_PUBLISHED', `Published ${result.page.title}`);
+    await recordPublishedDossierArtifact({
+      lotId: lot.id,
+      actorAccountId: actorId,
+      pageId: result.page.id,
+      pageTitle: result.page.title,
+      pageUrl: result.page.url,
+    });
   }
   return result;
 });
