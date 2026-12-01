@@ -18,8 +18,8 @@ When a component lot, supplier batch, or firmware version fails in regulated man
 ## Judge Quick-Start
 1. Install RecallTwin onto your Jira Cloud site (and optionally Confluence for 8D Dossier auto-publishing).
 2. Open any Jira project -> **RecallTwin Command Center** in the left sidebar.
-3. Click **Seed MedTech & EV Recall Scenario** for an instant populated scenario, OR click **+ Register Lot** to register custom suppliers, component lots, regulated assemblies, and Jira issue links.
-4. Explore the interactive **Blast-Radius Map** (click any node to highlight its lineage and inspect metrics), track **8D CAPA Containment Progress**, run the deterministic **What-If Simulator**, inspect **Teamwork Graph & SMEs**, or execute live MCP tools in **MCP Tools & Audit Trail**.
+3. Click **Load Reference Case Study** for an instant populated scenario, OR click **+ Register Lot** to register custom suppliers, component lots, regulated assemblies, IQC QA notes, and Jira issue links.
+4. Explore the interactive **Blast-Radius Map** (click any node to highlight its lineage and inspect metrics), track **8D CAPA Containment Progress**, run the deterministic **What-If Simulator**, assign the top unloaded SME directly to your Jira CAPA issue in **Teamwork Graph & SMEs**, or execute live MCP tools in **MCP Tools & Audit Trail**.
 5. Open any Jira issue to use the **RecallTwin Lot Clearance** panel: link any issue to a component lot (`Link Lot to {ISSUE-KEY}`), enforce release clearance holds, or publish a Confluence 8D CAPA Dossier with direct navigation.
 6. *(Optional for TWG Connector push)* In **Atlassian Administration -> Apps -> Connected apps -> RecallTwin -> Connections**, click **Connect** (no external OAuth required), then click **Sync Lots to Teamwork Graph**.
 
