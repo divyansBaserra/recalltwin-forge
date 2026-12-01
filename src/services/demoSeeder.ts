@@ -8,7 +8,7 @@ import {
   upsertSupplier,
 } from '../storage/repository';
 import { ensureSchema } from '../storage/schema';
-import { createCapaJiraIssue } from './atlassianSync';
+import { createCapaJiraIssue, scanProjectJiraIssues } from './atlassianSync';
 import { syncLotsToTeamworkGraph } from './twgService';
 
 const DEMO_SUPPLIERS: Supplier[] = [
@@ -169,14 +169,20 @@ export async function seedRecallScenario(params: {
 
   let createdIssueKey: string | null = params.issueKey ?? null;
   if (!createdIssueKey && params.projectKey) {
-    const created = await createCapaJiraIssue(
-      params.projectKey,
-      '[CAPA-8D] LOT-2026-402B Optical Flow Zero-Offset Drift in ICU Monitors',
-      'IQC & burn-in test flagged 14/125 optical flow sensors (Apex MicroFab GmbH, batch 2026-W41, fw-4.2.1) exceeding +3.4% drift at 37C (AQL 0.65% breach). Lot LOT-2026-402B placed under QUARANTINED hold pending MRB disposition and Nordic Precision AB qualification.',
-      params.actorAccountId,
-    );
-    if (created) {
-      createdIssueKey = created.key;
+    const existingIssues = await scanProjectJiraIssues(params.projectKey, DEMO_LOTS);
+    const matchingExisting = existingIssues.find((i) => i.matchedLotCode === 'LOT-2026-402B');
+    if (matchingExisting) {
+      createdIssueKey = matchingExisting.key;
+    } else {
+      const created = await createCapaJiraIssue(
+        params.projectKey,
+        '[CAPA-8D] LOT-2026-402B Optical Flow Zero-Offset Drift in ICU Monitors',
+        'IQC & burn-in test flagged 14/125 optical flow sensors (Apex MicroFab GmbH, batch 2026-W41, fw-4.2.1) exceeding +3.4% drift at 37C (AQL 0.65% breach). Lot LOT-2026-402B placed under QUARANTINED hold pending MRB disposition and Nordic Precision AB qualification.',
+        params.actorAccountId,
+      );
+      if (created) {
+        createdIssueKey = created.key;
+      }
     }
   }
 

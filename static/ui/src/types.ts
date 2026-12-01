@@ -48,6 +48,8 @@ export interface DashboardState {
   projectKey?: string;
   issueKey?: string;
   issueLinked?: boolean;
+  suggestedLotId?: string;
+  suggestedLotCode?: string;
   dataset: BlastRadiusInput;
   blast: BlastRadiusResult | null;
   auditEvents: AuditEventRow[];

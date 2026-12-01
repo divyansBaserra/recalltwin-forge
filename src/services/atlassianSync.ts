@@ -217,7 +217,8 @@ export async function publishConfluenceDossier(
       return { published: false, fallbackMarkdown };
     }
 
-    const title = `8D CAPA Dossier - ${lot.lotCode} (${new Date().toISOString().slice(0, 10)})`;
+    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const title = `8D CAPA Dossier - ${lot.lotCode} (${stamp}Z)`;
     const createRes = await api.asUser().requestConfluence(route`/wiki/api/v2/pages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

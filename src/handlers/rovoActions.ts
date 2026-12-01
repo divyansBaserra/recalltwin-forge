@@ -1,4 +1,4 @@
-import { computeBlastRadius, simulateMitigation } from '../domain/blastRadius';
+import { computeBlastRadius, matchLotMentionInText, simulateMitigation } from '../domain/blastRadius';
 import {
   assertJiraIssueKey,
   assertLotStatus,
@@ -8,11 +8,15 @@ import {
 } from '../domain/validation';
 import {
   loadGraphDataset,
-  recordAuditEvent,
   resolveNodeIdByQuery,
   updateLotStatus,
 } from '../storage/repository';
-import { postClearanceComment, publishConfluenceDossier } from '../services/atlassianSync';
+import {
+  fetchJiraIssueSummary,
+  postClearanceComment,
+  publishConfluenceDossier,
+} from '../services/atlassianSync';
+import { recordPublishedDossierArtifact } from '../services/lotService';
 import { fetchTeamworkContext, syncLotsToTeamworkGraph } from '../services/twgService';
 
 interface ActionPayload {
@@ -99,10 +103,36 @@ export async function checkLotClearanceAction(payload: ActionPayload): Promise<A
     const issueKey = assertJiraIssueKey(rawKey);
     const resolvedId = await resolveNodeIdByQuery(issueKey);
     if (!resolvedId) {
+      const baseline = await loadGraphDataset('lot-402');
+      let summaryRow: { key: string; summary: string; status: string; url: string } | null = null;
+      try {
+        summaryRow = await fetchJiraIssueSummary(issueKey);
+      } catch {
+        summaryRow = null;
+      }
+      const suggestedLot = summaryRow ? matchLotMentionInText(summaryRow.summary, baseline.lots) : null;
+      if (suggestedLot) {
+        const blocked = suggestedLot.status === 'QUARANTINED';
+        return {
+          success: true,
+          message: `Unlinked issue ${issueKey} references ${suggestedLot.lotCode} (${suggestedLot.status}) in its Jira summary. Link it via RecallTwin Issue Panel before release.`,
+          data: {
+            issueKey,
+            cleared: !blocked,
+            linked: false,
+            suggestedLot: {
+              id: suggestedLot.id,
+              lotCode: suggestedLot.lotCode,
+              status: suggestedLot.status,
+            },
+            blockedLots: blocked ? [suggestedLot] : [],
+          },
+        };
+      }
       return {
         success: true,
         message: `Issue ${issueKey} has no linked component lots in RecallTwin; default status CLEARED.`,
-        data: { issueKey, cleared: true, blockedLots: [] },
+        data: { issueKey, cleared: true, linked: false, blockedLots: [] },
       };
     }
     const dataset = await loadGraphDataset(resolvedId);
@@ -190,7 +220,14 @@ export async function publishCapaDossierAction(payload: ActionPayload): Promise<
     const blast = computeBlastRadius(dataset);
     const result = await publishConfluenceDossier(lot, blast, spaceKey);
     if (result.published && result.page) {
-      await recordAuditEvent(lot.id, actorId, 'DOSSIER_PUBLISHED', `Published ${result.page.title} via Rovo`);
+      await recordPublishedDossierArtifact({
+        lotId: lot.id,
+        actorAccountId: actorId,
+        pageId: result.page.id,
+        pageTitle: result.page.title,
+        pageUrl: result.page.url,
+        sourceNote: 'via Rovo',
+      });
     }
     return {
       success: true,
