@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeBlastRadius, rankUnloadedSme, simulateMitigation } from '../src/domain/blastRadius';
+import { computeBlastRadius, findSiblingExposedLots, rankUnloadedSme, simulateMitigation } from '../src/domain/blastRadius';
 import { assertJiraIssueKey, assertLotStatus, ValidationError } from '../src/domain/validation';
 import { BlastRadiusInput } from '../src/domain/types';
 
@@ -109,4 +109,24 @@ test('computeBlastRadius respects maxHops = 1 and single-source ripple penalty',
   });
   assert.equal(simNoBackup.capacityCoveragePct, 0);
   assert.equal(simNoBackup.backupSupplierName, undefined);
+
+  const delayed14 = simulateMitigation(backupRes, SAMPLE_INPUT.lots, SAMPLE_INPUT.suppliers, {
+    scenario: 'DELAYED_RECALL',
+    targetLotId: 'lot-402',
+    delayDays: 14,
+  });
+  const delayed7 = simulateMitigation(backupRes, SAMPLE_INPUT.lots, SAMPLE_INPUT.suppliers, {
+    scenario: 'DELAYED_RECALL',
+    targetLotId: 'lot-402',
+    delayDays: 7,
+  });
+  assert.ok(delayed14.simulatedExposureUsd > delayed7.simulatedExposureUsd);
+
+  const siblings = findSiblingExposedLots(SAMPLE_INPUT.lots[0], [
+    ...SAMPLE_INPUT.lots,
+    { ...SAMPLE_INPUT.lots[0], id: 'lot-sib-fw', lotCode: 'LOT-FW', supplierId: 'sup-2', firmwareVersion: 'fw-1', status: 'AT_RISK' },
+    { ...SAMPLE_INPUT.lots[0], id: 'lot-sib-sup', lotCode: 'LOT-SUP', supplierId: 'sup-1', status: 'CLEARED' },
+  ]);
+  assert.equal(siblings.length, 1);
+  assert.equal(siblings[0].matchReason, 'SHARED_SUPPLIER');
 });

@@ -3,6 +3,8 @@ import { SimulationDelta } from '../types';
 
 interface Props {
   targetLotId: string;
+  delayDays: number;
+  onDelayDaysChange: (days: number) => void;
   simulation: SimulationDelta | null;
   comparisons: SimulationDelta[];
   busy: boolean;
@@ -12,20 +14,49 @@ interface Props {
 const SCENARIO_LABELS: Record<SimulationDelta['scenario'], string> = {
   REROUTE_BACKUP: 'Backup Supplier Reroute',
   QUARANTINE_NOW: 'Immediate Quarantine Hold',
-  DELAYED_RECALL: '7-Day Delayed Action',
+  DELAYED_RECALL: 'Delayed Containment Window',
 };
 
-export const SimulationPanel: React.FC<Props> = ({ targetLotId, simulation, comparisons, busy, onSimulate }) => {
+export const SimulationPanel: React.FC<Props> = ({
+  targetLotId,
+  delayDays,
+  onDelayDaysChange,
+  simulation,
+  comparisons,
+  busy,
+  onSimulate,
+}) => {
   const maxExposure = Math.max(1, ...comparisons.map((c) => Math.max(c.baselineExposureUsd, c.simulatedExposureUsd)));
 
   return (
-    <div style={{ display: 'grid', gap: 12 }}>
+    <div style={{ display: 'grid', gap: 14 }}>
       <div className="rt-card">
-        <h3 style={{ marginTop: 0 }}>What-If Containment &amp; Supplier Reroute Simulator</h3>
-        <p style={{ fontSize: 13, color: '#5e6c84' }}>
-          Instant client-side SLA, capacity coverage, and NCR disposition modeling for lot <strong>{targetLotId}</strong> ($0 cloud compute).
-        </p>
-        <div className="rt-actions" style={{ marginBottom: 14 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <h3 style={{ margin: 0 }}>What-If Containment &amp; Supplier Reroute Simulator</h3>
+            <p className="rt-subtitle">
+              Real-time client-side SLA compounding, capacity coverage, and NCR disposition modeling for{' '}
+              <span className="rt-mono-chip">{targetLotId}</span> ($0 cloud compute).
+            </p>
+          </div>
+          <div style={{ minWidth: 240, background: '#f5f5f7', padding: '10px 14px', borderRadius: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 600 }}>
+              <span>Delayed Containment Window</span>
+              <span className="rt-mono-chip">{delayDays} {delayDays === 1 ? 'day' : 'days'}</span>
+            </div>
+            <input
+              type="range"
+              min={1}
+              max={30}
+              value={delayDays}
+              aria-label="Delayed containment days"
+              style={{ width: '100%', marginTop: 6, accentColor: '#0071e3' }}
+              onChange={(e) => onDelayDaysChange(Number(e.target.value))}
+            />
+          </div>
+        </div>
+
+        <div className="rt-actions" style={{ marginTop: 14, marginBottom: 14 }}>
           <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => onSimulate('REROUTE_BACKUP')}>
             Focus: Backup Supplier Reroute
           </button>
@@ -33,7 +64,7 @@ export const SimulationPanel: React.FC<Props> = ({ targetLotId, simulation, comp
             Focus: Immediate Quarantine
           </button>
           <button className="rt-btn rt-btn-danger" disabled={busy} onClick={() => onSimulate('DELAYED_RECALL')}>
-            Focus: 7-Day Delayed Action
+            Focus: {delayDays}-Day Delayed Action
           </button>
         </div>
 
@@ -87,11 +118,13 @@ export const SimulationPanel: React.FC<Props> = ({ targetLotId, simulation, comp
                       ? 'linear-gradient(90deg, #5ac8fa, #0071e3)'
                       : 'linear-gradient(90deg, #ff9500, #ff3b30)';
                 const isOptimal = row.scenario === 'REROUTE_BACKUP' && positive;
+                const label =
+                  row.scenario === 'DELAYED_RECALL' ? `${delayDays}-Day Delayed Containment` : SCENARIO_LABELS[row.scenario];
                 return (
                   <tr key={row.scenario}>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <strong>{SCENARIO_LABELS[row.scenario]}</strong>
+                        <strong>{label}</strong>
                         {isOptimal && <span className="rt-badge rt-badge-CLEARED">Optimal</span>}
                       </div>
                       <div style={{ marginTop: 6, background: '#ececef', borderRadius: 999, height: 10, width: 210, overflow: 'hidden' }}>

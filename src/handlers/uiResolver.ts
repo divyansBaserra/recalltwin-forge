@@ -15,9 +15,19 @@ import {
   resolveNodeIdByQuery,
   updateLotStatus,
 } from '../storage/repository';
-import { assignJiraIssue, postClearanceComment, publishConfluenceDossier } from '../services/atlassianSync';
+import {
+  assignJiraIssue,
+  postClearanceComment,
+  publishConfluenceDossier,
+  scanProjectJiraIssues,
+} from '../services/atlassianSync';
 import { seedRecallScenario } from '../services/demoSeeder';
-import { createCustomLotAndLineage, CreateLotInput, linkJiraIssueToLot } from '../services/lotService';
+import {
+  createCustomLotAndLineage,
+  CreateLotInput,
+  linkJiraIssueToLot,
+  spawnEightDActionPlan,
+} from '../services/lotService';
 import { fetchTeamworkContext, syncLotsToTeamworkGraph } from '../services/twgService';
 import {
   checkLotClearanceAction,
@@ -225,6 +235,35 @@ resolver.define('assignSmeToIssueAction', async (req: Request<Record<string, unk
     `Assigned ${safeAssigneeName} to ${safeIssueKey} (${safeRationale})`,
   );
   return { assigned: true, issueKey: safeIssueKey, assigneeName: safeAssigneeName };
+});
+
+resolver.define('scanProjectIssuesAction', async (req: Request<Record<string, unknown>>) => {
+  const { accountId, projectKey } = extractContextIds(req);
+  requireUiActor(accountId, 'scanProjectIssuesAction');
+  const payload = (req.payload ?? {}) as { projectKey?: string };
+  const targetProject = payload.projectKey ?? projectKey ?? '';
+  if (!targetProject) {
+    throw new ValidationError('projectKey is required to scan Jira issues');
+  }
+  const dataset = await loadGraphDataset('lot-402');
+  const issues = await scanProjectJiraIssues(targetProject, dataset.lots);
+  return { projectKey: targetProject, issues };
+});
+
+resolver.define('spawnEightDPlanAction', async (req: Request<Record<string, unknown>>) => {
+  const { accountId, projectKey } = extractContextIds(req);
+  const actorId = requireUiActor(accountId, 'spawnEightDPlanAction');
+  const payload = (req.payload ?? {}) as { lotId?: string; projectKey?: string; assigneeAccountId?: string };
+  const targetProject = payload.projectKey ?? projectKey ?? '';
+  if (!targetProject) {
+    throw new ValidationError('projectKey is required to spawn 8D Jira tasks');
+  }
+  return spawnEightDActionPlan({
+    actorAccountId: actorId,
+    projectKey: targetProject,
+    lotId: payload.lotId ?? 'lot-402',
+    assigneeAccountId: payload.assigneeAccountId,
+  });
 });
 
 resolver.define('runMcpToolPreview', async (req: Request<Record<string, unknown>>) => {
