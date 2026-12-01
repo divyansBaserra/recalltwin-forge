@@ -171,8 +171,8 @@ export async function seedRecallScenario(params: {
   if (!createdIssueKey && params.projectKey) {
     const created = await createCapaJiraIssue(
       params.projectKey,
-      '[RecallTwin CAPA] Optical Flow Sensor Drift in LOT-2026-402B',
-      'Automated RecallTwin scenario: LOT-2026-402B (Apex MicroFab GmbH) flagged QUARANTINED under FDA 21 CFR 820 for CardioPulse ICU Monitor Gen4.',
+      '[CAPA-8D] LOT-2026-402B Optical Flow Zero-Offset Drift in ICU Monitors',
+      'IQC & burn-in test flagged 14/125 optical flow sensors (Apex MicroFab GmbH, batch 2026-W41, fw-4.2.1) exceeding +3.4% drift at 37C (AQL 0.65% breach). Lot LOT-2026-402B placed under QUARANTINED hold pending MRB disposition and Nordic Precision AB qualification.',
       params.actorAccountId,
     );
     if (created) {
@@ -185,7 +185,7 @@ export async function seedRecallScenario(params: {
     id: `art-jira-${jiraKey}`,
     kind: 'JIRA_ISSUE',
     externalKey: jiraKey,
-    title: 'Field Drift CAPA - LOT-2026-402B Containment',
+    title: 'CAPA-8D: LOT-2026-402B Sensor Drift Containment',
     ownerAccountId: params.actorAccountId,
     status: 'IN_PROGRESS',
     url: createdIssueKey ? `/browse/${createdIssueKey}` : undefined,
@@ -197,10 +197,16 @@ export async function seedRecallScenario(params: {
   });
 
   await recordAuditEvent(
+    'lot-409',
+    params.actorAccountId,
+    'IQC_WATCH_ALERT',
+    'Same wafer foundry line as lot-402; 280 units held for 48h thermal drift verification',
+  );
+  await recordAuditEvent(
     'lot-402',
     params.actorAccountId,
-    'SCENARIO_SEEDED',
-    `Seeded MedTech & EV lineage scenario linked to ${jiraKey}`,
+    'QUARANTINE_HOLD_INITIATED',
+    `14/125 failed burn-in @ 37C (+3.4% offset); containment CAPA linked to ${jiraKey}`,
   );
 
   const syncResult = await syncLotsToTeamworkGraph(DEMO_LOTS);

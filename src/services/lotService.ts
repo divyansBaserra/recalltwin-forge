@@ -42,6 +42,7 @@ export interface CreateLotInput {
   newAssemblySlaPerDay?: number;
   issueKey?: string;
   autoCreateCapa?: boolean;
+  qaNote?: string;
 }
 
 function slugId(prefix: string, raw: string): string {
@@ -201,7 +202,13 @@ export async function createCustomLotAndLineage(input: CreateLotInput): Promise<
     }
   }
 
-  await recordAuditEvent(lotId, input.actorAccountId, 'LOT_REGISTERED', `Registered ${lotCode} (${partName}) [${status}]`);
+  const noteSuffix = input.qaNote?.trim() ? ` | QA Note: ${input.qaNote.trim().slice(0, 200)}` : '';
+  await recordAuditEvent(
+    lotId,
+    input.actorAccountId,
+    'LOT_REGISTERED',
+    `Registered ${lotCode} (${partName}) [${status}]${noteSuffix}`,
+  );
   const sync = await syncLotsToTeamworkGraph([lot]);
   return { lot, linkedIssueKey, twgSyncMessage: sync.message };
 }

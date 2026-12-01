@@ -280,6 +280,34 @@ export const App: React.FC = () => {
     }
   }
 
+  async function handleAssignSme(
+    accountId: string,
+    displayName: string,
+    rationale: string,
+    targetIssueKey: string,
+  ) {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = (await invoke('assignSmeToIssueAction', {
+        lotId: selectedLotId,
+        issueKey: targetIssueKey,
+        assigneeAccountId: accountId,
+        assigneeName: displayName,
+        rationale,
+      })) as { issueKey: string; assigneeName: string };
+      setNotice({
+        text: `Assigned ${res.assigneeName} as Containment Lead on ${res.issueKey}.`,
+        linkUrl: `/browse/${res.issueKey}`,
+        linkLabel: `Open ${res.issueKey}`,
+      });
+      await refreshDashboard(selectedLotId);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to assign SME.');
+      setBusy(false);
+    }
+  }
+
   function renderNodeInspector(node: GraphNodeView) {
     if (!state) return null;
     const isLotNode = state.dataset.lots.some((l) => l.id === node.id);
@@ -335,7 +363,11 @@ export const App: React.FC = () => {
             </button>
           </div>
         ) : (
-          <div>Loading RecallTwin...</div>
+          <div className="rt-skeleton-box" aria-label="Loading RecallTwin workspace">
+            <div className="rt-skeleton-line" style={{ width: '38%', height: 22 }} />
+            <div className="rt-skeleton-line" style={{ width: '62%' }} />
+            <div className="rt-skeleton-line" style={{ width: '100%', height: 84 }} />
+          </div>
         )}
       </div>
     );
@@ -349,6 +381,10 @@ export const App: React.FC = () => {
   const hasDossierEvent = state.auditEvents.some(
     (e) => e.lot_id === selectedLotId && e.action_type.includes('DOSSIER'),
   );
+  const topSme = state.twg.rankedSmes[0];
+  const linkedJiraIssues = state.dataset.artifacts
+    .filter((a) => a.kind === 'JIRA_ISSUE')
+    .map((a) => ({ externalKey: a.externalKey, title: a.title }));
 
   if (moduleKey === 'recalltwin-issue-panel') {
     const blocked = blast?.affectedLots.some((l) => l.status === 'QUARANTINED') ?? false;
@@ -368,8 +404,8 @@ export const App: React.FC = () => {
         {lots.length === 0 ? (
           <div className="rt-empty">
             <p>No component lot lineage seeded yet for this workspace.</p>
-            <button className="rt-btn rt-btn-primary" disabled={busy} onClick={handleSeedDemo}>
-              Seed Recall Scenario for Issue
+            <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleSeedDemo()}>
+              Load Reference Case Study
             </button>
           </div>
         ) : !state.issueLinked && state.issueKey ? (
@@ -422,6 +458,17 @@ export const App: React.FC = () => {
               <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handlePublishDossier()}>
                 Publish 8D Dossier
               </button>
+              {topSme && state.issueKey && (
+                <button
+                  className="rt-btn"
+                  disabled={busy}
+                  onClick={() =>
+                    void handleAssignSme(topSme.accountId, topSme.displayName, topSme.rationale, state.issueKey!)
+                  }
+                >
+                  Assign Lead ({topSme.displayName})
+                </button>
+              )}
               {state.issueKey && (
                 <button className="rt-btn" type="button" onClick={() => setShowIssueLinkBox(!showIssueLinkBox)}>
                   {showIssueLinkBox ? 'Hide Lot Linker' : 'Link Another Lot'}
@@ -450,9 +497,9 @@ export const App: React.FC = () => {
     <div className="rt-shell">
       <div className="rt-header">
         <div>
-          <h1 className="rt-title">RecallTwin Command Center</h1>
+          <h1 className="rt-title">RecallTwin Quality &amp; Release Governance</h1>
           <p className="rt-subtitle">
-            Component Lineage, Recall Blast-Radius Simulator &amp; CAPA Clearance (TWG + Rovo + MCP)
+            Cross-Product Lineage, Containment Simulator &amp; Jira Release Gate{state.projectKey ? ` | Project ${state.projectKey}` : ''}
           </p>
         </div>
         <div className="rt-actions">
@@ -499,7 +546,7 @@ export const App: React.FC = () => {
             + Register Lot
           </button>
           <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleSeedDemo()}>
-            Seed MedTech &amp; EV Scenario
+            Load Reference Case Study
           </button>
         </div>
       </div>
@@ -527,11 +574,31 @@ export const App: React.FC = () => {
       )}
 
       {lots.length === 0 || !blast ? (
-        <div className="rt-empty">
-          <h3>No Component Lineage Data Yet</h3>
-          <p style={{ fontSize: 13, color: '#5e6c84' }}>
-            Click <strong>Seed MedTech &amp; EV Scenario</strong> or <strong>+ Register Lot</strong> above to start tracing suppliers, assemblies, and Jira CAPA clearance.
+        <div className="rt-card">
+          <h2 style={{ marginTop: 0, fontSize: 16 }}>Initialize Quality Lineage Workspace</h2>
+          <p style={{ fontSize: 13, color: '#44546f', marginBottom: 12 }}>
+            Connect supplier component lots to regulated assemblies, Jira CAPA gates, and Confluence 8D containment records.
           </p>
+          <div className="rt-onboarding-grid">
+            <div className="rt-card" style={{ background: '#fafbfc' }}>
+              <h3 style={{ marginTop: 0, fontSize: 14 }}>Load MedTech &amp; EV Reference Case Study</h3>
+              <p style={{ fontSize: 12, color: '#44546f' }}>
+                Populates 4 component lots (FDA 21 CFR 820 + ISO 26262), backup supplier capacity curves, burn-in IQC logs, and a linked Jira CAPA issue.
+              </p>
+              <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleSeedDemo()}>
+                Load Reference Case Study
+              </button>
+            </div>
+            <div className="rt-card" style={{ background: '#fafbfc' }}>
+              <h3 style={{ marginTop: 0, fontSize: 14 }}>Register Custom Component Lot</h3>
+              <p style={{ fontSize: 12, color: '#44546f' }}>
+                Enter your own supplier batch, part number, regulated assembly SLA, and IQC defect notes with optional Jira CAPA creation.
+              </p>
+              <button className="rt-btn" disabled={busy} onClick={() => setShowCreateModal(true)}>
+                + Register Production Lot
+              </button>
+            </div>
+          </div>
         </div>
       ) : (
         <>
@@ -711,7 +778,15 @@ export const App: React.FC = () => {
           )}
 
           {activeTab === 'TWG' && (
-            <TwgContextPanel twg={state.twg} busy={busy} onSyncConnector={handleSyncConnector} />
+            <TwgContextPanel
+              twg={state.twg}
+              linkedIssues={linkedJiraIssues}
+              busy={busy}
+              onSyncConnector={handleSyncConnector}
+              onAssignSme={(accountId, displayName, rationale, targetKey) =>
+                void handleAssignSme(accountId, displayName, rationale, targetKey)
+              }
+            />
           )}
 
           {activeTab === 'AUDIT' && (
