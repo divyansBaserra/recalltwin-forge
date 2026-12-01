@@ -4,6 +4,8 @@ import { ExposureCurvePoint, FmeaTelemetry } from '../types';
 interface Props {
   points: ExposureCurvePoint[];
   delayDays: number;
+  scopePct: number;
+  breakevenDelayDay: number;
   fmea: FmeaTelemetry;
 }
 
@@ -28,7 +30,13 @@ function interpolateMetric(
   return last[key];
 }
 
-export const PrecisionExposureChart: React.FC<Props> = ({ points, delayDays, fmea }) => {
+export const PrecisionExposureChart: React.FC<Props> = ({
+  points,
+  delayDays,
+  scopePct,
+  breakevenDelayDay,
+  fmea,
+}) => {
   if (points.length < 2) return null;
 
   const width = 640;
@@ -64,7 +72,7 @@ export const PrecisionExposureChart: React.FC<Props> = ({ points, delayDays, fme
         <div>
           <strong style={{ fontSize: 13.5 }}>Weibull Field-Escape Trajectory (0-30 Days)</strong>
           <div style={{ fontSize: 11.5, color: '#6e6e73' }}>
-            At Day {delayDays}: Delay exposure ${delayedAtDay.toLocaleString()} vs. Backup Reroute ${rerouteAtDay.toLocaleString()}
+            At Day {delayDays} ({scopePct}% scope): Delay exposure ${delayedAtDay.toLocaleString()} vs. Backup Reroute ${rerouteAtDay.toLocaleString()} · Escalation Crossover: Day {breakevenDelayDay}
           </div>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 11.5 }}>

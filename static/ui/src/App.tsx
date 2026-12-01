@@ -36,6 +36,7 @@ export const App: React.FC = () => {
   const [linkLotId, setLinkLotId] = useState<string>('');
   const [actionReason, setActionReason] = useState<string>('');
   const [delayDays, setDelayDays] = useState<number>(7);
+  const [scopePct, setScopePct] = useState<number>(100);
   const [simulation, setSimulation] = useState<SimulationDelta | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('GRAPH');
   const [busy, setBusy] = useState<boolean>(false);
@@ -198,9 +199,10 @@ export const App: React.FC = () => {
         scenario,
         targetLotId: selectedLotId,
         delayDays,
+        containmentScopePct: scopePct,
       }),
     );
-  }, [state, localBlast, selectedLotId, delayDays]);
+  }, [state, localBlast, selectedLotId, delayDays, scopePct]);
 
   const telemetry = useMemo(() => {
     if (!state || !localBlast) return null;
@@ -215,8 +217,9 @@ export const App: React.FC = () => {
     return computePrecisionRecallTelemetry(activeLot, state.dataset, localBlast, {
       hasDossierEvent: hasDossier,
       hasAssignedSme: hasOwner,
+      containmentScopePct: scopePct,
     });
-  }, [state, localBlast, selectedLotId]);
+  }, [state, localBlast, selectedLotId, scopePct]);
 
   const siblingExposed = telemetry?.siblingCorrelations ?? [];
   const unquarantinedSiblingIds = siblingExposed
@@ -331,11 +334,72 @@ export const App: React.FC = () => {
           scenario,
           targetLotId: selectedLotId,
           delayDays,
+          containmentScopePct: scopePct,
         }),
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Simulation failed.');
     }
+  }
+
+  function renderGapFixButton(gate: string) {
+    if (gate === 'D1') {
+      const targetIssueKey = linkedJiraIssues[0]?.externalKey ?? state?.issueKey;
+      if (topSme && targetIssueKey) {
+        return (
+          <button
+            className="rt-link-btn"
+            type="button"
+            disabled={busy}
+            onClick={() => void handleAssignSme(topSme.accountId, topSme.displayName, topSme.rationale, targetIssueKey)}
+          >
+            Assign {topSme.displayName} to {targetIssueKey}
+          </button>
+        );
+      }
+      return (
+        <button className="rt-link-btn" type="button" onClick={() => setActiveTab('TWG')}>
+          Open SME Routing
+        </button>
+      );
+    }
+    if (gate === 'D2') {
+      return state?.projectKey ? (
+        <button className="rt-link-btn" type="button" disabled={busy} onClick={() => void handleSpawnEightDPlan()}>
+          Spawn 8D Tasks ({state.projectKey})
+        </button>
+      ) : (
+        <button className="rt-link-btn" type="button" onClick={() => setActiveTab('MATRIX')}>
+          Link Jira Issue
+        </button>
+      );
+    }
+    if (gate === 'D3') {
+      return (
+        <button className="rt-link-btn" type="button" disabled={busy} onClick={() => void handleStatusChange('QUARANTINED')}>
+          Apply Quarantine Hold
+        </button>
+      );
+    }
+    if (gate === 'D4-D8') {
+      return (
+        <button className="rt-link-btn" type="button" disabled={busy} onClick={() => void handlePublishDossier()}>
+          Publish 8D Dossier
+        </button>
+      );
+    }
+    return (
+      <button
+        className="rt-link-btn"
+        type="button"
+        onClick={() => {
+          handleSimulate('REROUTE_BACKUP');
+          setActiveTab('SIMULATOR');
+        }}
+      >
+        Model Backup Reroute
+      </button>
+    );
   }
 
   async function handlePublishDossier() {
@@ -573,6 +637,15 @@ export const App: React.FC = () => {
                 <div className="rt-prop-val">${blast.estimatedRecallCostUsd.toLocaleString()}</div>
               </div>
             </div>
+            {telemetry && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                <span className="rt-mono-chip">
+                  FMEA RPN: {telemetry.fmea.rpn} (S{telemetry.fmea.severityScore}·O{telemetry.fmea.occurrenceScore}·D{telemetry.fmea.detectionScore})
+                </span>
+                <span className="rt-mono-chip">Buffer: {telemetry.fmea.bufferHours}h</span>
+                <span className="rt-mono-chip">SPOF: {telemetry.fmea.spofRiskPct}%</span>
+              </div>
+            )}
             {blast.affectedAssemblies.length > 0 && (
               <p style={{ fontSize: 12, color: '#6e6e73', margin: '0 0 10px' }}>
                 <strong>Affected Assemblies:</strong>{' '}
@@ -897,6 +970,9 @@ export const App: React.FC = () => {
                     <button className="rt-btn" type="button" onClick={() => handleExportReport('json')}>
                       Export JSON
                     </button>
+                    <button className="rt-btn" type="button" onClick={() => window.print()}>
+                      Print 8D Brief
+                    </button>
                   </div>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, fontSize: 11.5, color: '#6e6e73', marginBottom: 10, alignItems: 'center' }}>
@@ -1009,7 +1085,10 @@ export const App: React.FC = () => {
                         </span>
                       </div>
                       {!item.passed && (
-                        <div style={{ fontSize: 11.5, color: '#6e6e73', marginTop: 4 }}>{item.remediation}</div>
+                        <div style={{ marginTop: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 11.5, color: '#6e6e73' }}>{item.remediation}</span>
+                          {renderGapFixButton(item.gate)}
+                        </div>
                       )}
                     </div>
                   ))}
@@ -1105,6 +1184,21 @@ export const App: React.FC = () => {
                       scenario: simulation.scenario,
                       targetLotId: selectedLotId,
                       delayDays: days,
+                      containmentScopePct: scopePct,
+                    }),
+                  );
+                }
+              }}
+              scopePct={scopePct}
+              onScopePctChange={(pct) => {
+                setScopePct(pct);
+                if (simulation) {
+                  setSimulation(
+                    simulateMitigation(localBlast, state.dataset.lots, state.dataset.suppliers, {
+                      scenario: simulation.scenario,
+                      targetLotId: selectedLotId,
+                      delayDays,
+                      containmentScopePct: pct,
                     }),
                   );
                 }

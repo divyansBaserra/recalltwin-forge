@@ -98,6 +98,7 @@ test('buildDossierStorageHtml escapes HTML/XSS payloads in Confluence storage ou
       capacityShortfallUnits: 0,
     },
     exposureCurve: [],
+    breakevenDelayDay: 3,
     readinessPct: 80,
     readinessItems: [],
     siblingCorrelations: [],

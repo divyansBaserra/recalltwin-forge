@@ -165,4 +165,17 @@ test('computePrecisionRecallTelemetry derives bounded FMEA RPN, Weibull curve, a
   assert.equal(noBackupTelemetry.fmea.hasQualifiedBackup, false);
   assert.equal(noBackupTelemetry.fmea.spofRiskPct, 96);
   assert.ok(noBackupTelemetry.readinessPct < 100);
+  assert.ok(telemetry.breakevenDelayDay >= 0 && telemetry.breakevenDelayDay <= 30);
+
+  const partialScope = simulateMitigation(blast, augmented.lots, augmented.suppliers, {
+    scenario: 'REROUTE_BACKUP',
+    targetLotId: 'lot-402',
+    containmentScopePct: 25,
+  });
+  const fullScope = simulateMitigation(blast, augmented.lots, augmented.suppliers, {
+    scenario: 'REROUTE_BACKUP',
+    targetLotId: 'lot-402',
+    containmentScopePct: 100,
+  });
+  assert.ok(partialScope.simulatedExposureUsd < fullScope.simulatedExposureUsd);
 });

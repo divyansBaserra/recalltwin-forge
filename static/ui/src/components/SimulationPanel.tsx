@@ -6,6 +6,8 @@ interface Props {
   targetLotId: string;
   delayDays: number;
   onDelayDaysChange: (days: number) => void;
+  scopePct: number;
+  onScopePctChange: (pct: number) => void;
   simulation: SimulationDelta | null;
   comparisons: SimulationDelta[];
   telemetry?: PrecisionRecallTelemetry | null;
@@ -23,6 +25,8 @@ export const SimulationPanel: React.FC<Props> = ({
   targetLotId,
   delayDays,
   onDelayDaysChange,
+  scopePct,
+  onScopePctChange,
   simulation,
   comparisons,
   telemetry,
@@ -38,24 +42,42 @@ export const SimulationPanel: React.FC<Props> = ({
           <div>
             <h3 style={{ margin: 0 }}>What-If Containment &amp; Supplier Reroute Simulator</h3>
             <p className="rt-subtitle">
-              Real-time client-side SLA compounding, capacity coverage, and NCR disposition modeling for{' '}
+              2-axis SLA compounding, inline SPC containment scope, and NCR disposition modeling for{' '}
               <span className="rt-mono-chip">{targetLotId}</span> ($0 cloud compute).
             </p>
           </div>
-          <div style={{ minWidth: 240, background: '#f5f5f7', padding: '10px 14px', borderRadius: 12 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 600 }}>
-              <span>Delayed Containment Window</span>
-              <span className="rt-mono-chip">{delayDays} {delayDays === 1 ? 'day' : 'days'}</span>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ minWidth: 210, background: '#f5f5f7', padding: '10px 14px', borderRadius: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 600 }}>
+                <span>Delay Window</span>
+                <span className="rt-mono-chip">{delayDays} {delayDays === 1 ? 'day' : 'days'}</span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={30}
+                value={delayDays}
+                aria-label="Delayed containment days"
+                style={{ width: '100%', marginTop: 6, accentColor: '#0071e3' }}
+                onChange={(e) => onDelayDaysChange(Number(e.target.value))}
+              />
             </div>
-            <input
-              type="range"
-              min={1}
-              max={30}
-              value={delayDays}
-              aria-label="Delayed containment days"
-              style={{ width: '100%', marginTop: 6, accentColor: '#0071e3' }}
-              onChange={(e) => onDelayDaysChange(Number(e.target.value))}
-            />
+            <div style={{ minWidth: 210, background: '#f5f5f7', padding: '10px 14px', borderRadius: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 600 }}>
+                <span>Containment Scope</span>
+                <span className="rt-mono-chip">{scopePct}% batch</span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                step={5}
+                value={scopePct}
+                aria-label="Batch containment scope percentage"
+                style={{ width: '100%', marginTop: 6, accentColor: '#248a3d' }}
+                onChange={(e) => onScopePctChange(Number(e.target.value))}
+              />
+            </div>
           </div>
         </div>
 
@@ -99,6 +121,8 @@ export const SimulationPanel: React.FC<Props> = ({
           <PrecisionExposureChart
             points={telemetry.exposureCurve}
             delayDays={delayDays}
+            scopePct={scopePct}
+            breakevenDelayDay={telemetry.breakevenDelayDay}
             fmea={telemetry.fmea}
           />
         )}
