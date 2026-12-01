@@ -130,3 +130,39 @@ test('computeBlastRadius respects maxHops = 1 and single-source ripple penalty',
   assert.equal(siblings.length, 1);
   assert.equal(siblings[0].matchReason, 'SHARED_SUPPLIER');
 });
+
+test('computePrecisionRecallTelemetry derives bounded FMEA RPN, Weibull curve, and readiness gates', () => {
+  const { computePrecisionRecallTelemetry } = require('../src/domain/reliabilityEngine');
+  const blast = computeBlastRadius(SAMPLE_INPUT);
+  const augmented = {
+    ...SAMPLE_INPUT,
+    lots: [
+      { ...SAMPLE_INPUT.lots[0], firmwareVersion: 'fw-2.1' },
+      { ...SAMPLE_INPUT.lots[0], id: 'lot-sib', lotCode: 'LOT-2026-409A', firmwareVersion: 'fw-2.1', status: 'AT_RISK' as const },
+    ],
+  };
+  const telemetry = computePrecisionRecallTelemetry(augmented.lots[0], augmented, blast, {
+    hasDossierEvent: true,
+    hasAssignedSme: true,
+  });
+
+  assert.equal(telemetry.fmea.severityScore, 10);
+  assert.ok(telemetry.fmea.rpn >= 40 && telemetry.fmea.rpn <= 1000);
+  assert.ok(telemetry.fmea.bufferHours >= 6 && telemetry.fmea.bufferHours <= 360);
+  assert.equal(telemetry.exposureCurve.length, 6);
+  assert.ok(telemetry.exposureCurve[5].delayedUsd > telemetry.exposureCurve[0].delayedUsd);
+  assert.ok(telemetry.exposureCurve[5].rerouteUsd < telemetry.exposureCurve[5].delayedUsd);
+  assert.equal(telemetry.readinessPct, 100);
+  assert.equal(telemetry.siblingCorrelations.length, 1);
+  assert.ok(telemetry.siblingCorrelations[0].contaminationProbabilityPct >= 80);
+
+  const singleSourceSuppliers = [{ ...SAMPLE_INPUT.suppliers[0], backupSupplierId: undefined }];
+  const noBackupTelemetry = computePrecisionRecallTelemetry(
+    augmented.lots[0],
+    { ...augmented, suppliers: singleSourceSuppliers },
+    blast,
+  );
+  assert.equal(noBackupTelemetry.fmea.hasQualifiedBackup, false);
+  assert.equal(noBackupTelemetry.fmea.spofRiskPct, 96);
+  assert.ok(noBackupTelemetry.readinessPct < 100);
+});

@@ -1,5 +1,6 @@
 import React from 'react';
-import { SimulationDelta } from '../types';
+import { PrecisionRecallTelemetry, SimulationDelta } from '../types';
+import { PrecisionExposureChart } from './PrecisionExposureChart';
 
 interface Props {
   targetLotId: string;
@@ -7,6 +8,7 @@ interface Props {
   onDelayDaysChange: (days: number) => void;
   simulation: SimulationDelta | null;
   comparisons: SimulationDelta[];
+  telemetry?: PrecisionRecallTelemetry | null;
   busy: boolean;
   onSimulate: (scenario: 'QUARANTINE_NOW' | 'REROUTE_BACKUP' | 'DELAYED_RECALL') => void;
 }
@@ -23,6 +25,7 @@ export const SimulationPanel: React.FC<Props> = ({
   onDelayDaysChange,
   simulation,
   comparisons,
+  telemetry,
   busy,
   onSimulate,
 }) => {
@@ -91,6 +94,13 @@ export const SimulationPanel: React.FC<Props> = ({
               {simulation.summary}
             </div>
           </>
+        )}
+        {telemetry && (
+          <PrecisionExposureChart
+            points={telemetry.exposureCurve}
+            delayDays={delayDays}
+            fmea={telemetry.fmea}
+          />
         )}
       </div>
 

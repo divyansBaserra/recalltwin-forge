@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { invoke, NavigationTarget, router, view } from '@forge/bridge';
-import { computeBlastRadius, findSiblingExposedLots, simulateMitigation } from '../../../src/domain/blastRadius';
+import { computeBlastRadius, simulateMitigation } from '../../../src/domain/blastRadius';
+import { computePrecisionRecallTelemetry } from '../../../src/domain/reliabilityEngine';
 import { BlastGraphCanvas } from './components/BlastGraphCanvas';
 import { GuidedPlaybookBar } from './components/GuidedPlaybookBar';
 import { CreateLotFormPayload, LotManagerModal } from './components/LotManagerModal';
@@ -201,11 +202,45 @@ export const App: React.FC = () => {
     );
   }, [state, localBlast, selectedLotId, delayDays]);
 
-  const siblingExposed = useMemo(() => {
-    if (!state) return [];
+  const telemetry = useMemo(() => {
+    if (!state || !localBlast) return null;
     const activeLot = state.dataset.lots.find((l) => l.id === selectedLotId);
-    return activeLot ? findSiblingExposedLots(activeLot, state.dataset.lots) : [];
-  }, [state, selectedLotId]);
+    if (!activeLot) return null;
+    const hasDossier = state.auditEvents.some(
+      (e) => e.lot_id === selectedLotId && e.action_type.includes('DOSSIER'),
+    );
+    const hasOwner =
+      state.dataset.artifacts.some((a) => a.kind === 'JIRA_ISSUE' && Boolean(a.ownerAccountId || a.ownerName)) ||
+      state.auditEvents.some((e) => e.lot_id === selectedLotId && e.action_type === 'SME_ASSIGNED');
+    return computePrecisionRecallTelemetry(activeLot, state.dataset, localBlast, {
+      hasDossierEvent: hasDossier,
+      hasAssignedSme: hasOwner,
+    });
+  }, [state, localBlast, selectedLotId]);
+
+  const siblingExposed = telemetry?.siblingCorrelations ?? [];
+  const unquarantinedSiblingIds = siblingExposed
+    .filter((s) => s.status !== 'QUARANTINED')
+    .map((s) => s.lotId);
+
+  async function handleCascadeHold() {
+    if (unquarantinedSiblingIds.length === 0) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = (await invoke('cascadeHoldLotsAction', {
+        lotIds: unquarantinedSiblingIds,
+        reason: `Cascade containment hold correlated with ${currentLot?.lotCode ?? selectedLotId}`,
+      })) as { quarantinedCount: number; lotCodes: string[] };
+      setNotice({
+        text: `Cascade hold applied to ${res.quarantinedCount} correlated sibling lot(s): ${res.lotCodes.join(', ')}.`,
+      });
+      await refreshDashboard(selectedLotId);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Cascade containment hold failed.');
+      setBusy(false);
+    }
+  }
 
   async function handleLinkIssueFromScanner(lotId: string, targetIssueKey: string) {
     setBusy(true);
@@ -252,7 +287,7 @@ export const App: React.FC = () => {
     if (!localBlast || !currentLot) return;
     const isJson = format === 'json';
     const content = isJson
-      ? JSON.stringify({ lot: currentLot, blast: localBlast, scenarios: scenarioComparisons }, null, 2)
+      ? JSON.stringify({ lot: currentLot, blast: localBlast, telemetry, scenarios: scenarioComparisons }, null, 2)
       : [
           `# RecallTwin 8D CAPA Audit Report: ${currentLot.lotCode}`,
           `Generated: ${new Date().toISOString()}`,
@@ -261,6 +296,11 @@ export const App: React.FC = () => {
           `- **Status:** ${currentLot.status} | **AIAG-VDA AP:** ${localBlast.actionPriority} | **FDA Class:** ${localBlast.fdaRecallClass}`,
           `- **Risk Score:** ${localBlast.containmentRiskScore}/100 | **Ripple Index:** ${localBlast.rippleIndex}`,
           `- **Units at Risk:** ${localBlast.unitsAtRisk} | **Est. Exposure:** $${localBlast.estimatedRecallCostUsd.toLocaleString()}`,
+          ...(telemetry
+            ? [
+                `- **FMEA S/O/D RPN:** ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore} x O${telemetry.fmea.occurrenceScore} x D${telemetry.fmea.detectionScore}) | **SPOF Risk:** ${telemetry.fmea.spofRiskPct}% | **Line Buffer:** ${telemetry.fmea.bufferHours} hrs | **8D Readiness:** ${telemetry.readinessPct}%`,
+              ]
+            : []),
           '',
           '## Affected Regulated Assemblies',
           ...localBlast.affectedAssemblies.map(
@@ -905,7 +945,21 @@ export const App: React.FC = () => {
 
               <div className="rt-card">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
-                  <h3 style={{ margin: 0, fontSize: 15 }}>8D CAPA Containment Progress (FDA 21 CFR 820.100)</h3>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: 15 }}>8D CAPA Containment Progress (FDA 21 CFR 820.100)</h3>
+                    {telemetry && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6, fontSize: 11.5 }}>
+                        <span className="rt-mono-chip">
+                          FMEA RPN: {telemetry.fmea.rpn} (S{telemetry.fmea.severityScore}·O{telemetry.fmea.occurrenceScore}·D{telemetry.fmea.detectionScore})
+                        </span>
+                        <span className="rt-mono-chip">SPOF Risk: {telemetry.fmea.spofRiskPct}%</span>
+                        <span className="rt-mono-chip">Line Buffer: {telemetry.fmea.bufferHours}h</span>
+                        <span className={`rt-badge ${telemetry.readinessPct >= 80 ? 'rt-badge-CLEARED' : 'rt-badge-AT_RISK'}`}>
+                          Audit Readiness: {telemetry.readinessPct}%
+                        </span>
+                      </div>
+                    )}
+                  </div>
                   {state.projectKey && (
                     <button className="rt-btn rt-btn-primary" type="button" disabled={busy} onClick={() => void handleSpawnEightDPlan()}>
                       Spawn 8D Jira Tasks ({state.projectKey})
@@ -913,39 +967,70 @@ export const App: React.FC = () => {
                   )}
                 </div>
                 {siblingExposed.length > 0 && (
-                  <div className="rt-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                  <div className="rt-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
                     <span>
                       <strong>Cross-Lot Ripple Watch:</strong>{' '}
-                      {siblingExposed.map((s) => `${s.lot.lotCode} (${s.matchReason === 'SHARED_FIRMWARE' ? 'Shared Firmware' : 'Same Foundry'})`).join(', ')}
+                      {siblingExposed
+                        .map((s) => `${s.lotCode} (${s.contaminationProbabilityPct}% match · ${s.sharedSignals.join(' + ')})`)
+                        .join(' | ')}
                     </span>
-                    <button
-                      className="rt-link-btn"
-                      type="button"
-                      onClick={() => {
-                        setSelectedLotId(siblingExposed[0].lot.id);
-                        setSelectedNodeId(siblingExposed[0].lot.id);
-                        setSimulation(null);
-                      }}
-                    >
-                      Inspect {siblingExposed[0].lot.lotCode}
-                    </button>
+                    <div className="rt-actions">
+                      <button
+                        className="rt-link-btn"
+                        type="button"
+                        onClick={() => {
+                          setSelectedLotId(siblingExposed[0].lotId);
+                          setSelectedNodeId(siblingExposed[0].lotId);
+                          setSimulation(null);
+                        }}
+                      >
+                        Inspect {siblingExposed[0].lotCode}
+                      </button>
+                      {unquarantinedSiblingIds.length > 0 && (
+                        <button
+                          className="rt-btn rt-btn-danger"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleCascadeHold()}
+                        >
+                          Cascade Hold ({unquarantinedSiblingIds.length})
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
                 <div className="rt-capa-steps">
-                  <div className="rt-capa-step">
-                    <strong>D1 Team Routing:</strong>{' '}
-                    {state.twg.rankedSmes[0] ? `Ready (${state.twg.rankedSmes[0].displayName})` : 'Pending SME'}
-                  </div>
-                  <div className="rt-capa-step">
-                    <strong>D2 Blast Traced:</strong> {blast.affectedAssemblies.length} assemblies, {blast.unitsAtRisk} units
-                  </div>
-                  <div className="rt-capa-step">
-                    <strong>D3 Quarantine Gate:</strong>{' '}
-                    {currentLot?.status === 'QUARANTINED' ? 'HOLD ACTIVE (BLOCKED)' : currentLot?.status}
-                  </div>
-                  <div className="rt-capa-step">
-                    <strong>D4-D8 Confluence Dossier:</strong> {hasDossierEvent ? 'Published' : 'Ready to Publish'}
-                  </div>
+                  {(telemetry?.readinessItems ?? []).map((item) => (
+                    <div key={item.gate} className="rt-capa-step">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                        <strong>{item.gate}: {item.label}</strong>
+                        <span className={`rt-badge ${item.passed ? 'rt-badge-CLEARED' : 'rt-badge-AT_RISK'}`}>
+                          {item.passed ? 'VERIFIED' : 'GAP'}
+                        </span>
+                      </div>
+                      {!item.passed && (
+                        <div style={{ fontSize: 11.5, color: '#6e6e73', marginTop: 4 }}>{item.remediation}</div>
+                      )}
+                    </div>
+                  ))}
+                  {!telemetry && (
+                    <>
+                      <div className="rt-capa-step">
+                        <strong>D1 Team Routing:</strong>{' '}
+                        {state.twg.rankedSmes[0] ? `Ready (${state.twg.rankedSmes[0].displayName})` : 'Pending SME'}
+                      </div>
+                      <div className="rt-capa-step">
+                        <strong>D2 Blast Traced:</strong> {blast.affectedAssemblies.length} assemblies, {blast.unitsAtRisk} units
+                      </div>
+                      <div className="rt-capa-step">
+                        <strong>D3 Quarantine Gate:</strong>{' '}
+                        {currentLot?.status === 'QUARANTINED' ? 'HOLD ACTIVE (BLOCKED)' : currentLot?.status}
+                      </div>
+                      <div className="rt-capa-step">
+                        <strong>D4-D8 Confluence Dossier:</strong> {hasDossierEvent ? 'Published' : 'Ready to Publish'}
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -1026,6 +1111,7 @@ export const App: React.FC = () => {
               }}
               simulation={simulation}
               comparisons={scenarioComparisons}
+              telemetry={telemetry}
               busy={busy}
               onSimulate={handleSimulate}
             />

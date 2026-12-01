@@ -132,3 +132,51 @@ export interface RankedSme extends SmeCandidate {
   suitabilityScore: number;
   rationale: string;
 }
+
+export interface FmeaTelemetry {
+  severityScore: number;
+  occurrenceScore: number;
+  detectionScore: number;
+  rpn: number;
+  spofRiskPct: number;
+  hasQualifiedBackup: boolean;
+  bufferHours: number;
+  capacityShortfallUnits: number;
+}
+
+export interface ExposureCurvePoint {
+  day: number;
+  rerouteUsd: number;
+  quarantineUsd: number;
+  delayedUsd: number;
+  componentScrapUsd: number;
+  wipLineHoldUsd: number;
+  fieldEscapeUsd: number;
+}
+
+export interface AuditReadinessItem {
+  gate: string;
+  label: string;
+  passed: boolean;
+  remediation: string;
+}
+
+export interface SiblingCorrelation {
+  lotId: string;
+  lotCode: string;
+  partName: string;
+  status: LotStatus;
+  matchReason: 'SHARED_FIRMWARE' | 'SAME_FOUNDRY' | 'SHARED_ASSEMBLY';
+  contaminationProbabilityPct: number;
+  sharedSignals: string[];
+}
+
+export interface PrecisionRecallTelemetry {
+  lotId: string;
+  lotCode: string;
+  fmea: FmeaTelemetry;
+  exposureCurve: ExposureCurvePoint[];
+  readinessPct: number;
+  readinessItems: AuditReadinessItem[];
+  siblingCorrelations: SiblingCorrelation[];
+}
