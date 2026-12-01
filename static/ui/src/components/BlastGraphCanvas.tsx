@@ -13,11 +13,11 @@ interface PositionedNode extends GraphNodeView {
   y: number;
 }
 
-const NODE_W = 224;
-const NODE_H = 62;
-const COL_GAP = 296;
-const ROW_GAP = 98;
-const TOP_PAD = 42;
+const NODE_W = 228;
+const NODE_H = 64;
+const COL_GAP = 300;
+const ROW_GAP = 100;
+const TOP_PAD = 44;
 
 const SHORT_REL: Record<string, string> = {
   SUPPLIES: 'SUPPLIES',
@@ -29,22 +29,22 @@ const SHORT_REL: Record<string, string> = {
 
 function statusStroke(status: string): string {
   if (status === 'QUARANTINED') {
-    return '#de350b';
+    return '#ff3b30';
   }
   if (status === 'AT_RISK') {
-    return '#ff8b00';
+    return '#ff9500';
   }
   if (status === 'CLEARED' || status === 'APPROVED') {
-    return '#006644';
+    return '#248a3d';
   }
-  return '#0052cc';
+  return '#007aff';
 }
 
 function hopHeading(hop: number): string {
-  if (hop === 0) return 'Hop 0: Origin Lot';
-  if (hop === 1) return 'Hop 1: Direct Impact';
-  if (hop === 2) return 'Hop 2: Assemblies & SOPs';
-  return `Hop ${hop}: Governance`;
+  if (hop === 0) return 'Hop 0 · Origin Lot';
+  if (hop === 1) return 'Hop 1 · Direct Impact';
+  if (hop === 2) return 'Hop 2 · Assemblies & SOPs';
+  return `Hop ${hop} · Governance`;
 }
 
 export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId, onSelectNode }) => {
@@ -72,7 +72,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
   }
 
   const svgWidth = Math.max(660, hops.length * COL_GAP + 20);
-  const svgHeight = Math.max(270, TOP_PAD + maxRows * ROW_GAP + 24);
+  const svgHeight = Math.max(274, TOP_PAD + maxRows * ROW_GAP + 24);
 
   const renderEdges = (activeOnly: boolean) =>
     edges.map((edge, idx) => {
@@ -98,15 +98,15 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
           <path
             d={`M ${x1} ${y1} Q ${mx} ${my}, ${x2} ${y2}`}
             fill="none"
-            stroke={isActive ? '#0052cc' : '#b3bac5'}
+            stroke={isActive ? '#007aff' : '#c7c7cc'}
             strokeWidth={isActive ? 2.2 : 1.25}
-            opacity={isActive ? 0.95 : 0.45}
+            opacity={isActive ? 0.96 : 0.55}
             markerEnd={isActive ? 'url(#rt-arrow-active)' : 'url(#rt-arrow-muted)'}
           />
           {isActive && (
             <g transform={`translate(${mx}, ${my})`}>
-              <rect x={-44} y={-9} width={88} height={18} rx={9} fill="#ffffff" stroke="#b3d4ff" />
-              <text y={3} fontSize="9.5" fontWeight="700" fill="#0747a6" textAnchor="middle">
+              <rect x={-45} y={-10} width={90} height={20} rx={10} fill="#ffffff" stroke="rgba(0,122,255,0.35)" />
+              <text y={3.5} fontSize="9.5" fontWeight="600" fill="#0051a8" textAnchor="middle">
                 {label}
               </text>
             </g>
@@ -119,16 +119,27 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
     <div className="rt-canvas-wrap">
       <svg width={svgWidth} height={svgHeight} role="img" aria-label="Blast Radius Dependency Graph">
         <defs>
+          <filter id="rt-apple-shadow" x="-6%" y="-10%" width="112%" height="128%">
+            <feDropShadow dx="0" dy="1.5" stdDeviation="2.5" floodColor="#000000" floodOpacity="0.06" />
+          </filter>
           <marker id="rt-arrow-active" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
-            <polygon points="0 0, 8 3, 0 6" fill="#0052cc" />
+            <polygon points="0 0, 8 3, 0 6" fill="#007aff" />
           </marker>
           <marker id="rt-arrow-muted" markerWidth="7" markerHeight="5" refX="6" refY="2.5" orient="auto">
-            <polygon points="0 0, 7 2.5, 0 5" fill="#b3bac5" />
+            <polygon points="0 0, 7 2.5, 0 5" fill="#c7c7cc" />
           </marker>
         </defs>
 
         {hops.map((hop, col) => (
-          <text key={`hdr-${hop}`} x={24 + col * COL_GAP} y={22} fontSize="11" fontWeight="700" fill="#5e6c84">
+          <text
+            key={`hdr-${hop}`}
+            x={24 + col * COL_GAP}
+            y={22}
+            fontSize="10.5"
+            fontWeight="600"
+            letterSpacing="0.06em"
+            fill="#6e6e73"
+          >
             {hopHeading(hop).toUpperCase()}
           </text>
         ))}
@@ -152,9 +163,9 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
                   y={-4}
                   width={NODE_W + 8}
                   height={NODE_H + 8}
-                  rx={8}
+                  rx={12}
                   fill="none"
-                  stroke="#de350b"
+                  stroke="#ff3b30"
                   strokeWidth={1.5}
                   strokeDasharray="4 3"
                   opacity={0.75}
@@ -163,17 +174,18 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
               <rect
                 width={NODE_W}
                 height={NODE_H}
-                rx={6}
-                fill={isSelected ? '#deebff' : '#ffffff'}
-                stroke={isSelected ? '#0c66e4' : '#dfe1e6'}
-                strokeWidth={isSelected ? 2 : 1.2}
+                rx={10}
+                fill={isSelected ? '#f0f7ff' : '#ffffff'}
+                stroke={isSelected ? '#007aff' : '#e5e5ea'}
+                strokeWidth={isSelected ? 1.8 : 1}
+                filter="url(#rt-apple-shadow)"
               />
-              <rect width={5} height={NODE_H} rx={2} fill={accent} />
-              <text x={14} y={20} fontSize="9.5" fontWeight="700" fill="#5e6c84">
-                {node.category} | {node.status}
+              <rect x={6} y={10} width={4} height={NODE_H - 20} rx={2} fill={accent} />
+              <text x={18} y={22} fontSize="9.5" fontWeight="600" letterSpacing="0.03em" fill="#6e6e73">
+                {node.category} · {node.status}
               </text>
-              <text x={14} y={41} fontSize="12" fontWeight="600" fill="#172b4d">
-                {node.label.length > 26 ? `${node.label.slice(0, 25)}...` : node.label}
+              <text x={18} y={43} fontSize="12.5" fontWeight="600" fill="#1d1d1f">
+                {node.label.length > 25 ? `${node.label.slice(0, 24)}...` : node.label}
               </text>
             </g>
           );
