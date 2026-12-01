@@ -212,3 +212,72 @@ export async function createCustomLotAndLineage(input: CreateLotInput): Promise<
   const sync = await syncLotsToTeamworkGraph([lot]);
   return { lot, linkedIssueKey, twgSyncMessage: sync.message };
 }
+
+function buildEightDTasks(
+  lot: ComponentLot,
+  supplierName: string,
+  backupName: string,
+): Array<{ title: string; desc: string }> {
+  return [
+    {
+      title: `[8D-D3 Quarantine] Isolate WIP & warehouse stock for ${lot.lotCode}`,
+      desc: `Quarantine all ${lot.unitCount} units of ${lot.partNumber} (${lot.partName}) pending MRB disposition.`,
+    },
+    {
+      title: `[8D-D4 Root Cause] IQC thermal & lot trace on ${lot.partNumber} (${lot.firmwareVersion ?? 'base'})`,
+      desc: `Inspect upstream batch from ${supplierName} and verify sibling lots for common-cause defect.`,
+    },
+    {
+      title: `[8D-D5/D6 Action] Qualify ${backupName} & verify clearance`,
+      desc: `Issue SCAR for ${lot.lotCode} and validate replacement assembly lot prior to lifting Jira release hold.`,
+    },
+  ];
+}
+
+export async function spawnEightDActionPlan(params: {
+  actorAccountId: string;
+  projectKey: string;
+  lotId: string;
+  assigneeAccountId?: string;
+}): Promise<{ lotCode: string; createdKeys: string[] }> {
+  await ensureSchema();
+  const safeLotId = assertSafeId(params.lotId, 'lotId');
+  const safeProject = assertNonEmptyText(params.projectKey, 'projectKey', 20);
+  const dataset = await loadGraphDataset(safeLotId);
+  const lot = dataset.lots.find((l) => l.id === safeLotId);
+  if (!lot) {
+    throw new ValidationError(`Component lot not found: ${safeLotId}`);
+  }
+  const supplier = dataset.suppliers.find((s) => s.id === lot.supplierId);
+  const backup = supplier?.backupSupplierId
+    ? dataset.suppliers.find((s) => s.id === supplier.backupSupplierId)
+    : undefined;
+  const tasks = buildEightDTasks(lot, supplier?.name ?? lot.supplierId, backup?.name ?? 'alternate supplier');
+
+  const createdKeys: string[] = [];
+  for (const task of tasks) {
+    const created = await createCapaJiraIssue(safeProject, task.title, task.desc, params.assigneeAccountId);
+    if (created) {
+      createdKeys.push(created.key);
+      const artId = `art-jira-${created.key.toLowerCase()}`;
+      await upsertArtifact({
+        id: artId,
+        kind: 'JIRA_ISSUE',
+        externalKey: created.key,
+        title: task.title.slice(0, 140),
+        ownerAccountId: params.assigneeAccountId ?? params.actorAccountId,
+        status: 'TO_DO',
+        url: created.url,
+      });
+      await upsertEdge({ sourceId: safeLotId, targetId: artId, relation: 'TRACKED_IN_JIRA' });
+    }
+  }
+
+  await recordAuditEvent(
+    safeLotId,
+    params.actorAccountId,
+    'CAPA_PLAN_SPAWNED',
+    `Spawned ${createdKeys.length} 8D Jira tasks (${createdKeys.join(', ') || 'none'}) for ${lot.lotCode}`,
+  );
+  return { lotCode: lot.lotCode, createdKeys };
+}

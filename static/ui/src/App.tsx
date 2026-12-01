@@ -1,15 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { invoke, NavigationTarget, router, view } from '@forge/bridge';
-import { computeBlastRadius, simulateMitigation } from '../../../src/domain/blastRadius';
+import { computeBlastRadius, findSiblingExposedLots, simulateMitigation } from '../../../src/domain/blastRadius';
 import { BlastGraphCanvas } from './components/BlastGraphCanvas';
 import { GuidedPlaybookBar } from './components/GuidedPlaybookBar';
 import { CreateLotFormPayload, LotManagerModal } from './components/LotManagerModal';
 import { McpConsolePanel } from './components/McpConsolePanel';
 import { SimulationPanel } from './components/SimulationPanel';
+import { TraceabilityMatrixPanel } from './components/TraceabilityMatrixPanel';
 import { TwgContextPanel } from './components/TwgContextPanel';
 import { DashboardState, GraphNodeView, SimulationDelta } from './types';
 
-type TabKey = 'GRAPH' | 'SIMULATOR' | 'TWG' | 'AUDIT';
+type TabKey = 'GRAPH' | 'MATRIX' | 'SIMULATOR' | 'TWG' | 'AUDIT';
 type StatusFilter = 'ALL' | 'QUARANTINED' | 'AT_RISK' | 'CLEARED';
 
 function isSafeAtlassianPath(url: string | undefined): url is string {
@@ -33,6 +34,7 @@ export const App: React.FC = () => {
   const [showIssueLinkBox, setShowIssueLinkBox] = useState<boolean>(false);
   const [linkLotId, setLinkLotId] = useState<string>('');
   const [actionReason, setActionReason] = useState<string>('');
+  const [delayDays, setDelayDays] = useState<number>(7);
   const [simulation, setSimulation] = useState<SimulationDelta | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('GRAPH');
   const [busy, setBusy] = useState<boolean>(false);
@@ -191,9 +193,57 @@ export const App: React.FC = () => {
       simulateMitigation(localBlast, state.dataset.lots, state.dataset.suppliers, {
         scenario,
         targetLotId: selectedLotId,
+        delayDays,
       }),
     );
-  }, [state, localBlast, selectedLotId]);
+  }, [state, localBlast, selectedLotId, delayDays]);
+
+  const siblingExposed = useMemo(() => {
+    if (!state) return [];
+    const activeLot = state.dataset.lots.find((l) => l.id === selectedLotId);
+    return activeLot ? findSiblingExposedLots(activeLot, state.dataset.lots) : [];
+  }, [state, selectedLotId]);
+
+  async function handleLinkIssueFromScanner(lotId: string, targetIssueKey: string) {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = (await invoke('linkIssueToLotAction', { lotId, issueKey: targetIssueKey })) as {
+        lotCode: string;
+        issueKey: string;
+      };
+      setNotice({
+        text: `Linked Jira issue ${res.issueKey} to lot ${res.lotCode}.`,
+        linkUrl: `/browse/${res.issueKey}`,
+        linkLabel: `Open ${res.issueKey}`,
+      });
+      await refreshDashboard(lotId);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to link issue.');
+      setBusy(false);
+    }
+  }
+
+  async function handleSpawnEightDPlan() {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = (await invoke('spawnEightDPlanAction', {
+        lotId: selectedLotId,
+        projectKey: state?.projectKey,
+        assigneeAccountId: topSme?.accountId,
+      })) as { lotCode: string; createdKeys: string[] };
+      setNotice({
+        text: `Spawned ${res.createdKeys.length} Jira 8D containment tasks (${res.createdKeys.join(', ')}) for ${res.lotCode}.`,
+        linkUrl: res.createdKeys[0] ? `/browse/${res.createdKeys[0]}` : undefined,
+        linkLabel: res.createdKeys[0] ? `Open ${res.createdKeys[0]}` : undefined,
+      });
+      await refreshDashboard(selectedLotId);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to spawn 8D action plan.');
+      setBusy(false);
+    }
+  }
 
   function handleExportReport(format: 'md' | 'json') {
     if (!localBlast || !currentLot) return;
@@ -237,6 +287,7 @@ export const App: React.FC = () => {
         simulateMitigation(localBlast, state.dataset.lots, state.dataset.suppliers, {
           scenario,
           targetLotId: selectedLotId,
+          delayDays,
         }),
       );
     } catch (err) {
@@ -754,13 +805,14 @@ export const App: React.FC = () => {
           </div>
 
           <div className="rt-tabs">
-            {(['GRAPH', 'SIMULATOR', 'TWG', 'AUDIT'] as TabKey[]).map((tab) => (
+            {(['GRAPH', 'MATRIX', 'SIMULATOR', 'TWG', 'AUDIT'] as TabKey[]).map((tab) => (
               <button
                 key={tab}
                 className={`rt-tab ${activeTab === tab ? 'rt-tab-active' : ''}`}
                 onClick={() => setActiveTab(tab)}
               >
                 {tab === 'GRAPH' && 'Blast-Radius Map'}
+                {tab === 'MATRIX' && 'Traceability & Jira Sync'}
                 {tab === 'SIMULATOR' && 'What-If Simulator'}
                 {tab === 'TWG' && 'Teamwork Graph & SMEs'}
                 {tab === 'AUDIT' && 'MCP Tools & Audit Trail'}
@@ -844,7 +896,33 @@ export const App: React.FC = () => {
               </div>
 
               <div className="rt-card">
-                <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>8D CAPA Containment Progress (FDA 21 CFR 820.100)</h3>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+                  <h3 style={{ margin: 0, fontSize: 15 }}>8D CAPA Containment Progress (FDA 21 CFR 820.100)</h3>
+                  {state.projectKey && (
+                    <button className="rt-btn rt-btn-primary" type="button" disabled={busy} onClick={() => void handleSpawnEightDPlan()}>
+                      Spawn 8D Jira Tasks ({state.projectKey})
+                    </button>
+                  )}
+                </div>
+                {siblingExposed.length > 0 && (
+                  <div className="rt-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                    <span>
+                      <strong>Cross-Lot Ripple Watch:</strong>{' '}
+                      {siblingExposed.map((s) => `${s.lot.lotCode} (${s.matchReason === 'SHARED_FIRMWARE' ? 'Shared Firmware' : 'Same Foundry'})`).join(', ')}
+                    </span>
+                    <button
+                      className="rt-link-btn"
+                      type="button"
+                      onClick={() => {
+                        setSelectedLotId(siblingExposed[0].lot.id);
+                        setSelectedNodeId(siblingExposed[0].lot.id);
+                        setSimulation(null);
+                      }}
+                    >
+                      Inspect {siblingExposed[0].lot.lotCode}
+                    </button>
+                  </div>
+                )}
                 <div className="rt-capa-steps">
                   <div className="rt-capa-step">
                     <strong>D1 Team Routing:</strong>{' '}
@@ -905,9 +983,39 @@ export const App: React.FC = () => {
             </div>
           )}
 
+          {activeTab === 'MATRIX' && (
+            <TraceabilityMatrixPanel
+              dataset={state.dataset}
+              selectedLotId={selectedLotId}
+              selectedLotCode={currentLot?.lotCode ?? selectedLotId}
+              projectKey={state.projectKey}
+              busy={busy}
+              onFocusLot={(lotId) => {
+                setSelectedLotId(lotId);
+                setSelectedNodeId(lotId);
+                setSimulation(null);
+                setActiveTab('GRAPH');
+              }}
+              onLinkIssue={handleLinkIssueFromScanner}
+            />
+          )}
+
           {activeTab === 'SIMULATOR' && (
             <SimulationPanel
               targetLotId={selectedLotId}
+              delayDays={delayDays}
+              onDelayDaysChange={(days) => {
+                setDelayDays(days);
+                if (simulation) {
+                  setSimulation(
+                    simulateMitigation(localBlast, state.dataset.lots, state.dataset.suppliers, {
+                      scenario: simulation.scenario,
+                      targetLotId: selectedLotId,
+                      delayDays: days,
+                    }),
+                  );
+                }
+              }}
               simulation={simulation}
               comparisons={scenarioComparisons}
               busy={busy}
