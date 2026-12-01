@@ -65,7 +65,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
       <div className="rt-grid-kpis" style={{ marginBottom: 0 }}>
         <div className="rt-card">
           <div className="rt-kpi-label">Data Residency</div>
-          <div style={{ fontWeight: 700, marginTop: 4, color: '#006644' }}>Runs on Atlassian (Zero Egress)</div>
+          <div style={{ fontWeight: 700, marginTop: 4, color: '#1d7a36' }}>Runs on Atlassian (Zero Egress)</div>
         </div>
         <div className="rt-card">
           <div className="rt-kpi-label">Rovo Agent &amp; Skill</div>

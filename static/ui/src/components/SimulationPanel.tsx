@@ -50,7 +50,7 @@ export const SimulationPanel: React.FC<Props> = ({ targetLotId, simulation, comp
               </div>
               <div className="rt-card">
                 <div className="rt-kpi-label">Net Financial Delta</div>
-                <div className="rt-kpi-value" style={{ color: simulation.savingsUsd >= 0 ? '#006644' : '#bf2600' }}>
+                <div className="rt-kpi-value" style={{ color: simulation.savingsUsd >= 0 ? '#1d7a36' : '#c92a22' }}>
                   {simulation.savingsUsd >= 0 ? '+' : '-'}${Math.abs(simulation.savingsUsd).toLocaleString()} ({simulation.exposureReductionPct}%)
                 </div>
               </div>
@@ -90,13 +90,13 @@ export const SimulationPanel: React.FC<Props> = ({ targetLotId, simulation, comp
                             width: `${barWidth}%`,
                             height: '100%',
                             borderRadius: 4,
-                            background: positive ? '#006644' : '#de350b',
+                            background: positive ? '#248a3d' : '#ff3b30',
                           }}
                         />
                       </div>
                     </td>
                     <td>${row.simulatedExposureUsd.toLocaleString()}</td>
-                    <td style={{ fontWeight: 700, color: positive ? '#006644' : '#bf2600' }}>
+                    <td style={{ fontWeight: 700, color: positive ? '#1d7a36' : '#c92a22' }}>
                       {positive ? '+' : '-'}${Math.abs(row.savingsUsd).toLocaleString()} ({row.exposureReductionPct}%)
                     </td>
                     <td>{row.capacityCoveragePct}%</td>
