@@ -354,3 +354,41 @@ body {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
 }
+
+.rt-playbook {
+  background: #ffffff;
+  border: 1px solid #cce0ff;
+  border-left: 4px solid #0c66e4;
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+}
+
+.rt-playbook-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.rt-playbook-step {
+  background: #f7f8f9;
+  border: 1px solid #dfe1e6;
+  border-radius: 6px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rt-step-num {
+  font-size: 12px;
+  font-weight: 700;
+  color: #091e42;
+}
+
+.rt-step-desc {
+  font-size: 12px;
+  color: #44546f;
+  line-height: 1.4;
+}

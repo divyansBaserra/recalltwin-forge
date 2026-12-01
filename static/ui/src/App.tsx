@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { invoke, NavigationTarget, router, view } from '@forge/bridge';
 import { computeBlastRadius, simulateMitigation } from '../../../src/domain/blastRadius';
 import { BlastGraphCanvas } from './components/BlastGraphCanvas';
+import { GuidedPlaybookBar } from './components/GuidedPlaybookBar';
 import { CreateLotFormPayload, LotManagerModal } from './components/LotManagerModal';
 import { McpConsolePanel } from './components/McpConsolePanel';
 import { SimulationPanel } from './components/SimulationPanel';
@@ -602,6 +603,19 @@ export const App: React.FC = () => {
         </div>
       ) : (
         <>
+          <GuidedPlaybookBar
+            lotCode={currentLot?.lotCode ?? selectedLotId}
+            unitsAtRisk={blast.unitsAtRisk}
+            assemblyCount={blast.affectedAssemblies.length}
+            bestScenario={scenarioComparisons.find((s) => s.scenario === 'REROUTE_BACKUP')}
+            topSmeName={topSme?.displayName}
+            onJumpTab={(tab) => setActiveTab(tab)}
+            onFocusReroute={() => {
+              handleSimulate('REROUTE_BACKUP');
+              setActiveTab('SIMULATOR');
+            }}
+          />
+
           <div className="rt-grid-kpis">
             <div className="rt-card">
               <div className="rt-kpi-label">Selected Lot Status</div>
@@ -617,7 +631,14 @@ export const App: React.FC = () => {
                 </span>{' '}
                 <span className="rt-badge rt-badge-AT_RISK">{blast.fdaRecallClass}</span>
               </div>
-              <div className="rt-subtitle">Ripple Index: {blast.rippleIndex}</div>
+              <div className="rt-subtitle">
+                {blast.fdaRecallClass === 'CLASS_I'
+                  ? 'Critical Field Hazard'
+                  : blast.fdaRecallClass === 'CLASS_II'
+                    ? 'Containment Hold'
+                    : 'Monitor'}
+                {' '}| Ripple Index: {blast.rippleIndex}
+              </div>
             </div>
             <div className="rt-card">
               <div className="rt-kpi-label">Containment Risk Score</div>

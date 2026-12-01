@@ -138,6 +138,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
         {Array.from(positioned.values()).map((node) => {
           const isSelected = node.id === selectedNodeId;
           const accent = statusStroke(node.status);
+          const isQuarantinedOrigin = node.hop === 0 && node.status === 'QUARANTINED';
           return (
             <g
               key={node.id}
@@ -145,12 +146,26 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
               onClick={() => onSelectNode(node.id)}
               style={{ cursor: 'pointer' }}
             >
+              {isQuarantinedOrigin && (
+                <rect
+                  x={-4}
+                  y={-4}
+                  width={NODE_W + 8}
+                  height={NODE_H + 8}
+                  rx={8}
+                  fill="none"
+                  stroke="#de350b"
+                  strokeWidth={1.5}
+                  strokeDasharray="4 3"
+                  opacity={0.75}
+                />
+              )}
               <rect
                 width={NODE_W}
                 height={NODE_H}
                 rx={6}
                 fill={isSelected ? '#deebff' : '#ffffff'}
-                stroke={isSelected ? '#0052cc' : '#dfe1e6'}
+                stroke={isSelected ? '#0c66e4' : '#dfe1e6'}
                 strokeWidth={isSelected ? 2 : 1.2}
               />
               <rect width={5} height={NODE_H} rx={2} fill={accent} />
