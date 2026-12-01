@@ -78,19 +78,30 @@ export const SimulationPanel: React.FC<Props> = ({ targetLotId, simulation, comp
             </thead>
             <tbody>
               {comparisons.map((row) => {
-                const barWidth = Math.max(6, Math.round((row.simulatedExposureUsd / maxExposure) * 100));
+                const barWidth = Math.max(8, Math.round((row.simulatedExposureUsd / maxExposure) * 100));
                 const positive = row.savingsUsd >= 0;
+                const barGrad =
+                  row.scenario === 'REROUTE_BACKUP'
+                    ? 'linear-gradient(90deg, #34c759, #248a3d)'
+                    : row.scenario === 'QUARANTINE_NOW'
+                      ? 'linear-gradient(90deg, #5ac8fa, #0071e3)'
+                      : 'linear-gradient(90deg, #ff9500, #ff3b30)';
+                const isOptimal = row.scenario === 'REROUTE_BACKUP' && positive;
                 return (
                   <tr key={row.scenario}>
                     <td>
-                      <strong>{SCENARIO_LABELS[row.scenario]}</strong>
-                      <div style={{ marginTop: 4, background: '#ebecf0', borderRadius: 4, height: 6, width: 160 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <strong>{SCENARIO_LABELS[row.scenario]}</strong>
+                        {isOptimal && <span className="rt-badge rt-badge-CLEARED">Optimal</span>}
+                      </div>
+                      <div style={{ marginTop: 6, background: '#ececef', borderRadius: 999, height: 10, width: 210, overflow: 'hidden' }}>
                         <div
                           style={{
                             width: `${barWidth}%`,
                             height: '100%',
-                            borderRadius: 4,
-                            background: positive ? '#248a3d' : '#ff3b30',
+                            borderRadius: 999,
+                            background: barGrad,
+                            transition: 'width 0.35s cubic-bezier(0.22, 1, 0.36, 1)',
                           }}
                         />
                       </div>
