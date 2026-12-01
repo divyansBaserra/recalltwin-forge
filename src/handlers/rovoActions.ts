@@ -1,4 +1,5 @@
 import { computeBlastRadius, matchLotMentionInText, simulateMitigation } from '../domain/blastRadius';
+import { computePrecisionRecallTelemetry } from '../domain/reliabilityEngine';
 import {
   assertJiraIssueKey,
   assertLotStatus,
@@ -62,11 +63,17 @@ export async function traceLotBlastRadiusAction(payload: ActionPayload): Promise
     const resolvedId = (await resolveNodeIdByQuery(targetText)) ?? targetText;
     const dataset = await loadGraphDataset(resolvedId);
     const blast = computeBlastRadius(dataset);
+    const rootLot = dataset.lots.find((l) => l.id === blast.rootId);
+    const telemetry = rootLot
+      ? computePrecisionRecallTelemetry(rootLot, dataset, blast)
+      : undefined;
 
     return {
       success: true,
-      message: `Blast radius for ${targetText}: risk score ${blast.containmentRiskScore}/100, ${blast.unitsAtRisk} units at risk across ${blast.affectedAssemblies.length} assemblies.`,
-      data: blast,
+      message: telemetry
+        ? `Blast radius for ${targetText}: risk ${blast.containmentRiskScore}/100, AIAG-VDA RPN ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore}/O${telemetry.fmea.occurrenceScore}/D${telemetry.fmea.detectionScore}), buffer ${telemetry.fmea.bufferHours}h, ${blast.unitsAtRisk} units across ${blast.affectedAssemblies.length} assemblies.`
+        : `Blast radius for ${targetText}: risk score ${blast.containmentRiskScore}/100, ${blast.unitsAtRisk} units at risk across ${blast.affectedAssemblies.length} assemblies.`,
+      data: telemetry ? { ...blast, telemetry } : blast,
     };
   } catch (err) {
     return handleActionError(err);
@@ -91,7 +98,17 @@ export async function simulateQuarantineAction(payload: ActionPayload): Promise<
       scenario: scenarioStr,
       targetLotId: resolvedId,
     });
-    return { success: true, message: delta.summary, data: delta };
+    const targetLot = dataset.lots.find((l) => l.id === resolvedId);
+    const telemetry = targetLot
+      ? computePrecisionRecallTelemetry(targetLot, dataset, baseline)
+      : undefined;
+    return {
+      success: true,
+      message: telemetry
+        ? `${delta.summary} (SPOF Risk: ${telemetry.fmea.spofRiskPct}%, Line Buffer: ${telemetry.fmea.bufferHours}h).`
+        : delta.summary,
+      data: telemetry ? { ...delta, fmea: telemetry.fmea, exposureCurve: telemetry.exposureCurve } : delta,
+    };
   } catch (err) {
     return handleActionError(err);
   }
@@ -218,7 +235,8 @@ export async function publishCapaDossierAction(payload: ActionPayload): Promise<
       return { success: false, message: `Component lot not found: ${lotText}` };
     }
     const blast = computeBlastRadius(dataset);
-    const result = await publishConfluenceDossier(lot, blast, spaceKey);
+    const telemetry = computePrecisionRecallTelemetry(lot, dataset, blast);
+    const result = await publishConfluenceDossier(lot, blast, spaceKey, telemetry);
     if (result.published && result.page) {
       await recordPublishedDossierArtifact({
         lotId: lot.id,

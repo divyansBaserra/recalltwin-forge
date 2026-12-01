@@ -83,6 +83,28 @@ test('buildDossierStorageHtml escapes HTML/XSS payloads in Confluence storage ou
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   assert.ok(html.includes('CLASS_I'));
   assert.ok(html.includes('HIGH'));
+
+  const htmlWithTelemetry = buildDossierStorageHtml(lot, blast, {
+    lotId: lot.id,
+    lotCode: lot.lotCode,
+    fmea: {
+      severityScore: 10,
+      occurrenceScore: 7,
+      detectionScore: 4,
+      rpn: 280,
+      spofRiskPct: 35,
+      hasQualifiedBackup: true,
+      bufferHours: 48,
+      capacityShortfallUnits: 0,
+    },
+    exposureCurve: [],
+    readinessPct: 80,
+    readinessItems: [],
+    siblingCorrelations: [],
+  });
+  assert.ok(htmlWithTelemetry.includes('AIAG-VDA FMEA'));
+  assert.ok(htmlWithTelemetry.includes('280'));
+  assert.ok(htmlWithTelemetry.includes('48 hrs'));
 });
 
 test('matchLotMentionInText matches lotCode or partNumber case-insensitively', () => {

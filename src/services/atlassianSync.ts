@@ -1,5 +1,5 @@
 import api, { route } from '@forge/api';
-import { BlastRadiusResult, ComponentLot } from '../domain/types';
+import { BlastRadiusResult, ComponentLot, PrecisionRecallTelemetry } from '../domain/types';
 import { assertJiraIssueKey, assertNonEmptyText } from '../domain/validation';
 
 export interface CreatedJiraIssue {
@@ -172,7 +172,11 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function buildDossierStorageHtml(lot: ComponentLot, blast: BlastRadiusResult): string {
+export function buildDossierStorageHtml(
+  lot: ComponentLot,
+  blast: BlastRadiusResult,
+  telemetry?: PrecisionRecallTelemetry,
+): string {
   const asmRows = blast.affectedAssemblies
     .map(
       (a) =>
@@ -180,11 +184,21 @@ export function buildDossierStorageHtml(lot: ComponentLot, blast: BlastRadiusRes
     )
     .join('');
 
+  const fmeaSection = telemetry
+    ? [
+        `<h2>AIAG-VDA FMEA &amp; Supply Continuity Telemetry</h2>`,
+        `<table><thead><tr><th>Severity (S)</th><th>Occurrence (O)</th><th>Detection (D)</th><th>RPN</th><th>SPOF Vulnerability</th><th>Line Buffer</th><th>8D Readiness</th></tr></thead>` +
+          `<tbody><tr><td>${telemetry.fmea.severityScore}/10</td><td>${telemetry.fmea.occurrenceScore}/10</td><td>${telemetry.fmea.detectionScore}/10</td>` +
+          `<td><strong>${telemetry.fmea.rpn}</strong></td><td>${telemetry.fmea.spofRiskPct}%</td><td>${telemetry.fmea.bufferHours} hrs</td><td>${telemetry.readinessPct}%</td></tr></tbody></table>`,
+      ].join('')
+    : '';
+
   return [
     `<h1>8D CAPA Containment Dossier: ${escapeHtml(lot.lotCode)}</h1>`,
     `<p><strong>Regulatory Basis:</strong> FDA 21 CFR 820.100 &amp; 7.3(m) (${escapeHtml(blast.fdaRecallClass)}) | <strong>AIAG-VDA Action Priority:</strong> ${escapeHtml(blast.actionPriority)} | <strong>Ripple Index:</strong> ${blast.rippleIndex}</p>`,
     `<p><strong>D2 Problem Definition:</strong> ${escapeHtml(lot.partNumber)} - ${escapeHtml(lot.partName)} | <strong>Status:</strong> ${escapeHtml(lot.status)} | <strong>Units at Risk:</strong> ${blast.unitsAtRisk}</p>`,
     `<p><strong>D3 Interim Containment Action (ICA):</strong> ${escapeHtml(blast.recommendedAction)} | <strong>Risk Score:</strong> ${blast.containmentRiskScore}/100 | <strong>Est. Recall Cost:</strong> $${blast.estimatedRecallCostUsd.toLocaleString()}</p>`,
+    fmeaSection,
     `<p><strong>D4-D7 Root Cause &amp; Recurrence Prevention:</strong> Trace upstream supplier batch, validate backup supplier qualification, and update FMEA/SOP controls in Confluence.</p>`,
     `<h2>Affected Regulated Assemblies</h2>`,
     `<table><thead><tr><th>Assembly</th><th>Standard</th><th>Daily SLA Exposure</th></tr></thead><tbody>${asmRows}</tbody></table>`,
@@ -195,6 +209,7 @@ export async function publishConfluenceDossier(
   lot: ComponentLot,
   blast: BlastRadiusResult,
   preferredSpaceKey?: string,
+  telemetry?: PrecisionRecallTelemetry,
 ): Promise<{ published: boolean; page?: PublishedConfluencePage; fallbackMarkdown: string }> {
   const fallbackMarkdown = [
     `# 8D CAPA Containment Dossier: ${lot.lotCode}`,
@@ -202,6 +217,11 @@ export async function publishConfluenceDossier(
     `- D2 Problem: ${lot.partNumber} (${lot.partName}) | Status: ${lot.status}`,
     `- D3 Containment: ${blast.recommendedAction} | Risk Score: ${blast.containmentRiskScore}/100`,
     `- Units at Risk: ${blast.unitsAtRisk} | Daily SLA Exposure: $${blast.dailySlaExposureUsd}`,
+    ...(telemetry
+      ? [
+          `- AIAG-VDA FMEA: RPN ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore}/O${telemetry.fmea.occurrenceScore}/D${telemetry.fmea.detectionScore}) | SPOF ${telemetry.fmea.spofRiskPct}% | Buffer ${telemetry.fmea.bufferHours}h | Readiness ${telemetry.readinessPct}%`,
+        ]
+      : []),
   ].join('\n');
 
   try {
@@ -226,7 +246,7 @@ export async function publishConfluenceDossier(
         spaceId: targetSpace.id,
         status: 'current',
         title,
-        body: { representation: 'storage', value: buildDossierStorageHtml(lot, blast) },
+        body: { representation: 'storage', value: buildDossierStorageHtml(lot, blast, telemetry) },
       }),
     });
     if (!createRes.ok) {

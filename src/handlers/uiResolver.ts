@@ -1,5 +1,6 @@
 import Resolver, { Request } from '@forge/resolver';
 import { computeBlastRadius, matchLotMentionInText, simulateMitigation } from '../domain/blastRadius';
+import { computePrecisionRecallTelemetry } from '../domain/reliabilityEngine';
 import {
   assertJiraIssueKey,
   assertLotStatus,
@@ -173,7 +174,8 @@ resolver.define('publishDossierAction', async (req: Request<Record<string, unkno
     throw new Error(`Lot not found: ${lotId}`);
   }
   const blast = computeBlastRadius(dataset);
-  const result = await publishConfluenceDossier(lot, blast, payload.spaceKey);
+  const telemetry = computePrecisionRecallTelemetry(lot, dataset, blast);
+  const result = await publishConfluenceDossier(lot, blast, payload.spaceKey, telemetry);
   if (result.published && result.page) {
     await recordPublishedDossierArtifact({
       lotId: lot.id,
@@ -315,6 +317,38 @@ resolver.define('runMcpToolPreview', async (req: Request<Record<string, unknown>
     default:
       throw new ValidationError('Unsupported MCP tool key');
   }
+});
+
+resolver.define('cascadeHoldLotsAction', async (req: Request<Record<string, unknown>>) => {
+  const { accountId } = extractContextIds(req);
+  const actorId = requireUiActor(accountId, 'cascadeHoldLotsAction');
+  const payload = (req.payload ?? {}) as { lotIds?: unknown; reason?: string };
+  const rawList = Array.isArray(payload.lotIds) ? payload.lotIds : [];
+  if (rawList.length === 0) {
+    throw new ValidationError('At least one lotId is required for cascade hold');
+  }
+  const safeReason = assertNonEmptyText(
+    payload.reason ?? 'Cascade containment hold across correlated sibling lots',
+    'reason',
+    400,
+  );
+  const boundedIds = rawList
+    .slice(0, 10)
+    .map((item) => assertSafeId(typeof item === 'string' ? item : '', 'lotId'));
+
+  const updatedLots = [];
+  for (const id of boundedIds) {
+    const updated = await updateLotStatus(id, 'QUARANTINED', actorId, safeReason);
+    if (updated) {
+      updatedLots.push(updated);
+    }
+  }
+  const sync = updatedLots.length > 0 ? await syncLotsToTeamworkGraph(updatedLots) : null;
+  return {
+    quarantinedCount: updatedLots.length,
+    lotCodes: updatedLots.map((l) => l.lotCode),
+    sync,
+  };
 });
 
 export const uiResolverHandler = resolver.getDefinitions();
