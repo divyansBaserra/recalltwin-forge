@@ -76,6 +76,7 @@ export function computeExposureCurve(
   lot: ComponentLot,
   blast: BlastRadiusResult,
   suppliers: Supplier[],
+  containmentScopePct = 100,
 ): ExposureCurvePoint[] {
   const { backup } = findBackupSupplier(lot, suppliers);
   const backupCapacity = backup?.maxWeeklyCapacityUnits ?? 500;
@@ -84,15 +85,21 @@ export function computeExposureCurve(
   const rerouteBaseFactor = backup ? 0.24 + shortfallFactor * 0.2 : 0.38;
   const lotValue = lot.unitCount * lot.unitCostUsd;
   const baseline = Math.max(1, blast.estimatedRecallCostUsd);
+  const scopeScale = clampInt(containmentScopePct, 10, 100) / 100;
+  const containedMultiplier = 0.15 + 0.85 * scopeScale;
 
   return CURVE_HORIZONS_DAYS.map((day) => {
     const escapeRatio = day === 0 ? 0 : 1 - Math.exp(-Math.pow(day / 14, 1.35));
-    const componentScrapUsd = Math.round(lotValue * (0.35 + 0.65 * escapeRatio));
+    const componentScrapUsd = Math.round(lotValue * scopeScale * (0.35 + 0.65 * escapeRatio));
     const wipLineHoldUsd = Math.round(blast.dailySlaExposureUsd * Math.min(day, 12) * 0.45);
     const fieldEscapeUsd = Math.round(baseline * 1.45 * escapeRatio);
     const delayedUsd = Math.round(baseline * 0.6 + wipLineHoldUsd + fieldEscapeUsd + lotValue * 0.4);
-    const quarantineUsd = Math.round(baseline * 0.42 + blast.dailySlaExposureUsd * Math.min(day, 4) * 0.25);
-    const rerouteUsd = Math.round(baseline * rerouteBaseFactor + blast.dailySlaExposureUsd * Math.min(day, 2) * 0.15);
+    const quarantineUsd = Math.round(
+      (baseline * 0.42 + blast.dailySlaExposureUsd * Math.min(day, 4) * 0.25) * containedMultiplier,
+    );
+    const rerouteUsd = Math.round(
+      (baseline * rerouteBaseFactor + blast.dailySlaExposureUsd * Math.min(day, 2) * 0.15) * containedMultiplier,
+    );
 
     return {
       day,
@@ -222,10 +229,17 @@ export function computePrecisionRecallTelemetry(
   lot: ComponentLot,
   dataset: BlastRadiusInput,
   blast: BlastRadiusResult,
-  options: { hasDossierEvent?: boolean; hasAssignedSme?: boolean } = {},
+  options: { hasDossierEvent?: boolean; hasAssignedSme?: boolean; containmentScopePct?: number } = {},
 ): PrecisionRecallTelemetry {
   const fmea = computeFmeaTelemetry(lot, blast, dataset.suppliers);
-  const exposureCurve = computeExposureCurve(lot, blast, dataset.suppliers);
+  const exposureCurve = computeExposureCurve(
+    lot,
+    blast,
+    dataset.suppliers,
+    options.containmentScopePct ?? 100,
+  );
+  const escalationPoint = exposureCurve.find((pt) => pt.delayedUsd >= pt.quarantineUsd * 1.75);
+  const breakevenDelayDay = escalationPoint ? escalationPoint.day : 3;
   const readiness = computeAuditReadiness(
     lot,
     blast,
@@ -240,6 +254,7 @@ export function computePrecisionRecallTelemetry(
     lotCode: lot.lotCode,
     fmea,
     exposureCurve,
+    breakevenDelayDay,
     readinessPct: readiness.readinessPct,
     readinessItems: readiness.items,
     siblingCorrelations,

@@ -246,10 +246,12 @@ export function simulateMitigation(
     ? Math.min(100, Math.round((backupCapacity / Math.max(1, targetLot.unitCount)) * 100))
     : 0;
   const delayDays = clampPositiveInt(options.delayDays, 7, 30);
+  const scopePct = Math.max(10, Math.min(100, Math.round(options.containmentScopePct ?? 100)));
+  const scopeScale = scopePct / 100;
 
-  let factor = 0.42;
+  let factor = Math.round((0.08 + (0.42 - 0.08) * scopeScale) * 100) / 100;
   let recommendedDisposition: NcrDisposition = 'HOLD_PENDING_MRB';
-  let summary = `Immediate containment on ${targetLot.lotCode} isolates downstream assemblies before field shipment.`;
+  let summary = `Immediate containment on ${targetLot.lotCode} (${scopePct}% batch scope) isolates downstream assemblies before field shipment.`;
 
   if (options.scenario === 'DELAYED_RECALL') {
     factor = Math.round((1 + (delayDays / 7) * 0.45) * 100) / 100;
@@ -257,11 +259,12 @@ export function simulateMitigation(
     summary = `Delaying containment ${delayDays} days on ${targetLot.lotCode} propagates defective units across field assemblies (+${Math.round((factor - 1) * 100)}% SLA & recall cost).`;
   } else if (options.scenario === 'REROUTE_BACKUP') {
     const capacityShortfall = Math.max(0, 100 - capacityCoveragePct) / 100;
-    factor = backup ? 0.24 + capacityShortfall * 0.2 : 0.38;
+    const baseRerouteFactor = backup ? 0.24 + capacityShortfall * 0.2 : 0.38;
+    factor = Math.round((0.06 + (baseRerouteFactor - 0.06) * scopeScale) * 100) / 100;
     recommendedDisposition = 'RETURN_TO_VENDOR_SCAR';
     summary = backup
-      ? `Issue SCAR on ${targetLot.lotCode} and reroute supply to ${backup.name} (${backup.region}, ${capacityCoveragePct}% capacity coverage), reducing exposure by ${Math.round((1 - factor) * 100)}%.`
-      : `Quarantine ${targetLot.lotCode} with internal stock reallocation (no pre-qualified backup supplier on file).`;
+      ? `Issue SCAR on ${targetLot.lotCode} (${scopePct}% scope) and reroute supply to ${backup.name} (${backup.region}, ${capacityCoveragePct}% capacity coverage), reducing exposure by ${Math.round((1 - factor) * 100)}%.`
+      : `Quarantine ${targetLot.lotCode} (${scopePct}% scope) with internal stock reallocation (no pre-qualified backup supplier on file).`;
   }
 
   const simulatedExposureUsd = Math.round(baselineExposureUsd * factor);

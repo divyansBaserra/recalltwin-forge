@@ -98,7 +98,8 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
           <path
             d={`M ${x1} ${y1} Q ${mx} ${my}, ${x2} ${y2}`}
             fill="none"
-            stroke={isActive ? '#007aff' : '#c7c7cc'}
+            className={isActive && (src.status === 'QUARANTINED' || dst.status === 'QUARANTINED') ? 'rt-edge-pulse' : undefined}
+            stroke={isActive ? (src.status === 'QUARANTINED' || dst.status === 'QUARANTINED' ? '#ff3b30' : '#007aff') : '#c7c7cc'}
             strokeWidth={isActive ? 2.2 : 1.25}
             opacity={isActive ? 0.96 : 0.55}
             markerEnd={isActive ? 'url(#rt-arrow-active)' : 'url(#rt-arrow-muted)'}

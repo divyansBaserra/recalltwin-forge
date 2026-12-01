@@ -105,6 +105,7 @@ export interface SimulationOptions {
   scenario: 'QUARANTINE_NOW' | 'DELAYED_RECALL' | 'REROUTE_BACKUP';
   targetLotId: string;
   delayDays?: number;
+  containmentScopePct?: number;
 }
 
 export interface SimulationDelta {
@@ -176,6 +177,7 @@ export interface PrecisionRecallTelemetry {
   lotCode: string;
   fmea: FmeaTelemetry;
   exposureCurve: ExposureCurvePoint[];
+  breakevenDelayDay: number;
   readinessPct: number;
   readinessItems: AuditReadinessItem[];
   siblingCorrelations: SiblingCorrelation[];

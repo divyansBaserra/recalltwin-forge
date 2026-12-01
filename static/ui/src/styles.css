@@ -645,4 +645,35 @@ body {
   color: transparent;
 }
 
+@keyframes rtDashFlow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.rt-edge-pulse {
+  stroke-dasharray: 8 4;
+  animation: rtDashFlow 1.4s linear infinite;
+}
+
+@media print {
+  .rt-tabs,
+  .rt-actions,
+  .rt-action-dock,
+  .rt-playbook {
+    display: none !important;
+  }
+  body {
+    background: #ffffff;
+  }
+  .rt-card {
+    box-shadow: none;
+    border: 1px solid #d2d2d7;
+    break-inside: avoid;
+  }
+}
+
 
