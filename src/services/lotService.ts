@@ -18,13 +18,14 @@ import {
   upsertSupplier,
 } from '../storage/repository';
 import { ensureSchema } from '../storage/schema';
-import { fetchJiraIssueSummary, postClearanceComment } from './atlassianSync';
+import { fetchJiraIssueSummary, createCapaJiraIssue, postClearanceComment } from './atlassianSync';
 import { syncLotsToTeamworkGraph } from './twgService';
 
 const VALID_STANDARDS = new Set<RegulatedStandard>(['FDA_21_CFR_820', 'ISO_26262', 'AS9100']);
 
 export interface CreateLotInput {
   actorAccountId: string;
+  projectKey?: string;
   lotCode: string;
   partNumber: string;
   partName: string;
@@ -40,6 +41,7 @@ export interface CreateLotInput {
   newAssemblyStandard?: string;
   newAssemblySlaPerDay?: number;
   issueKey?: string;
+  autoCreateCapa?: boolean;
 }
 
 function slugId(prefix: string, raw: string): string {
@@ -176,6 +178,27 @@ export async function createCustomLotAndLineage(input: CreateLotInput): Promise<
       issueKey: input.issueKey,
     });
     linkedIssueKey = linked.issueKey;
+  } else if (input.autoCreateCapa && input.projectKey) {
+    const created = await createCapaJiraIssue(
+      input.projectKey,
+      `[RecallTwin CAPA] ${partName} in ${lotCode}`,
+      `Registered component lot ${lotCode} (${partNumber}) with status ${status}. Units: ${unitCount}.`,
+      input.actorAccountId,
+    );
+    if (created) {
+      const artId = `art-jira-${created.key.toLowerCase()}`;
+      await upsertArtifact({
+        id: artId,
+        kind: 'JIRA_ISSUE',
+        externalKey: created.key,
+        title: `[RecallTwin CAPA] ${partName} in ${lotCode}`.slice(0, 140),
+        ownerAccountId: input.actorAccountId,
+        status: 'TO_DO',
+        url: created.url,
+      });
+      await upsertEdge({ sourceId: lotId, targetId: artId, relation: 'TRACKED_IN_JIRA' });
+      linkedIssueKey = created.key;
+    }
   }
 
   await recordAuditEvent(lotId, input.actorAccountId, 'LOT_REGISTERED', `Registered ${lotCode} (${partName}) [${status}]`);

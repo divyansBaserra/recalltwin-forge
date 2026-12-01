@@ -169,11 +169,12 @@ resolver.define('syncTwgConnector', async (req: Request<Record<string, unknown>>
 });
 
 resolver.define('createLotAction', async (req: Request<Record<string, unknown>>) => {
-  const { accountId } = extractContextIds(req);
+  const { accountId, projectKey } = extractContextIds(req);
   const actorId = requireUiActor(accountId, 'createLotAction');
   const payload = (req.payload ?? {}) as Omit<CreateLotInput, 'actorAccountId'>;
   return createCustomLotAndLineage({
     ...payload,
+    projectKey: payload.projectKey ?? projectKey,
     actorAccountId: actorId,
   });
 });

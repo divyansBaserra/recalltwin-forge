@@ -20,8 +20,10 @@ export const App: React.FC = () => {
   const [state, setState] = useState<DashboardState | null>(null);
   const [selectedLotId, setSelectedLotId] = useState<string>('lot-402');
   const [selectedNodeId, setSelectedNodeId] = useState<string>('lot-402');
+  const [maxHops, setMaxHops] = useState<number>(4);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
+  const [showIssueLinkBox, setShowIssueLinkBox] = useState<boolean>(false);
   const [linkLotId, setLinkLotId] = useState<string>('');
   const [simulation, setSimulation] = useState<SimulationDelta | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('GRAPH');
@@ -147,11 +149,60 @@ export const App: React.FC = () => {
   const localBlast = useMemo(() => {
     if (!state || state.dataset.lots.length === 0) return state?.blast ?? null;
     try {
-      return computeBlastRadius({ ...state.dataset, rootId: selectedLotId, maxHops: 4 });
+      return computeBlastRadius({ ...state.dataset, rootId: selectedLotId, maxHops });
     } catch {
       return state.blast;
     }
-  }, [state, selectedLotId]);
+  }, [state, selectedLotId, maxHops]);
+
+  const scenarioComparisons = useMemo(() => {
+    if (!state || !localBlast) return [];
+    const modes: Array<'REROUTE_BACKUP' | 'QUARANTINE_NOW' | 'DELAYED_RECALL'> = [
+      'REROUTE_BACKUP',
+      'QUARANTINE_NOW',
+      'DELAYED_RECALL',
+    ];
+    return modes.map((scenario) =>
+      simulateMitigation(localBlast, state.dataset.lots, state.dataset.suppliers, {
+        scenario,
+        targetLotId: selectedLotId,
+      }),
+    );
+  }, [state, localBlast, selectedLotId]);
+
+  function handleExportReport(format: 'md' | 'json') {
+    if (!localBlast || !currentLot) return;
+    const isJson = format === 'json';
+    const content = isJson
+      ? JSON.stringify({ lot: currentLot, blast: localBlast, scenarios: scenarioComparisons }, null, 2)
+      : [
+          `# RecallTwin 8D CAPA Audit Report: ${currentLot.lotCode}`,
+          `Generated: ${new Date().toISOString()}`,
+          '',
+          `- **Part:** ${currentLot.partNumber} (${currentLot.partName})`,
+          `- **Status:** ${currentLot.status} | **AIAG-VDA AP:** ${localBlast.actionPriority} | **FDA Class:** ${localBlast.fdaRecallClass}`,
+          `- **Risk Score:** ${localBlast.containmentRiskScore}/100 | **Ripple Index:** ${localBlast.rippleIndex}`,
+          `- **Units at Risk:** ${localBlast.unitsAtRisk} | **Est. Exposure:** $${localBlast.estimatedRecallCostUsd.toLocaleString()}`,
+          '',
+          '## Affected Regulated Assemblies',
+          ...localBlast.affectedAssemblies.map(
+            (a) => `- ${a.name} (${a.regulatedStandard}) - $${a.slaPenaltyPerDayUsd.toLocaleString()}/day SLA`,
+          ),
+          '',
+          '## Mitigation Scenarios',
+          ...scenarioComparisons.map(
+            (s) => `- **${s.scenario}**: $${s.simulatedExposureUsd.toLocaleString()} (${s.recommendedDisposition}) - ${s.summary}`,
+          ),
+        ].join('\n');
+
+    const blob = new Blob([content], { type: isJson ? 'application/json' : 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `recalltwin-${currentLot.lotCode.toLowerCase()}.${format}`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
 
   function handleSimulate(scenario: 'QUARANTINE_NOW' | 'REROUTE_BACKUP' | 'DELAYED_RECALL') {
     if (!state || !localBlast) return;
@@ -331,6 +382,12 @@ export const App: React.FC = () => {
               AIAG-VDA AP: <strong>{blast.actionPriority}</strong> | Risk Score: <strong>{blast.containmentRiskScore}/100</strong> |{' '}
               Units at Risk: <strong>{blast.unitsAtRisk}</strong> | Exposure: <strong>${blast.estimatedRecallCostUsd.toLocaleString()}</strong>
             </p>
+            {blast.affectedAssemblies.length > 0 && (
+              <p style={{ fontSize: 12, color: '#42526e', margin: '0 0 8px' }}>
+                <strong>Affected Assemblies:</strong>{' '}
+                {blast.affectedAssemblies.map((a) => `${a.name} (${a.regulatedStandard})`).join(', ')}
+              </p>
+            )}
             <div className="rt-actions">
               <button className="rt-btn rt-btn-danger" disabled={busy} onClick={() => void handleStatusChange('QUARANTINED')}>
                 Quarantine Lot
@@ -341,7 +398,24 @@ export const App: React.FC = () => {
               <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handlePublishDossier()}>
                 Publish 8D Dossier
               </button>
+              {state.issueKey && (
+                <button className="rt-btn" type="button" onClick={() => setShowIssueLinkBox(!showIssueLinkBox)}>
+                  {showIssueLinkBox ? 'Hide Lot Linker' : 'Link Another Lot'}
+                </button>
+              )}
             </div>
+            {showIssueLinkBox && state.issueKey && (
+              <div className="rt-actions" style={{ marginTop: 10 }}>
+                <select className="rt-select" value={linkLotId || lots[0].id} onChange={(e) => setLinkLotId(e.target.value)}>
+                  {lots.map((l) => (
+                    <option key={l.id} value={l.id}>{l.lotCode} ({l.status})</option>
+                  ))}
+                </select>
+                <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleLinkCurrentIssue()}>
+                  Link to {state.issueKey}
+                </button>
+              </div>
+            )}
           </div>
         ) : null}
       </div>
@@ -489,6 +563,16 @@ export const App: React.FC = () => {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
                   <strong>Interactive Multi-Hop Blast Radius ({blast.recommendedAction})</strong>
                   <div className="rt-actions">
+                    <select
+                      className="rt-select"
+                      aria-label="Blast traversal depth"
+                      value={maxHops}
+                      onChange={(e) => setMaxHops(Number(e.target.value))}
+                    >
+                      {[1, 2, 3, 4, 5, 6].map((h) => (
+                        <option key={h} value={h}>Depth: {h} {h === 1 ? 'Hop' : 'Hops'}</option>
+                      ))}
+                    </select>
                     <button className="rt-btn rt-btn-danger" disabled={busy} onClick={() => void handleStatusChange('QUARANTINED')}>
                       Quarantine Lot
                     </button>
@@ -498,7 +582,19 @@ export const App: React.FC = () => {
                     <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handlePublishDossier()}>
                       Publish 8D Dossier to Confluence
                     </button>
+                    <button className="rt-btn" type="button" onClick={() => handleExportReport('md')}>
+                      Export 8D (.md)
+                    </button>
+                    <button className="rt-btn" type="button" onClick={() => handleExportReport('json')}>
+                      Export JSON
+                    </button>
                   </div>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 11, color: '#5e6c84', marginBottom: 8 }}>
+                  <span><span className="rt-badge rt-badge-QUARANTINED">QUARANTINED</span> Blocked Hold</span>
+                  <span><span className="rt-badge rt-badge-AT_RISK">AT_RISK</span> Upstream / Goal Impact</span>
+                  <span><span className="rt-badge rt-badge-CLEARED">CLEARED / APPROVED</span> Verified Safe</span>
+                  <span>Click any node to highlight active dependencies</span>
                 </div>
                 <BlastGraphCanvas
                   nodes={blast.graphNodes}
@@ -572,7 +668,13 @@ export const App: React.FC = () => {
           )}
 
           {activeTab === 'SIMULATOR' && (
-            <SimulationPanel targetLotId={selectedLotId} simulation={simulation} busy={busy} onSimulate={handleSimulate} />
+            <SimulationPanel
+              targetLotId={selectedLotId}
+              simulation={simulation}
+              comparisons={scenarioComparisons}
+              busy={busy}
+              onSimulate={handleSimulate}
+            />
           )}
 
           {activeTab === 'TWG' && (

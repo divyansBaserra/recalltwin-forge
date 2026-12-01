@@ -16,6 +16,7 @@ export interface CreateLotFormPayload {
   newAssemblyStandard?: 'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100';
   newAssemblySlaPerDay?: number;
   issueKey?: string;
+  autoCreateCapa?: boolean;
 }
 
 interface Props {
@@ -45,6 +46,7 @@ export const LotManagerModal: React.FC<Props> = ({ suppliers, assemblies, busy, 
   const [newAssemblyStandard, setNewAssemblyStandard] = useState<'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100'>('FDA_21_CFR_820');
   const [newAssemblySlaPerDay, setNewAssemblySlaPerDay] = useState('14500');
   const [issueKey, setIssueKey] = useState('');
+  const [autoCreateCapa, setAutoCreateCapa] = useState(true);
   const [localError, setLocalError] = useState<string | null>(null);
 
   async function handleFormSubmit(e: React.FormEvent) {
@@ -80,6 +82,7 @@ export const LotManagerModal: React.FC<Props> = ({ suppliers, assemblies, busy, 
       newAssemblyStandard: useNewAssembly ? newAssemblyStandard : undefined,
       newAssemblySlaPerDay: useNewAssembly ? Number(newAssemblySlaPerDay) || 12000 : undefined,
       issueKey: issueKey.trim() || undefined,
+      autoCreateCapa: !issueKey.trim() && autoCreateCapa,
     });
   }
 
@@ -180,8 +183,15 @@ export const LotManagerModal: React.FC<Props> = ({ suppliers, assemblies, busy, 
 
           <label className="rt-field" style={{ gridColumn: '1 / -1' }}>
             <span>Link Existing Jira CAPA Issue (Optional, e.g. KAN-1)</span>
-            <input className="rt-input" placeholder="KAN-1" value={issueKey} onChange={(e) => setIssueKey(e.target.value)} maxLength={24} />
+            <input className="rt-input" placeholder="Leave blank to auto-create CAPA issue below" value={issueKey} onChange={(e) => setIssueKey(e.target.value)} maxLength={24} />
           </label>
+
+          {!issueKey.trim() && (
+            <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#42526e' }}>
+              <input type="checkbox" checked={autoCreateCapa} onChange={(e) => setAutoCreateCapa(e.target.checked)} />
+              <span>Automatically create and link a new Jira CAPA issue in this project</span>
+            </label>
+          )}
 
           <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
             <button className="rt-btn" type="button" onClick={onClose}>Cancel</button>

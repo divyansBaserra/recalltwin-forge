@@ -62,6 +62,25 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
 
   return (
     <div style={{ display: 'grid', gap: 12 }}>
+      <div className="rt-grid-kpis" style={{ marginBottom: 0 }}>
+        <div className="rt-card">
+          <div className="rt-kpi-label">Data Residency</div>
+          <div style={{ fontWeight: 700, marginTop: 4, color: '#006644' }}>Runs on Atlassian (Zero Egress)</div>
+        </div>
+        <div className="rt-card">
+          <div className="rt-kpi-label">Rovo Agent &amp; Skill</div>
+          <div style={{ fontWeight: 700, marginTop: 4 }}>RecallTwin CAPA Agent</div>
+        </div>
+        <div className="rt-card">
+          <div className="rt-kpi-label">Atlassian MCP Server</div>
+          <div style={{ fontWeight: 700, marginTop: 4 }}>recalltwin-mcp (4 tools)</div>
+        </div>
+        <div className="rt-card">
+          <div className="rt-kpi-label">Forge SQL &amp; TWG</div>
+          <div style={{ fontWeight: 700, marginTop: 4 }}>6 MySQL Tables + Graph Sync</div>
+        </div>
+      </div>
+
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div>
