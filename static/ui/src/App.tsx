@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { invoke, router, view } from '@forge/bridge';
+import { invoke, NavigationTarget, router, view } from '@forge/bridge';
 import { computeBlastRadius, simulateMitigation } from '../../../src/domain/blastRadius';
 import { BlastGraphCanvas } from './components/BlastGraphCanvas';
 import { CreateLotFormPayload, LotManagerModal } from './components/LotManagerModal';
@@ -12,7 +12,13 @@ type TabKey = 'GRAPH' | 'SIMULATOR' | 'TWG' | 'AUDIT';
 type StatusFilter = 'ALL' | 'QUARANTINED' | 'AT_RISK' | 'CLEARED';
 
 function isSafeAtlassianPath(url: string | undefined): url is string {
-  return Boolean(url && (url.startsWith('/wiki/') || url.startsWith('/browse/') || url.startsWith('https://')));
+  return Boolean(
+    url &&
+      (url.startsWith('/wiki/') ||
+        url.startsWith('/browse/') ||
+        url.startsWith('content:') ||
+        url.startsWith('https://')),
+  );
 }
 
 export const App: React.FC = () => {
@@ -65,9 +71,24 @@ export const App: React.FC = () => {
   }, []);
 
   async function openSafeUrl(url?: string) {
-    if (isSafeAtlassianPath(url)) {
-      await router.open(url);
+    if (!isSafeAtlassianPath(url)) {
+      return;
     }
+    if (url.startsWith('/browse/')) {
+      const key = url.slice('/browse/'.length).trim();
+      if (/^[A-Z][A-Z0-9_]{1,15}-\d{1,8}$/.test(key)) {
+        await router.open({ target: NavigationTarget.Issue, issueKey: key });
+        return;
+      }
+    }
+    if (url.startsWith('content:')) {
+      const contentId = url.slice('content:'.length).trim();
+      if (/^[A-Za-z0-9_-]{1,32}$/.test(contentId)) {
+        await router.open({ target: NavigationTarget.ContentView, contentId });
+        return;
+      }
+    }
+    await router.open(url);
   }
 
   async function handleSeedDemo() {
@@ -228,13 +249,13 @@ export const App: React.FC = () => {
     try {
       const res = (await invoke('publishDossierAction', { lotId: selectedLotId })) as {
         published: boolean;
-        page?: { title: string; url: string };
+        page?: { id?: string; title: string; url: string };
       };
       setNotice(
         res.published && res.page
           ? {
               text: `Published Confluence 8D CAPA Dossier: ${res.page.title}`,
-              linkUrl: res.page.url,
+              linkUrl: res.page.id ? `content:${res.page.id}` : res.page.url,
               linkLabel: 'Open Confluence Dossier',
             }
           : { text: 'Confluence space unavailable; 8D dossier generated via Rovo action fallback.' },
