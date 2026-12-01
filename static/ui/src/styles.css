@@ -615,3 +615,34 @@ body {
   margin-top: 2px;
 }
 
+/* Apple Intelligence Feature Ribbon */
+.rt-intel-ribbon {
+  padding: 1.5px;
+  border-radius: 15px;
+  background: linear-gradient(120deg, rgba(0, 113, 227, 0.42), rgba(94, 92, 230, 0.32), rgba(52, 199, 89, 0.36));
+  margin-bottom: 16px;
+}
+
+.rt-intel-inner {
+  background: rgba(255, 255, 255, 0.96);
+  border-radius: 13.5px;
+  padding: 12px 18px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.rt-intel-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  background: linear-gradient(90deg, #0071e3, #5e5ce6);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+

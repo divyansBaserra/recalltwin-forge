@@ -665,6 +665,33 @@ export const App: React.FC = () => {
             }}
           />
 
+          {(() => {
+            const reroute = scenarioComparisons.find((s) => s.scenario === 'REROUTE_BACKUP');
+            if (!reroute) return null;
+            return (
+              <div className="rt-intel-ribbon">
+                <div className="rt-intel-inner">
+                  <div>
+                    <div className="rt-intel-label">Live Containment Intelligence</div>
+                    <div style={{ fontSize: 13.5, color: '#1d1d1f', fontWeight: 500, marginTop: 2 }}>
+                      {reroute.summary}
+                    </div>
+                  </div>
+                  <button
+                    className="rt-btn rt-btn-primary"
+                    type="button"
+                    onClick={() => {
+                      handleSimulate('REROUTE_BACKUP');
+                      setActiveTab('SIMULATOR');
+                    }}
+                  >
+                    Inspect Tradeoff
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="rt-grid-kpis">
             <div className="rt-card">
               <div className="rt-kpi-label">Selected Lot Status</div>
@@ -772,11 +799,17 @@ export const App: React.FC = () => {
                     </button>
                   </div>
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 11.5, color: '#6e6e73', marginBottom: 10 }}>
-                  <span><span className="rt-badge rt-badge-QUARANTINED">QUARANTINED</span> Blocked Hold</span>
-                  <span><span className="rt-badge rt-badge-AT_RISK">AT_RISK</span> Upstream / Goal Impact</span>
-                  <span><span className="rt-badge rt-badge-CLEARED">CLEARED / APPROVED</span> Verified Safe</span>
-                  <span>Click any node to highlight active dependencies</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, fontSize: 11.5, color: '#6e6e73', marginBottom: 10, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                    <span><span className="rt-badge rt-badge-QUARANTINED">QUARANTINED</span> Blocked Hold</span>
+                    <span><span className="rt-badge rt-badge-AT_RISK">AT_RISK</span> Upstream / Goal Impact</span>
+                    <span><span className="rt-badge rt-badge-CLEARED">CLEARED / APPROVED</span> Verified Safe</span>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    <span className="rt-mono-chip">Lots: {blast.affectedLots.length}</span>
+                    <span className="rt-mono-chip">Assemblies: {blast.affectedAssemblies.length}</span>
+                    <span className="rt-mono-chip">Jira/SOP/Goals: {blast.affectedArtifacts.length}</span>
+                  </div>
                 </div>
                 <BlastGraphCanvas
                   nodes={blast.graphNodes}
