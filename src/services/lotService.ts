@@ -1,0 +1,184 @@
+import { Assembly, ComponentLot, LotStatus, RegulatedStandard, Supplier } from '../domain/types';
+import {
+  assertJiraIssueKey,
+  assertLotStatus,
+  assertNonEmptyText,
+  assertPositiveNumber,
+  assertSafeId,
+  ValidationError,
+} from '../domain/validation';
+import {
+  loadGraphDataset,
+  recordAuditEvent,
+  resolveNodeIdByQuery,
+  upsertArtifact,
+  upsertAssembly,
+  upsertEdge,
+  upsertLot,
+  upsertSupplier,
+} from '../storage/repository';
+import { ensureSchema } from '../storage/schema';
+import { fetchJiraIssueSummary, postClearanceComment } from './atlassianSync';
+import { syncLotsToTeamworkGraph } from './twgService';
+
+const VALID_STANDARDS = new Set<RegulatedStandard>(['FDA_21_CFR_820', 'ISO_26262', 'AS9100']);
+
+export interface CreateLotInput {
+  actorAccountId: string;
+  lotCode: string;
+  partNumber: string;
+  partName: string;
+  status: LotStatus;
+  unitCount: number;
+  unitCostUsd: number;
+  firmwareVersion?: string;
+  supplierId?: string;
+  newSupplierName?: string;
+  newSupplierRegion?: string;
+  assemblyId?: string;
+  newAssemblyName?: string;
+  newAssemblyStandard?: string;
+  newAssemblySlaPerDay?: number;
+  issueKey?: string;
+}
+
+function slugId(prefix: string, raw: string): string {
+  const clean = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
+  return `${prefix}-${clean || Date.now().toString(36)}`;
+}
+
+function assertStandard(value: unknown): RegulatedStandard {
+  if (typeof value === 'string' && VALID_STANDARDS.has(value as RegulatedStandard)) {
+    return value as RegulatedStandard;
+  }
+  throw new ValidationError('regulatedStandard must be FDA_21_CFR_820, ISO_26262, or AS9100');
+}
+
+async function resolveOrCreateSupplier(input: CreateLotInput): Promise<string> {
+  if (input.supplierId) {
+    return assertSafeId(input.supplierId, 'supplierId');
+  }
+  const name = assertNonEmptyText(input.newSupplierName, 'newSupplierName', 100);
+  const region = assertNonEmptyText(input.newSupplierRegion ?? 'Global Supply', 'newSupplierRegion', 80);
+  const id = slugId('sup', name);
+  const supplier: Supplier = { id, name, tier: 'TIER_1', region, riskRating: 45 };
+  await upsertSupplier(supplier);
+  return id;
+}
+
+async function resolveOrCreateAssembly(input: CreateLotInput, lotId: string): Promise<string | null> {
+  if (input.assemblyId) {
+    return assertSafeId(input.assemblyId, 'assemblyId');
+  }
+  if (!input.newAssemblyName || !input.newAssemblyName.trim()) {
+    return null;
+  }
+  const name = assertNonEmptyText(input.newAssemblyName, 'newAssemblyName', 120);
+  const std = assertStandard(input.newAssemblyStandard ?? 'FDA_21_CFR_820');
+  const sla = assertPositiveNumber(input.newAssemblySlaPerDay ?? 12000, 'newAssemblySlaPerDay', 500000);
+  const id = slugId('asm', name);
+  const assembly: Assembly = {
+    id,
+    name,
+    productLine: 'Custom Production Line',
+    regulatedStandard: std,
+    slaPenaltyPerDayUsd: sla,
+    lotIds: [lotId],
+  };
+  await upsertAssembly(assembly);
+  return id;
+}
+
+export async function linkJiraIssueToLot(params: {
+  actorAccountId: string;
+  lotId: string;
+  issueKey: string;
+}): Promise<{ lotCode: string; issueKey: string; summary: string }> {
+  await ensureSchema();
+  const safeLotId = assertSafeId(params.lotId, 'lotId');
+  const safeKey = assertJiraIssueKey(params.issueKey.trim().toUpperCase());
+  const dataset = await loadGraphDataset(safeLotId);
+  const lot = dataset.lots.find((l) => l.id === safeLotId);
+  if (!lot) {
+    throw new ValidationError(`Component lot not found: ${safeLotId}`);
+  }
+
+  const fetched = await fetchJiraIssueSummary(safeKey);
+  if (!fetched) {
+    throw new ValidationError(`Jira issue ${safeKey} not found or inaccessible to current user`);
+  }
+  const summary = fetched.summary;
+  const artId = `art-jira-${safeKey.toLowerCase()}`;
+
+  await upsertArtifact({
+    id: artId,
+    kind: 'JIRA_ISSUE',
+    externalKey: safeKey,
+    title: summary.slice(0, 140),
+    ownerAccountId: params.actorAccountId,
+    status: fetched.status,
+    url: fetched.url,
+  });
+  await upsertEdge({ sourceId: safeLotId, targetId: artId, relation: 'TRACKED_IN_JIRA' });
+  await postClearanceComment(
+    safeKey,
+    `[RecallTwin] Linked ${safeKey} to lot ${lot.lotCode} (${lot.partName}). Current lot status: ${lot.status}.`,
+  );
+  await recordAuditEvent(safeLotId, params.actorAccountId, 'JIRA_LINKED', `Linked ${safeKey} to ${lot.lotCode}`);
+
+  return { lotCode: lot.lotCode, issueKey: safeKey, summary };
+}
+
+export async function createCustomLotAndLineage(input: CreateLotInput): Promise<{
+  lot: ComponentLot;
+  linkedIssueKey: string | null;
+  twgSyncMessage: string;
+}> {
+  await ensureSchema();
+  const lotCode = assertNonEmptyText(input.lotCode, 'lotCode', 48);
+  const partNumber = assertNonEmptyText(input.partNumber, 'partNumber', 48);
+  const partName = assertNonEmptyText(input.partName, 'partName', 120);
+  const status = assertLotStatus(input.status);
+  const unitCount = Math.round(assertPositiveNumber(input.unitCount, 'unitCount', 1000000));
+  const unitCostUsd = assertPositiveNumber(input.unitCostUsd, 'unitCostUsd', 1000000);
+  const lotId = slugId('lot', lotCode);
+
+  const existing = await resolveNodeIdByQuery(lotCode);
+  if (existing && existing !== lotId) {
+    throw new ValidationError(`Lot code already exists under ${existing}`);
+  }
+
+  const supplierId = await resolveOrCreateSupplier(input);
+  const lot: ComponentLot = {
+    id: lotId,
+    lotCode,
+    partNumber,
+    partName,
+    supplierId,
+    firmwareVersion: input.firmwareVersion?.trim() ? input.firmwareVersion.trim().slice(0, 48) : undefined,
+    status,
+    unitCount,
+    unitCostUsd,
+  };
+  await upsertLot(lot);
+  await upsertEdge({ sourceId: supplierId, targetId: lotId, relation: 'SUPPLIES' });
+
+  const assemblyId = await resolveOrCreateAssembly(input, lotId);
+  if (assemblyId) {
+    await upsertEdge({ sourceId: lotId, targetId: assemblyId, relation: 'INSTALLED_IN' });
+  }
+
+  let linkedIssueKey: string | null = null;
+  if (input.issueKey && input.issueKey.trim()) {
+    const linked = await linkJiraIssueToLot({
+      actorAccountId: input.actorAccountId,
+      lotId,
+      issueKey: input.issueKey,
+    });
+    linkedIssueKey = linked.issueKey;
+  }
+
+  await recordAuditEvent(lotId, input.actorAccountId, 'LOT_REGISTERED', `Registered ${lotCode} (${partName}) [${status}]`);
+  const sync = await syncLotsToTeamworkGraph([lot]);
+  return { lot, linkedIssueKey, twgSyncMessage: sync.message };
+}

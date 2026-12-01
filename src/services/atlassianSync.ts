@@ -1,0 +1,184 @@
+import api, { route } from '@forge/api';
+import { BlastRadiusResult, ComponentLot } from '../domain/types';
+import { assertJiraIssueKey, assertNonEmptyText } from '../domain/validation';
+
+export interface CreatedJiraIssue {
+  key: string;
+  id: string;
+  url: string;
+}
+
+export interface PublishedConfluencePage {
+  id: string;
+  title: string;
+  url: string;
+}
+
+export async function createCapaJiraIssue(
+  projectKey: string,
+  summary: string,
+  descriptionText: string,
+  assigneeAccountId?: string,
+): Promise<CreatedJiraIssue | null> {
+  const safeProject = assertNonEmptyText(projectKey, 'projectKey', 20);
+  const safeSummary = assertNonEmptyText(summary, 'summary', 200);
+  const safeDesc = assertNonEmptyText(descriptionText, 'descriptionText', 1800);
+
+  const typesRes = await api.asUser().requestJira(route`/rest/api/3/issue/createmeta/${safeProject}/issuetypes`);
+  let issueTypeName = 'Task';
+  if (typesRes.ok) {
+    const meta = (await typesRes.json()) as { issueTypes?: Array<{ name?: string; subtask?: boolean }> };
+    const topLevel = meta.issueTypes?.find((t) => !t.subtask && t.name);
+    if (topLevel?.name) {
+      issueTypeName = topLevel.name;
+    }
+  }
+
+  const body = {
+    fields: {
+      project: { key: safeProject },
+      summary: safeSummary,
+      issuetype: { name: issueTypeName },
+      ...(assigneeAccountId ? { assignee: { accountId: assigneeAccountId } } : {}),
+      description: {
+        type: 'doc',
+        version: 1,
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: safeDesc }] }],
+      },
+    },
+  };
+
+  const res = await api.asUser().requestJira(route`/rest/api/3/issue`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    return null;
+  }
+  const created = (await res.json()) as { id: string; key: string };
+  return { id: created.id, key: created.key, url: `/browse/${created.key}` };
+}
+
+export async function fetchJiraIssueSummary(
+  issueKey: string,
+): Promise<{ key: string; summary: string; status: string; url: string } | null> {
+  const safeKey = assertJiraIssueKey(issueKey);
+  const res = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/issue/${safeKey}?fields=summary,status`);
+  if (!res.ok) {
+    return null;
+  }
+  const data = (await res.json()) as {
+    key?: string;
+    fields?: { summary?: string; status?: { name?: string } };
+  };
+  const key = data.key ?? safeKey;
+  return {
+    key,
+    summary: data.fields?.summary ?? `Linked issue ${key}`,
+    status: data.fields?.status?.name ?? 'IN_PROGRESS',
+    url: `/browse/${key}`,
+  };
+}
+
+export async function postClearanceComment(issueKey: string, commentText: string): Promise<boolean> {
+  const safeKey = assertJiraIssueKey(issueKey);
+  const safeText = assertNonEmptyText(commentText, 'commentText', 1800);
+  const res = await api.asUser().requestJira(route`/rest/api/3/issue/${safeKey}/comment`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      body: {
+        type: 'doc',
+        version: 1,
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: safeText }] }],
+      },
+    }),
+  });
+  return res.ok;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function buildDossierStorageHtml(lot: ComponentLot, blast: BlastRadiusResult): string {
+  const asmRows = blast.affectedAssemblies
+    .map(
+      (a) =>
+        `<tr><td>${escapeHtml(a.name)}</td><td>${escapeHtml(a.regulatedStandard)}</td><td>$${a.slaPenaltyPerDayUsd.toLocaleString()}/day</td></tr>`,
+    )
+    .join('');
+
+  return [
+    `<h1>8D CAPA Containment Dossier: ${escapeHtml(lot.lotCode)}</h1>`,
+    `<p><strong>Regulatory Basis:</strong> FDA 21 CFR 820.100 &amp; 7.3(m) (${escapeHtml(blast.fdaRecallClass)}) | <strong>AIAG-VDA Action Priority:</strong> ${escapeHtml(blast.actionPriority)} | <strong>Ripple Index:</strong> ${blast.rippleIndex}</p>`,
+    `<p><strong>D2 Problem Definition:</strong> ${escapeHtml(lot.partNumber)} - ${escapeHtml(lot.partName)} | <strong>Status:</strong> ${escapeHtml(lot.status)} | <strong>Units at Risk:</strong> ${blast.unitsAtRisk}</p>`,
+    `<p><strong>D3 Interim Containment Action (ICA):</strong> ${escapeHtml(blast.recommendedAction)} | <strong>Risk Score:</strong> ${blast.containmentRiskScore}/100 | <strong>Est. Recall Cost:</strong> $${blast.estimatedRecallCostUsd.toLocaleString()}</p>`,
+    `<p><strong>D4-D7 Root Cause &amp; Recurrence Prevention:</strong> Trace upstream supplier batch, validate backup supplier qualification, and update FMEA/SOP controls in Confluence.</p>`,
+    `<h2>Affected Regulated Assemblies</h2>`,
+    `<table><thead><tr><th>Assembly</th><th>Standard</th><th>Daily SLA Exposure</th></tr></thead><tbody>${asmRows}</tbody></table>`,
+  ].join('');
+}
+
+export async function publishConfluenceDossier(
+  lot: ComponentLot,
+  blast: BlastRadiusResult,
+  preferredSpaceKey?: string,
+): Promise<{ published: boolean; page?: PublishedConfluencePage; fallbackMarkdown: string }> {
+  const fallbackMarkdown = [
+    `# 8D CAPA Containment Dossier: ${lot.lotCode}`,
+    `- Regulatory Basis: FDA 21 CFR 820.100 (${blast.fdaRecallClass}) | AIAG-VDA AP: ${blast.actionPriority} | Ripple Index: ${blast.rippleIndex}`,
+    `- D2 Problem: ${lot.partNumber} (${lot.partName}) | Status: ${lot.status}`,
+    `- D3 Containment: ${blast.recommendedAction} | Risk Score: ${blast.containmentRiskScore}/100`,
+    `- Units at Risk: ${blast.unitsAtRisk} | Daily SLA Exposure: $${blast.dailySlaExposureUsd}`,
+  ].join('\n');
+
+  try {
+    const spacesRes = await api.asUser().requestConfluence(route`/wiki/api/v2/spaces?limit=10`);
+    if (!spacesRes.ok) {
+      return { published: false, fallbackMarkdown };
+    }
+    const spacesData = (await spacesRes.json()) as { results?: Array<{ id: string; key: string; name: string }> };
+    const spaces = spacesData.results ?? [];
+    const targetSpace =
+      (preferredSpaceKey ? spaces.find((s) => s.key === preferredSpaceKey) : undefined) ?? spaces[0];
+    if (!targetSpace) {
+      return { published: false, fallbackMarkdown };
+    }
+
+    const title = `8D CAPA Dossier - ${lot.lotCode} (${new Date().toISOString().slice(0, 10)})`;
+    const createRes = await api.asUser().requestConfluence(route`/wiki/api/v2/pages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        spaceId: targetSpace.id,
+        status: 'current',
+        title,
+        body: { representation: 'storage', value: buildDossierStorageHtml(lot, blast) },
+      }),
+    });
+    if (!createRes.ok) {
+      return { published: false, fallbackMarkdown };
+    }
+    const pageData = (await createRes.json()) as { id: string; title: string; _links?: { webui?: string } };
+    return {
+      published: true,
+      page: {
+        id: pageData.id,
+        title: pageData.title,
+        url: pageData._links?.webui ? `/wiki${pageData._links.webui}` : `/wiki/spaces/${targetSpace.key}`,
+      },
+      fallbackMarkdown,
+    };
+  } catch {
+    return { published: false, fallbackMarkdown };
+  }
+}

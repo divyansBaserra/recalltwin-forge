@@ -1,0 +1,133 @@
+export type LotStatus = 'CLEARED' | 'AT_RISK' | 'QUARANTINED';
+
+export type RegulatedStandard = 'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100';
+
+export type ActionPriority = 'HIGH' | 'MEDIUM' | 'LOW';
+
+export type FdaRecallClass = 'CLASS_I' | 'CLASS_II' | 'CLASS_III';
+
+export type NcrDisposition = 'HOLD_PENDING_MRB' | 'REWORK' | 'SCRAP' | 'RETURN_TO_VENDOR_SCAR';
+
+export type ArtifactKind = 'JIRA_ISSUE' | 'CONFLUENCE_SOP' | 'ATLASSIAN_GOAL';
+
+export type GraphRelation =
+  | 'SUPPLIES'
+  | 'INSTALLED_IN'
+  | 'GOVERNED_BY_SOP'
+  | 'TRACKED_IN_JIRA'
+  | 'BLOCKS_GOAL';
+
+export interface Supplier {
+  id: string;
+  name: string;
+  tier: 'TIER_1' | 'TIER_2';
+  region: string;
+  riskRating: number;
+  maxWeeklyCapacityUnits?: number;
+  backupSupplierId?: string;
+}
+
+export interface ComponentLot {
+  id: string;
+  lotCode: string;
+  partNumber: string;
+  partName: string;
+  supplierId: string;
+  firmwareVersion?: string;
+  status: LotStatus;
+  unitCount: number;
+  unitCostUsd: number;
+}
+
+export interface Assembly {
+  id: string;
+  name: string;
+  productLine: string;
+  regulatedStandard: RegulatedStandard;
+  slaPenaltyPerDayUsd: number;
+  lotIds: string[];
+}
+
+export interface LinkedArtifact {
+  id: string;
+  kind: ArtifactKind;
+  externalKey: string;
+  title: string;
+  ownerAccountId?: string;
+  ownerName?: string;
+  status?: string;
+  url?: string;
+}
+
+export interface LotEdge {
+  sourceId: string;
+  targetId: string;
+  relation: GraphRelation;
+}
+
+export interface GraphNodeView {
+  id: string;
+  label: string;
+  category: 'SUPPLIER' | 'LOT' | 'ASSEMBLY' | 'JIRA_ISSUE' | 'CONFLUENCE_SOP' | 'ATLASSIAN_GOAL';
+  status: string;
+  hop: number;
+}
+
+export interface BlastRadiusInput {
+  rootId: string;
+  suppliers: Supplier[];
+  lots: ComponentLot[];
+  assemblies: Assembly[];
+  artifacts: LinkedArtifact[];
+  edges: LotEdge[];
+  maxHops?: number;
+}
+
+export interface BlastRadiusResult {
+  rootId: string;
+  affectedLots: ComponentLot[];
+  affectedAssemblies: Assembly[];
+  affectedArtifacts: LinkedArtifact[];
+  containmentRiskScore: number;
+  actionPriority: ActionPriority;
+  fdaRecallClass: FdaRecallClass;
+  rippleIndex: number;
+  unitsAtRisk: number;
+  dailySlaExposureUsd: number;
+  estimatedRecallCostUsd: number;
+  recommendedAction: string;
+  graphNodes: GraphNodeView[];
+  graphEdges: LotEdge[];
+  truncated: boolean;
+}
+
+export interface SimulationOptions {
+  scenario: 'QUARANTINE_NOW' | 'DELAYED_RECALL' | 'REROUTE_BACKUP';
+  targetLotId: string;
+}
+
+export interface SimulationDelta {
+  scenario: SimulationOptions['scenario'];
+  targetLotId: string;
+  baselineExposureUsd: number;
+  simulatedExposureUsd: number;
+  savingsUsd: number;
+  exposureReductionPct: number;
+  backupSupplierName?: string;
+  capacityCoveragePct: number;
+  recommendedDisposition: NcrDisposition;
+  summary: string;
+}
+
+export interface SmeCandidate {
+  accountId: string;
+  displayName: string;
+  teamName: string;
+  activeJiraCount: number;
+  domainMatchScore: number;
+}
+
+export interface RankedSme extends SmeCandidate {
+  suitabilityScore: number;
+  rationale: string;
+}

@@ -1,0 +1,595 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { invoke, router, view } from '@forge/bridge';
+import { computeBlastRadius, simulateMitigation } from '../../../src/domain/blastRadius';
+import { BlastGraphCanvas } from './components/BlastGraphCanvas';
+import { CreateLotFormPayload, LotManagerModal } from './components/LotManagerModal';
+import { McpConsolePanel } from './components/McpConsolePanel';
+import { SimulationPanel } from './components/SimulationPanel';
+import { TwgContextPanel } from './components/TwgContextPanel';
+import { DashboardState, GraphNodeView, SimulationDelta } from './types';
+
+type TabKey = 'GRAPH' | 'SIMULATOR' | 'TWG' | 'AUDIT';
+type StatusFilter = 'ALL' | 'QUARANTINED' | 'AT_RISK' | 'CLEARED';
+
+function isSafeAtlassianPath(url: string | undefined): url is string {
+  return Boolean(url && (url.startsWith('/wiki/') || url.startsWith('/browse/') || url.startsWith('https://')));
+}
+
+export const App: React.FC = () => {
+  const [moduleKey, setModuleKey] = useState<string>('recalltwin-command-center');
+  const [state, setState] = useState<DashboardState | null>(null);
+  const [selectedLotId, setSelectedLotId] = useState<string>('lot-402');
+  const [selectedNodeId, setSelectedNodeId] = useState<string>('lot-402');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
+  const [linkLotId, setLinkLotId] = useState<string>('');
+  const [simulation, setSimulation] = useState<SimulationDelta | null>(null);
+  const [activeTab, setActiveTab] = useState<TabKey>('GRAPH');
+  const [busy, setBusy] = useState<boolean>(false);
+  const [notice, setNotice] = useState<{ text: string; linkUrl?: string; linkLabel?: string } | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  async function refreshDashboard(lotId?: string) {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const ctx = (await view.getContext()) as { moduleKey?: string };
+      if (ctx?.moduleKey) setModuleKey(ctx.moduleKey);
+      const data = (await invoke('getDashboardState', {
+        selectedRootId: lotId,
+        maxHops: 4,
+      })) as DashboardState;
+      setState(data);
+      const nextRoot = data.blast?.rootId ?? data.dataset.lots[0]?.id;
+      if (nextRoot) {
+        setSelectedNodeId(nextRoot);
+        if (data.dataset.lots.some((l) => l.id === nextRoot)) {
+          setSelectedLotId(nextRoot);
+        }
+      }
+      if (!linkLotId && data.dataset.lots[0]?.id) {
+        setLinkLotId(data.dataset.lots[0].id);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to load RecallTwin data.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    void refreshDashboard();
+  }, []);
+
+  async function openSafeUrl(url?: string) {
+    if (isSafeAtlassianPath(url)) {
+      await router.open(url);
+    }
+  }
+
+  async function handleSeedDemo() {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = (await invoke('seedDemoWorkspace', {})) as {
+        seededLots: number;
+        createdIssueKey: string | null;
+        twgSyncMessage: string;
+      };
+      setNotice({
+        text: `Seeded ${res.seededLots} lots${res.createdIssueKey ? ` and linked ${res.createdIssueKey}` : ''}. ${res.twgSyncMessage}`,
+        linkUrl: res.createdIssueKey ? `/browse/${res.createdIssueKey}` : undefined,
+        linkLabel: res.createdIssueKey ? `Open ${res.createdIssueKey}` : undefined,
+      });
+      await refreshDashboard('lot-402');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Demo seeding failed.');
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateLot(payload: CreateLotFormPayload) {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = (await invoke('createLotAction', payload)) as {
+        lot: { id: string; lotCode: string };
+        linkedIssueKey: string | null;
+        twgSyncMessage: string;
+      };
+      setShowCreateModal(false);
+      setNotice({
+        text: `Registered lot ${res.lot.lotCode}${res.linkedIssueKey ? ` and linked ${res.linkedIssueKey}` : ''}. ${res.twgSyncMessage}`,
+        linkUrl: res.linkedIssueKey ? `/browse/${res.linkedIssueKey}` : undefined,
+        linkLabel: res.linkedIssueKey ? `Open ${res.linkedIssueKey}` : undefined,
+      });
+      await refreshDashboard(res.lot.id);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to register lot.');
+      setBusy(false);
+    }
+  }
+
+  async function handleLinkCurrentIssue() {
+    if (!state?.issueKey || !linkLotId) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = (await invoke('linkIssueToLotAction', {
+        lotId: linkLotId,
+        issueKey: state.issueKey,
+      })) as { lotCode: string; issueKey: string };
+      setNotice({ text: `Linked ${res.issueKey} to lot ${res.lotCode}.` });
+      await refreshDashboard(linkLotId);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to link Jira issue.');
+      setBusy(false);
+    }
+  }
+
+  async function handleStatusChange(status: 'QUARANTINED' | 'CLEARED') {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await invoke('updateLotStatusAction', {
+        lotId: selectedLotId,
+        status,
+        reason: `Status set to ${status} via RecallTwin UI`,
+      });
+      setNotice({ text: `Lot ${selectedLotId} updated to ${status}.` });
+      await refreshDashboard(selectedLotId);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Status update failed.');
+      setBusy(false);
+    }
+  }
+
+  const localBlast = useMemo(() => {
+    if (!state || state.dataset.lots.length === 0) return state?.blast ?? null;
+    try {
+      return computeBlastRadius({ ...state.dataset, rootId: selectedLotId, maxHops: 4 });
+    } catch {
+      return state.blast;
+    }
+  }, [state, selectedLotId]);
+
+  function handleSimulate(scenario: 'QUARANTINE_NOW' | 'REROUTE_BACKUP' | 'DELAYED_RECALL') {
+    if (!state || !localBlast) return;
+    setErrorMsg(null);
+    try {
+      setSimulation(
+        simulateMitigation(localBlast, state.dataset.lots, state.dataset.suppliers, {
+          scenario,
+          targetLotId: selectedLotId,
+        }),
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Simulation failed.');
+    }
+  }
+
+  async function handlePublishDossier() {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = (await invoke('publishDossierAction', { lotId: selectedLotId })) as {
+        published: boolean;
+        page?: { title: string; url: string };
+      };
+      setNotice(
+        res.published && res.page
+          ? {
+              text: `Published Confluence 8D CAPA Dossier: ${res.page.title}`,
+              linkUrl: res.page.url,
+              linkLabel: 'Open Confluence Dossier',
+            }
+          : { text: 'Confluence space unavailable; 8D dossier generated via Rovo action fallback.' },
+      );
+      await refreshDashboard(selectedLotId);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to publish dossier.');
+      setBusy(false);
+    }
+  }
+
+  async function handleSyncConnector() {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = (await invoke('syncTwgConnector', {})) as { message: string };
+      setNotice({ text: res.message });
+      await refreshDashboard(selectedLotId);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Sync failed.');
+      setBusy(false);
+    }
+  }
+
+  function renderNodeInspector(node: GraphNodeView) {
+    if (!state) return null;
+    const isLotNode = state.dataset.lots.some((l) => l.id === node.id);
+    const sup = state.dataset.suppliers.find((s) => s.id === node.id);
+    const lot = state.dataset.lots.find((l) => l.id === node.id);
+    const asm = state.dataset.assemblies.find((a) => a.id === node.id);
+    const art = state.dataset.artifacts.find((a) => a.id === node.id);
+
+    return (
+      <div className="rt-card" style={{ background: '#fafbfc', marginTop: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ fontSize: 13 }}>
+            <strong>Node Inspector:</strong> [{node.category}] <strong>{node.label}</strong> | Status:{' '}
+            <span className={`rt-badge rt-badge-${node.status === 'QUARANTINED' || node.status === 'CLEARED' ? node.status : 'AT_RISK'}`}>
+              {node.status}
+            </span>{' '}
+            | Hop: {node.hop}
+            {sup && ` | Region: ${sup.region} | Risk Rating: ${sup.riskRating}/100`}
+            {lot && ` | Part: ${lot.partNumber} | Units: ${lot.unitCount} @ $${lot.unitCostUsd}/unit`}
+            {asm && ` | Standard: ${asm.regulatedStandard} | SLA: $${asm.slaPenaltyPerDayUsd.toLocaleString()}/day`}
+          </div>
+          <div className="rt-actions">
+            {isLotNode && node.id !== selectedLotId && (
+              <button
+                className="rt-btn"
+                onClick={() => {
+                  setSelectedLotId(node.id);
+                  setSimulation(null);
+                }}
+              >
+                Focus Blast Radius
+              </button>
+            )}
+            {art && isSafeAtlassianPath(art.url) && (
+              <button className="rt-btn rt-btn-primary" onClick={() => void openSafeUrl(art.url)}>
+                Open {art.externalKey}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!state) {
+    return (
+      <div className="rt-shell">
+        {errorMsg ? (
+          <div className="rt-card">
+            <div className="rt-banner rt-banner-error">{errorMsg}</div>
+            <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void refreshDashboard()}>
+              Retry Loading RecallTwin
+            </button>
+          </div>
+        ) : (
+          <div>Loading RecallTwin...</div>
+        )}
+      </div>
+    );
+  }
+
+  const lots = state.dataset.lots;
+  const filteredLots = statusFilter === 'ALL' ? lots : lots.filter((l) => l.status === statusFilter);
+  const blast = localBlast;
+  const currentLot = lots.find((l) => l.id === selectedLotId) ?? lots[0];
+  const activeNode = blast?.graphNodes.find((n) => n.id === selectedNodeId);
+  const hasDossierEvent = state.auditEvents.some(
+    (e) => e.lot_id === selectedLotId && e.action_type.includes('DOSSIER'),
+  );
+
+  if (moduleKey === 'recalltwin-issue-panel') {
+    const blocked = blast?.affectedLots.some((l) => l.status === 'QUARANTINED') ?? false;
+    return (
+      <div className="rt-shell" style={{ padding: 10 }}>
+        {errorMsg && <div className="rt-banner rt-banner-error">{errorMsg}</div>}
+        {notice && (
+          <div className="rt-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>{notice.text}</span>
+            {notice.linkUrl && (
+              <button className="rt-link-btn" onClick={() => void openSafeUrl(notice.linkUrl)}>
+                {notice.linkLabel ?? 'Open'}
+              </button>
+            )}
+          </div>
+        )}
+        {lots.length === 0 ? (
+          <div className="rt-empty">
+            <p>No component lot lineage seeded yet for this workspace.</p>
+            <button className="rt-btn rt-btn-primary" disabled={busy} onClick={handleSeedDemo}>
+              Seed Recall Scenario for Issue
+            </button>
+          </div>
+        ) : !state.issueLinked && state.issueKey ? (
+          <div className="rt-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <strong>Link {state.issueKey} to Component Lot</strong>
+              <span className="rt-badge rt-badge-AT_RISK">UNLINKED ISSUE</span>
+            </div>
+            <p style={{ fontSize: 12, color: '#5e6c84', margin: '0 0 10px' }}>
+              Associate {state.issueKey} with a component lot to enforce automated release clearance checks.
+            </p>
+            <div className="rt-actions">
+              <select className="rt-select" value={linkLotId || lots[0].id} onChange={(e) => setLinkLotId(e.target.value)}>
+                {lots.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.lotCode} - {l.partName} ({l.status})
+                  </option>
+                ))}
+              </select>
+              <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleLinkCurrentIssue()}>
+                Link Lot to {state.issueKey}
+              </button>
+            </div>
+          </div>
+        ) : blast ? (
+          <div className="rt-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong>Release Clearance ({currentLot?.lotCode})</strong>
+              <span className={`rt-badge ${blocked ? 'rt-badge-QUARANTINED' : 'rt-badge-CLEARED'}`}>
+                {blocked ? 'BLOCKED - QUARANTINED LOT' : 'CLEARED'}
+              </span>
+            </div>
+            <p style={{ fontSize: 12, color: '#5e6c84', margin: '8px 0' }}>
+              AIAG-VDA AP: <strong>{blast.actionPriority}</strong> | Risk Score: <strong>{blast.containmentRiskScore}/100</strong> |{' '}
+              Units at Risk: <strong>{blast.unitsAtRisk}</strong> | Exposure: <strong>${blast.estimatedRecallCostUsd.toLocaleString()}</strong>
+            </p>
+            <div className="rt-actions">
+              <button className="rt-btn rt-btn-danger" disabled={busy} onClick={() => void handleStatusChange('QUARANTINED')}>
+                Quarantine Lot
+              </button>
+              <button className="rt-btn rt-btn-success" disabled={busy} onClick={() => void handleStatusChange('CLEARED')}>
+                Clear Lot
+              </button>
+              <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handlePublishDossier()}>
+                Publish 8D Dossier
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="rt-shell">
+      <div className="rt-header">
+        <div>
+          <h1 className="rt-title">RecallTwin Command Center</h1>
+          <p className="rt-subtitle">
+            Component Lineage, Recall Blast-Radius Simulator &amp; CAPA Clearance (TWG + Rovo + MCP)
+          </p>
+        </div>
+        <div className="rt-actions">
+          {lots.length > 0 && (
+            <>
+              <select
+                className="rt-select"
+                aria-label="Filter lots by status"
+                value={statusFilter}
+                onChange={(e) => {
+                  const nextFilter = e.target.value as StatusFilter;
+                  setStatusFilter(nextFilter);
+                  const matching = nextFilter === 'ALL' ? lots : lots.filter((l) => l.status === nextFilter);
+                  if (matching.length > 0 && !matching.some((l) => l.id === selectedLotId)) {
+                    setSelectedLotId(matching[0].id);
+                    setSelectedNodeId(matching[0].id);
+                    setSimulation(null);
+                  }
+                }}
+              >
+                <option value="ALL">All Statuses ({lots.length})</option>
+                <option value="QUARANTINED">QUARANTINED</option>
+                <option value="AT_RISK">AT_RISK</option>
+                <option value="CLEARED">CLEARED</option>
+              </select>
+              <select
+                className="rt-select"
+                value={selectedLotId}
+                onChange={(e) => {
+                  setSelectedLotId(e.target.value);
+                  setSelectedNodeId(e.target.value);
+                  setSimulation(null);
+                }}
+              >
+                {(filteredLots.length > 0 ? filteredLots : lots).map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.lotCode} - {l.partName} ({l.status})
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          <button className="rt-btn" disabled={busy} onClick={() => setShowCreateModal(true)}>
+            + Register Lot
+          </button>
+          <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleSeedDemo()}>
+            Seed MedTech &amp; EV Scenario
+          </button>
+        </div>
+      </div>
+
+      {errorMsg && <div className="rt-banner rt-banner-error">{errorMsg}</div>}
+      {notice && (
+        <div className="rt-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span>{notice.text}</span>
+          {notice.linkUrl && (
+            <button className="rt-link-btn" onClick={() => void openSafeUrl(notice.linkUrl)}>
+              {notice.linkLabel ?? 'Open in Atlassian'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {showCreateModal && state && (
+        <LotManagerModal
+          suppliers={state.dataset.suppliers}
+          assemblies={state.dataset.assemblies}
+          busy={busy}
+          onClose={() => setShowCreateModal(false)}
+          onSubmit={handleCreateLot}
+        />
+      )}
+
+      {lots.length === 0 || !blast ? (
+        <div className="rt-empty">
+          <h3>No Component Lineage Data Yet</h3>
+          <p style={{ fontSize: 13, color: '#5e6c84' }}>
+            Click <strong>Seed MedTech &amp; EV Scenario</strong> or <strong>+ Register Lot</strong> above to start tracing suppliers, assemblies, and Jira CAPA clearance.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="rt-grid-kpis">
+            <div className="rt-card">
+              <div className="rt-kpi-label">Selected Lot Status</div>
+              <div className="rt-kpi-value">
+                <span className={`rt-badge rt-badge-${currentLot?.status ?? 'AT_RISK'}`}>{currentLot?.status}</span>
+              </div>
+            </div>
+            <div className="rt-card">
+              <div className="rt-kpi-label">AIAG-VDA AP / FDA Class</div>
+              <div className="rt-kpi-value" style={{ fontSize: 16 }}>
+                <span className={`rt-badge ${blast.actionPriority === 'HIGH' ? 'rt-badge-QUARANTINED' : 'rt-badge-AT_RISK'}`}>
+                  AP: {blast.actionPriority}
+                </span>{' '}
+                <span className="rt-badge rt-badge-AT_RISK">{blast.fdaRecallClass}</span>
+              </div>
+              <div className="rt-subtitle">Ripple Index: {blast.rippleIndex}</div>
+            </div>
+            <div className="rt-card">
+              <div className="rt-kpi-label">Containment Risk Score</div>
+              <div className="rt-kpi-value">{blast.containmentRiskScore} / 100</div>
+            </div>
+            <div className="rt-card">
+              <div className="rt-kpi-label">Units at Risk</div>
+              <div className="rt-kpi-value">{blast.unitsAtRisk.toLocaleString()}</div>
+            </div>
+            <div className="rt-card">
+              <div className="rt-kpi-label">Est. Recall &amp; SLA Exposure</div>
+              <div className="rt-kpi-value">${blast.estimatedRecallCostUsd.toLocaleString()}</div>
+            </div>
+          </div>
+
+          <div className="rt-tabs">
+            {(['GRAPH', 'SIMULATOR', 'TWG', 'AUDIT'] as TabKey[]).map((tab) => (
+              <button
+                key={tab}
+                className={`rt-tab ${activeTab === tab ? 'rt-tab-active' : ''}`}
+                onClick={() => setActiveTab(tab)}
+              >
+                {tab === 'GRAPH' && 'Blast-Radius Map'}
+                {tab === 'SIMULATOR' && 'What-If Simulator'}
+                {tab === 'TWG' && 'Teamwork Graph & SMEs'}
+                {tab === 'AUDIT' && 'MCP Tools & Audit Trail'}
+              </button>
+            ))}
+          </div>
+
+          {activeTab === 'GRAPH' && (
+            <div style={{ display: 'grid', gap: 12 }}>
+              <div className="rt-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+                  <strong>Interactive Multi-Hop Blast Radius ({blast.recommendedAction})</strong>
+                  <div className="rt-actions">
+                    <button className="rt-btn rt-btn-danger" disabled={busy} onClick={() => void handleStatusChange('QUARANTINED')}>
+                      Quarantine Lot
+                    </button>
+                    <button className="rt-btn rt-btn-success" disabled={busy} onClick={() => void handleStatusChange('CLEARED')}>
+                      Clear Lot
+                    </button>
+                    <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handlePublishDossier()}>
+                      Publish 8D Dossier to Confluence
+                    </button>
+                  </div>
+                </div>
+                <BlastGraphCanvas
+                  nodes={blast.graphNodes}
+                  edges={blast.graphEdges}
+                  selectedNodeId={selectedNodeId}
+                  onSelectNode={(id) => setSelectedNodeId(id)}
+                />
+                {activeNode && renderNodeInspector(activeNode)}
+              </div>
+
+              <div className="rt-card">
+                <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>8D CAPA Containment Progress (FDA 21 CFR 820.100)</h3>
+                <div className="rt-capa-steps">
+                  <div className="rt-capa-step">
+                    <strong>D1 Team Routing:</strong>{' '}
+                    {state.twg.rankedSmes[0] ? `Ready (${state.twg.rankedSmes[0].displayName})` : 'Pending SME'}
+                  </div>
+                  <div className="rt-capa-step">
+                    <strong>D2 Blast Traced:</strong> {blast.affectedAssemblies.length} assemblies, {blast.unitsAtRisk} units
+                  </div>
+                  <div className="rt-capa-step">
+                    <strong>D3 Quarantine Gate:</strong>{' '}
+                    {currentLot?.status === 'QUARANTINED' ? 'HOLD ACTIVE (BLOCKED)' : currentLot?.status}
+                  </div>
+                  <div className="rt-capa-step">
+                    <strong>D4-D8 Confluence Dossier:</strong> {hasDossierEvent ? 'Published' : 'Ready to Publish'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rt-card">
+                <h3 style={{ marginTop: 0 }}>Affected Atlassian Artifacts &amp; Regulated Assemblies</h3>
+                <table className="rt-table">
+                  <thead>
+                    <tr>
+                      <th>Type</th>
+                      <th>Identifier</th>
+                      <th>Title / Standard</th>
+                      <th>Status / Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {blast.affectedAssemblies.map((a) => (
+                      <tr key={a.id}>
+                        <td>ASSEMBLY</td>
+                        <td>{a.productLine}</td>
+                        <td>{a.name} ({a.regulatedStandard})</td>
+                        <td>${a.slaPenaltyPerDayUsd.toLocaleString()}/day SLA</td>
+                      </tr>
+                    ))}
+                    {blast.affectedArtifacts.map((art) => (
+                      <tr key={art.id}>
+                        <td>{art.kind}</td>
+                        <td>{art.externalKey}</td>
+                        <td>{art.title}</td>
+                        <td>
+                          {isSafeAtlassianPath(art.url) ? (
+                            <button className="rt-link-btn" onClick={() => void openSafeUrl(art.url)}>
+                              Open ({art.status ?? 'LINKED'})
+                            </button>
+                          ) : (
+                            art.status ?? 'LINKED'
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'SIMULATOR' && (
+            <SimulationPanel targetLotId={selectedLotId} simulation={simulation} busy={busy} onSimulate={handleSimulate} />
+          )}
+
+          {activeTab === 'TWG' && (
+            <TwgContextPanel twg={state.twg} busy={busy} onSyncConnector={handleSyncConnector} />
+          )}
+
+          {activeTab === 'AUDIT' && (
+            <McpConsolePanel
+              lots={lots}
+              selectedLotId={selectedLotId}
+              issueKey={state.issueKey}
+              projectKey={state.projectKey}
+              auditEvents={state.auditEvents}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,205 @@
+import { computeBlastRadius, simulateMitigation } from '../domain/blastRadius';
+import {
+  assertJiraIssueKey,
+  assertLotStatus,
+  assertNonEmptyText,
+  assertSafeId,
+  ValidationError,
+} from '../domain/validation';
+import {
+  loadGraphDataset,
+  recordAuditEvent,
+  resolveNodeIdByQuery,
+  updateLotStatus,
+} from '../storage/repository';
+import { postClearanceComment, publishConfluenceDossier } from '../services/atlassianSync';
+import { fetchTeamworkContext, syncLotsToTeamworkGraph } from '../services/twgService';
+
+interface ActionPayload {
+  input?: Record<string, unknown>;
+  context?: {
+    cloudId?: string;
+    extension?: { issueKey?: string; projectKey?: string };
+    principal?: { accountId?: string };
+  };
+  [key: string]: unknown;
+}
+
+interface ActionResult {
+  success: boolean;
+  message: string;
+  data?: unknown;
+}
+
+function readInputString(payload: ActionPayload, key: string): unknown {
+  return payload.input?.[key] ?? payload[key];
+}
+
+function requireAuthenticatedActor(payload: ActionPayload): string {
+  const accountId = payload.context?.principal?.accountId;
+  if (typeof accountId !== 'string' || accountId.trim().length === 0) {
+    throw new ValidationError('Authenticated principal accountId is required for mutating actions');
+  }
+  return accountId.trim();
+}
+
+function handleActionError(err: unknown): ActionResult {
+  if (err instanceof ValidationError) {
+    return { success: false, message: `Validation failed: ${err.message}` };
+  }
+  const msg = err instanceof Error ? err.message : 'Unexpected execution error';
+  return { success: false, message: msg };
+}
+
+export async function traceLotBlastRadiusAction(payload: ActionPayload): Promise<ActionResult> {
+  try {
+    const rawTarget = readInputString(payload, 'targetId') ?? payload.context?.extension?.issueKey;
+    const targetText = assertSafeId(assertNonEmptyText(rawTarget, 'targetId', 64), 'targetId');
+    const resolvedId = (await resolveNodeIdByQuery(targetText)) ?? targetText;
+    const dataset = await loadGraphDataset(resolvedId);
+    const blast = computeBlastRadius(dataset);
+
+    return {
+      success: true,
+      message: `Blast radius for ${targetText}: risk score ${blast.containmentRiskScore}/100, ${blast.unitsAtRisk} units at risk across ${blast.affectedAssemblies.length} assemblies.`,
+      data: blast,
+    };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function simulateQuarantineAction(payload: ActionPayload): Promise<ActionResult> {
+  try {
+    const rawLot = readInputString(payload, 'lotId');
+    const rawScenario = readInputString(payload, 'scenario');
+    const lotText = assertSafeId(assertNonEmptyText(rawLot, 'lotId', 64), 'lotId');
+    const scenarioStr = assertNonEmptyText(rawScenario, 'scenario', 32);
+
+    if (scenarioStr !== 'QUARANTINE_NOW' && scenarioStr !== 'DELAYED_RECALL' && scenarioStr !== 'REROUTE_BACKUP') {
+      throw new ValidationError('scenario must be QUARANTINE_NOW, DELAYED_RECALL, or REROUTE_BACKUP');
+    }
+
+    const resolvedId = (await resolveNodeIdByQuery(lotText)) ?? lotText;
+    const dataset = await loadGraphDataset(resolvedId);
+    const baseline = computeBlastRadius(dataset);
+    const delta = simulateMitigation(baseline, dataset.lots, dataset.suppliers, {
+      scenario: scenarioStr,
+      targetLotId: resolvedId,
+    });
+    return { success: true, message: delta.summary, data: delta };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function checkLotClearanceAction(payload: ActionPayload): Promise<ActionResult> {
+  try {
+    const rawKey = readInputString(payload, 'issueKey') ?? payload.context?.extension?.issueKey;
+    const issueKey = assertJiraIssueKey(rawKey);
+    const resolvedId = await resolveNodeIdByQuery(issueKey);
+    if (!resolvedId) {
+      return {
+        success: true,
+        message: `Issue ${issueKey} has no linked component lots in RecallTwin; default status CLEARED.`,
+        data: { issueKey, cleared: true, blockedLots: [] },
+      };
+    }
+    const dataset = await loadGraphDataset(resolvedId);
+    const blast = computeBlastRadius(dataset);
+    const blockedLots = blast.affectedLots.filter((l) => l.status === 'QUARANTINED');
+    const cleared = blockedLots.length === 0;
+    return {
+      success: true,
+      message: cleared
+        ? `Release CLEARED for ${issueKey} (${blast.affectedLots.length} linked lots checked).`
+        : `Release BLOCKED for ${issueKey}: ${blockedLots.map((l) => l.lotCode).join(', ')} is QUARANTINED.`,
+      data: { issueKey, cleared, containmentRiskScore: blast.containmentRiskScore, blockedLots },
+    };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function recommendUnloadedSmeAction(payload: ActionPayload): Promise<ActionResult> {
+  try {
+    const accountId = payload.context?.principal?.accountId ?? '';
+    const cloudId = payload.context?.cloudId ?? '';
+    const rawProject = readInputString(payload, 'projectKey') ?? payload.context?.extension?.projectKey;
+    const projectKey = typeof rawProject === 'string' && rawProject.trim() ? rawProject.trim().slice(0, 20) : undefined;
+    const snapshot = await fetchTeamworkContext(accountId, cloudId, projectKey);
+    const top = snapshot.rankedSmes[0];
+    return {
+      success: true,
+      message: top
+        ? `Recommended SME: ${top.displayName} (score ${top.suitabilityScore}/100, ${top.rationale}) via ${snapshot.source}.`
+        : 'No candidate SMEs found on site.',
+      data: snapshot,
+    };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function setLotQuarantineAction(payload: ActionPayload): Promise<ActionResult> {
+  try {
+    const actorId = requireAuthenticatedActor(payload);
+    const rawLot = readInputString(payload, 'lotId');
+    const status = assertLotStatus(readInputString(payload, 'status'));
+    const reason = assertNonEmptyText(readInputString(payload, 'reason'), 'reason', 400);
+    const lotText = assertSafeId(assertNonEmptyText(rawLot, 'lotId', 64), 'lotId');
+    const resolvedId = (await resolveNodeIdByQuery(lotText)) ?? lotText;
+
+    const updated = await updateLotStatus(resolvedId, status, actorId, reason);
+    if (!updated) {
+      return { success: false, message: `Component lot not found: ${lotText}` };
+    }
+
+    const issueKey = payload.context?.extension?.issueKey;
+    if (issueKey) {
+      await postClearanceComment(
+        issueKey,
+        `[RecallTwin] Lot ${updated.lotCode} updated to ${updated.status} by ${actorId}. Reason: ${reason}`,
+      );
+    }
+    const twgSync = await syncLotsToTeamworkGraph([updated]);
+    return {
+      success: true,
+      message: `Lot ${updated.lotCode} is now ${updated.status}. ${twgSync.message}`,
+      data: { lot: updated, twgSync },
+    };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}
+
+export async function publishCapaDossierAction(payload: ActionPayload): Promise<ActionResult> {
+  try {
+    const actorId = requireAuthenticatedActor(payload);
+    const rawLot = readInputString(payload, 'lotId');
+    const lotText = assertSafeId(assertNonEmptyText(rawLot, 'lotId', 64), 'lotId');
+    const resolvedId = (await resolveNodeIdByQuery(lotText)) ?? lotText;
+    const rawSpace = readInputString(payload, 'spaceKey');
+    const spaceKey = typeof rawSpace === 'string' && rawSpace.trim() ? rawSpace.trim().slice(0, 32) : undefined;
+
+    const dataset = await loadGraphDataset(resolvedId);
+    const lot = dataset.lots.find((l) => l.id === resolvedId);
+    if (!lot) {
+      return { success: false, message: `Component lot not found: ${lotText}` };
+    }
+    const blast = computeBlastRadius(dataset);
+    const result = await publishConfluenceDossier(lot, blast, spaceKey);
+    if (result.published && result.page) {
+      await recordAuditEvent(lot.id, actorId, 'DOSSIER_PUBLISHED', `Published ${result.page.title} via Rovo`);
+    }
+    return {
+      success: true,
+      message: result.published
+        ? `Published Confluence 8D CAPA Dossier: ${result.page?.title}`
+        : 'Confluence space unavailable; generated structured 8D CAPA markdown dossier.',
+      data: result,
+    };
+  } catch (err) {
+    return handleActionError(err);
+  }
+}

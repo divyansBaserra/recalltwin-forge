@@ -1,0 +1,55 @@
+import type {
+  Assembly,
+  BlastRadiusInput,
+  BlastRadiusResult,
+  ComponentLot,
+  GraphNodeView,
+  LinkedArtifact,
+  LotEdge,
+  RankedSme,
+  SimulationDelta,
+  Supplier,
+} from '../../../src/domain/types';
+
+export type {
+  Assembly,
+  BlastRadiusInput,
+  BlastRadiusResult,
+  ComponentLot,
+  GraphNodeView,
+  LinkedArtifact,
+  LotEdge,
+  RankedSme,
+  SimulationDelta,
+  Supplier,
+};
+
+export interface TwgContextSnapshot {
+  source: 'TEAMWORK_GRAPH' | 'JIRA_FALLBACK';
+  userTeams: Array<{ id: string; displayName: string }>;
+  userGoalsCount: number;
+  assignedWorkItemsCount: number;
+  rankedSmes: RankedSme[];
+  connectorConnected: boolean;
+  lastSyncSummary: string | null;
+  diagnosticNote?: string;
+}
+
+export interface AuditEventRow {
+  id: string;
+  lot_id: string;
+  actor_account_id: string;
+  action_type: string;
+  detail: string;
+  created_at: string;
+}
+
+export interface DashboardState {
+  projectKey?: string;
+  issueKey?: string;
+  issueLinked?: boolean;
+  dataset: BlastRadiusInput;
+  blast: BlastRadiusResult | null;
+  auditEvents: AuditEventRow[];
+  twg: TwgContextSnapshot;
+}

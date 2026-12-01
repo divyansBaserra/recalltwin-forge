@@ -1,0 +1,22 @@
+{
+  "name": "recalltwin",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build:backend": "tsc --noEmit",
+    "build:ui": "npm --prefix static/ui run build",
+    "test": "tsc && node --test dist/tests/*.test.js",
+    "lint": "d:/codegeist_/.tools/forge-cli/node_modules/.bin/forge.cmd lint"
+  },
+  "dependencies": {
+    "@forge/api": "^8.5.1",
+    "@forge/kvs": "^2.1.3",
+    "@forge/resolver": "^2.0.2",
+    "@forge/sql": "^4.0.11",
+    "@forge/teamwork-graph": "^5.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.3"
+  }
+}

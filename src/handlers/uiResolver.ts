@@ -1,0 +1,217 @@
+import Resolver, { Request } from '@forge/resolver';
+import { computeBlastRadius, simulateMitigation } from '../domain/blastRadius';
+import {
+  assertJiraIssueKey,
+  assertLotStatus,
+  assertNonEmptyText,
+  assertSafeId,
+  clampPositiveInt,
+  ValidationError,
+} from '../domain/validation';
+import {
+  listRecentAuditEvents,
+  loadGraphDataset,
+  recordAuditEvent,
+  resolveNodeIdByQuery,
+  updateLotStatus,
+} from '../storage/repository';
+import { postClearanceComment, publishConfluenceDossier } from '../services/atlassianSync';
+import { seedRecallScenario } from '../services/demoSeeder';
+import { createCustomLotAndLineage, CreateLotInput, linkJiraIssueToLot } from '../services/lotService';
+import { fetchTeamworkContext, syncLotsToTeamworkGraph } from '../services/twgService';
+import {
+  checkLotClearanceAction,
+  recommendUnloadedSmeAction,
+  simulateQuarantineAction,
+  traceLotBlastRadiusAction,
+} from './rovoActions';
+
+const resolver = new Resolver();
+
+function extractContextIds(req: { context?: Record<string, unknown> }): {
+  accountId: string;
+  cloudId: string;
+  projectKey?: string;
+  issueKey?: string;
+} {
+  const ctx = req.context ?? {};
+  const ext = (typeof ctx.extension === 'object' && ctx.extension !== null ? ctx.extension : {}) as {
+    project?: { key?: unknown };
+    issue?: { key?: unknown };
+  };
+  return {
+    accountId: typeof ctx.accountId === 'string' && ctx.accountId.trim() ? ctx.accountId.trim() : 'unknown-user',
+    cloudId: typeof ctx.cloudId === 'string' ? ctx.cloudId : '',
+    projectKey: typeof ext.project?.key === 'string' ? ext.project.key : undefined,
+    issueKey: typeof ext.issue?.key === 'string' ? ext.issue.key : undefined,
+  };
+}
+
+function requireUiActor(accountId: string, actionName: string): string {
+  if (!accountId || accountId === 'unknown-user') {
+    throw new ValidationError(`Authenticated user is required for ${actionName}`);
+  }
+  return accountId;
+}
+
+resolver.define('getDashboardState', async (req: Request<Record<string, unknown>>) => {
+  const { accountId, cloudId, projectKey, issueKey } = extractContextIds(req);
+  const payload = (req.payload ?? {}) as { selectedRootId?: string; maxHops?: number };
+  const initialDataset = await loadGraphDataset('lot-402');
+
+  const issueResolvedId = issueKey ? await resolveNodeIdByQuery(issueKey) : null;
+  let rootId: string | null = null;
+  if (payload.selectedRootId) {
+    rootId = await resolveNodeIdByQuery(payload.selectedRootId);
+  } else if (issueResolvedId) {
+    rootId = issueResolvedId;
+  }
+  if (!rootId && initialDataset.lots[0]?.id) {
+    rootId = initialDataset.lots[0].id;
+  }
+
+  const blast = rootId
+    ? computeBlastRadius({
+        ...initialDataset,
+        rootId,
+        maxHops: clampPositiveInt(payload.maxHops, 4, 6),
+      })
+    : null;
+  const auditEvents = await listRecentAuditEvents(20);
+  const twg = await fetchTeamworkContext(accountId, cloudId, projectKey);
+
+  return {
+    projectKey,
+    issueKey,
+    issueLinked: Boolean(issueResolvedId),
+    dataset: initialDataset,
+    blast,
+    auditEvents,
+    twg,
+  };
+});
+
+resolver.define('runSimulation', async (req: Request<Record<string, unknown>>) => {
+  const payload = (req.payload ?? {}) as {
+    rootId?: string;
+    targetLotId?: string;
+    scenario?: 'QUARANTINE_NOW' | 'DELAYED_RECALL' | 'REROUTE_BACKUP';
+  };
+  const rootId = assertSafeId(payload.rootId ?? 'lot-402', 'rootId');
+  const targetLotId = assertSafeId(payload.targetLotId ?? rootId, 'targetLotId');
+  const scenario = payload.scenario ?? 'REROUTE_BACKUP';
+  const dataset = await loadGraphDataset(rootId);
+  const baseline = computeBlastRadius(dataset);
+  return simulateMitigation(baseline, dataset.lots, dataset.suppliers, { scenario, targetLotId });
+});
+
+resolver.define('updateLotStatusAction', async (req: Request<Record<string, unknown>>) => {
+  const { accountId, issueKey } = extractContextIds(req);
+  const actorId = requireUiActor(accountId, 'updateLotStatusAction');
+  const payload = (req.payload ?? {}) as {
+    lotId?: string;
+    status?: string;
+    reason?: string;
+    issueKey?: string;
+  };
+  const lotId = assertSafeId(payload.lotId, 'lotId');
+  const status = assertLotStatus(payload.status);
+  const reason = assertNonEmptyText(payload.reason ?? 'Updated via RecallTwin Command Center', 'reason', 400);
+  const updated = await updateLotStatus(lotId, status, actorId, reason);
+  if (!updated) {
+    throw new Error(`Lot not found: ${lotId}`);
+  }
+  const targetKey = payload.issueKey ? assertJiraIssueKey(payload.issueKey) : issueKey;
+  if (targetKey) {
+    await postClearanceComment(
+      targetKey,
+      `[RecallTwin] Lot ${updated.lotCode} status changed to ${updated.status}. Reason: ${reason}`,
+    );
+  }
+  const sync = await syncLotsToTeamworkGraph([updated]);
+  return { lot: updated, sync };
+});
+
+resolver.define('publishDossierAction', async (req: Request<Record<string, unknown>>) => {
+  const { accountId } = extractContextIds(req);
+  const actorId = requireUiActor(accountId, 'publishDossierAction');
+  const payload = (req.payload ?? {}) as { lotId?: string; spaceKey?: string };
+  const lotId = assertSafeId(payload.lotId ?? 'lot-402', 'lotId');
+  const dataset = await loadGraphDataset(lotId);
+  const lot = dataset.lots.find((l) => l.id === lotId);
+  if (!lot) {
+    throw new Error(`Lot not found: ${lotId}`);
+  }
+  const blast = computeBlastRadius(dataset);
+  const result = await publishConfluenceDossier(lot, blast, payload.spaceKey);
+  if (result.published && result.page) {
+    await recordAuditEvent(lot.id, actorId, 'DOSSIER_PUBLISHED', `Published ${result.page.title}`);
+  }
+  return result;
+});
+
+resolver.define('seedDemoWorkspace', async (req: Request<Record<string, unknown>>) => {
+  const { accountId, projectKey, issueKey } = extractContextIds(req);
+  const actorId = requireUiActor(accountId, 'seedDemoWorkspace');
+  const payload = (req.payload ?? {}) as { projectKey?: string };
+  return seedRecallScenario({
+    actorAccountId: actorId,
+    projectKey: payload.projectKey ?? projectKey,
+    issueKey,
+  });
+});
+
+resolver.define('syncTwgConnector', async (req: Request<Record<string, unknown>>) => {
+  const { accountId } = extractContextIds(req);
+  requireUiActor(accountId, 'syncTwgConnector');
+  const dataset = await loadGraphDataset('lot-402');
+  return syncLotsToTeamworkGraph(dataset.lots);
+});
+
+resolver.define('createLotAction', async (req: Request<Record<string, unknown>>) => {
+  const { accountId } = extractContextIds(req);
+  const actorId = requireUiActor(accountId, 'createLotAction');
+  const payload = (req.payload ?? {}) as Omit<CreateLotInput, 'actorAccountId'>;
+  return createCustomLotAndLineage({
+    ...payload,
+    actorAccountId: actorId,
+  });
+});
+
+resolver.define('linkIssueToLotAction', async (req: Request<Record<string, unknown>>) => {
+  const { accountId, issueKey: ctxIssueKey } = extractContextIds(req);
+  const actorId = requireUiActor(accountId, 'linkIssueToLotAction');
+  const payload = (req.payload ?? {}) as { lotId?: string; issueKey?: string };
+  return linkJiraIssueToLot({
+    actorAccountId: actorId,
+    lotId: payload.lotId ?? '',
+    issueKey: payload.issueKey ?? ctxIssueKey ?? '',
+  });
+});
+
+resolver.define('runMcpToolPreview', async (req: Request<Record<string, unknown>>) => {
+  const { accountId, cloudId, projectKey, issueKey } = extractContextIds(req);
+  const payload = (req.payload ?? {}) as { toolKey?: string; input?: Record<string, unknown> };
+  const actionCtx = {
+    input: payload.input ?? {},
+    context: {
+      cloudId,
+      extension: { projectKey, issueKey },
+      principal: { accountId },
+    },
+  };
+  switch (payload.toolKey) {
+    case 'trace-lot-blast-radius':
+      return traceLotBlastRadiusAction(actionCtx);
+    case 'simulate-quarantine-hold':
+      return simulateQuarantineAction(actionCtx);
+    case 'check-lot-clearance':
+      return checkLotClearanceAction(actionCtx);
+    case 'recommend-unloaded-sme':
+      return recommendUnloadedSmeAction(actionCtx);
+    default:
+      throw new ValidationError('Unsupported MCP tool key');
+  }
+});
+
+export const uiResolverHandler = resolver.getDefinitions();

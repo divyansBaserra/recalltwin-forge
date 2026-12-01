@@ -1,0 +1,240 @@
+app:
+  id: ari:cloud:ecosystem::app/9f330072-e4e5-40e9-9ced-b4c826a3a741
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
+  rovo:
+    tag: recalltn
+    description: RecallTwin maps component lot lineage to Jira, Confluence, and Goals for recall containment.
+    keywords:
+      - recall
+      - capa
+      - manufacturing
+      - medtech
+      - quality
+
+modules:
+  sql:
+    - key: recalltwin-sql
+      engine: mysql
+
+  jira:projectPage:
+    - key: recalltwin-command-center
+      resource: custom-ui
+      resolver:
+        function: ui-resolver
+      title: RecallTwin Command Center
+
+  jira:issuePanel:
+    - key: recalltwin-issue-panel
+      resource: custom-ui
+      resolver:
+        function: ui-resolver
+      title: RecallTwin Lot Clearance
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  rovo:agent:
+    - key: recalltwin-capa-agent
+      name: RecallTwin CAPA Agent
+      description: >
+        Analyzes component lot recall blast radius, simulates quarantine and
+        backup supplier rerouting, selects low-load SMEs via Teamwork Graph, and
+        drafts 8D Confluence CAPA dossiers.
+      prompt: prompts/capa-agent.md
+      conversationStarters:
+        - Trace blast radius for lot LOT-2026-402B
+        - Simulate backup supplier reroute for LOT-2026-402B
+        - Recommend an unloaded SME for containment
+      actions:
+        - trace-lot-blast-radius
+        - simulate-quarantine-hold
+        - check-lot-clearance
+        - recommend-unloaded-sme
+        - set-lot-quarantine
+        - publish-capa-dossier
+      skills:
+        - capa-containment-skill
+
+  rovo:skill:
+    - key: capa-containment-skill
+      name: CAPA Containment Protocol
+      description: >
+        Step-by-step triage and containment protocol for regulated component lot
+        failures, blast-radius simulation, and 8D CAPA dossier generation.
+      source:
+        dir: src/skills/capa-containment
+
+  rovo:mcp:
+    - key: recalltwin-mcp
+      name: RecallTwin MCP Server
+      tools:
+        - trace-lot-blast-radius
+        - simulate-quarantine-hold
+        - check-lot-clearance
+        - recommend-unloaded-sme
+
+  graph:connector:
+    - key: recalltwin-twg-connector
+      name: RecallTwin Lineage Connector
+      capabilities:
+        replicatesPermissions: false
+        syncFidelity: mirror
+        supportsIncrementalSync: false
+      icons:
+        light: https://developer.atlassian.com/platform/forge/images/forge-logo.png
+        dark: https://developer.atlassian.com/platform/forge/images/forge-logo.png
+      objectTypes:
+        - atlassian:document
+      datasource:
+        onConnectionChange:
+          function: twg-conn-change
+
+  action:
+    - key: trace-lot-blast-radius
+      name: Trace Lot Blast Radius
+      description: >
+        Traces upstream supplier and downstream assembly, Jira CAPA, Confluence
+        SOP, and Goal impact for a component lot ID or Jira issue key.
+      function: fn-trace-blast-radius
+      actionVerb: GET
+      inputs:
+        targetId:
+          title: Lot ID or Jira Issue Key
+          type: string
+          required: true
+          description: Component lot ID (e.g. lot-402) or Jira issue key (e.g. CAPA-101)
+
+    - key: simulate-quarantine-hold
+      name: Simulate Quarantine Hold
+      description: >
+        Simulates financial SLA exposure and recall cost under QUARANTINE_NOW,
+        DELAYED_RECALL, or REROUTE_BACKUP scenarios for a lot.
+      function: fn-simulate-quarantine
+      actionVerb: GET
+      inputs:
+        lotId:
+          title: Lot ID
+          type: string
+          required: true
+          description: Component lot ID (e.g. lot-402)
+        scenario:
+          title: Scenario
+          type: string
+          required: true
+          description: One of QUARANTINE_NOW, DELAYED_RECALL, REROUTE_BACKUP
+
+    - key: check-lot-clearance
+      name: Check Lot Clearance
+      description: >
+        Checks whether a Jira work item or component lot is cleared for release
+        or blocked by an active quarantine hold.
+      function: fn-check-clearance
+      actionVerb: GET
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Jira issue key (e.g. CAPA-101)
+
+    - key: recommend-unloaded-sme
+      name: Recommend Unloaded SME
+      description: >
+        Queries Teamwork Graph team memberships and active Jira workloads to
+        rank available SMEs with the lowest active workload.
+      function: fn-recommend-sme
+      actionVerb: GET
+      inputs:
+        projectKey:
+          title: Jira Project Key
+          type: string
+          required: false
+          description: Optional Jira project key to scope candidate search
+
+    - key: set-lot-quarantine
+      name: Set Lot Quarantine Status
+      description: >
+        Updates a component lot status to QUARANTINED, AT_RISK, or CLEARED after
+        explicit user confirmation and records an immutable audit event.
+      function: fn-set-quarantine
+      actionVerb: UPDATE
+      inputs:
+        lotId:
+          title: Lot ID
+          type: string
+          required: true
+          description: Component lot ID (e.g. lot-402)
+        status:
+          title: New Lot Status
+          type: string
+          required: true
+          description: One of QUARANTINED, AT_RISK, CLEARED
+        reason:
+          title: Reason
+          type: string
+          required: true
+          description: Engineering justification for the status change
+
+    - key: publish-capa-dossier
+      name: Publish 8D CAPA Dossier
+      description: >
+        Publishes a structured 8D CAPA containment report for a lot to
+        Confluence when Confluence is available on the site.
+      function: fn-publish-dossier
+      actionVerb: CREATE
+      inputs:
+        lotId:
+          title: Lot ID
+          type: string
+          required: true
+          description: Component lot ID (e.g. lot-402)
+        spaceKey:
+          title: Confluence Space Key
+          type: string
+          required: false
+          description: Target Confluence space key
+
+  function:
+    - key: ui-resolver
+      handler: index.uiResolverHandler
+    - key: fn-trace-blast-radius
+      handler: index.traceLotBlastRadiusAction
+    - key: fn-simulate-quarantine
+      handler: index.simulateQuarantineAction
+    - key: fn-check-clearance
+      handler: index.checkLotClearanceAction
+    - key: fn-recommend-sme
+      handler: index.recommendUnloadedSmeAction
+    - key: fn-set-quarantine
+      handler: index.setLotQuarantineAction
+    - key: fn-publish-dossier
+      handler: index.publishCapaDossierAction
+    - key: twg-conn-change
+      handler: index.onConnectionChangeHandler
+
+resources:
+  - key: custom-ui
+    path: static/ui/dist
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - read:space:confluence
+    - read:page:confluence
+    - write:page:confluence
+    - read:graph:user:atlassian
+    - read:graph:team:atlassian
+    - read:graph:issue:jira
+    - read:graph:page:confluence
+    - read:object:jira
+    - write:object:jira
+    - delete:object:jira
+    - storage:app
