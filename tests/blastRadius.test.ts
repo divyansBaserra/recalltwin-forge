@@ -92,3 +92,21 @@ test('validation rejects malformed Jira keys and invalid statuses', () => {
   assert.equal(assertLotStatus('QUARANTINED'), 'QUARANTINED');
   assert.throws(() => assertLotStatus('UNKNOWN'), ValidationError);
 });
+
+test('computeBlastRadius respects maxHops = 1 and single-source ripple penalty', () => {
+  const shallow = computeBlastRadius({ ...SAMPLE_INPUT, maxHops: 1 });
+  assert.equal(shallow.affectedArtifacts.filter((a) => a.kind === 'ATLASSIAN_GOAL').length, 0);
+  assert.equal(shallow.affectedAssemblies.length, 1);
+
+  const singleSourceSuppliers = [{ ...SAMPLE_INPUT.suppliers[0], backupSupplierId: undefined }];
+  const singleSourceRes = computeBlastRadius({ ...SAMPLE_INPUT, suppliers: singleSourceSuppliers });
+  const backupRes = computeBlastRadius(SAMPLE_INPUT);
+  assert.ok(singleSourceRes.rippleIndex > backupRes.rippleIndex);
+
+  const simNoBackup = simulateMitigation(singleSourceRes, SAMPLE_INPUT.lots, singleSourceSuppliers, {
+    scenario: 'REROUTE_BACKUP',
+    targetLotId: 'lot-402',
+  });
+  assert.equal(simNoBackup.capacityCoveragePct, 0);
+  assert.equal(simNoBackup.backupSupplierName, undefined);
+});
