@@ -8,7 +8,8 @@ import {
 } from '../src/handlers/rovoActions';
 import { buildDossierStorageHtml } from '../src/services/atlassianSync';
 import { buildTwgLotDocumentPayload } from '../src/services/twgService';
-import { BlastRadiusResult, ComponentLot } from '../src/domain/types';
+import { evaluateIssueReleaseGate } from '../src/handlers/jiraGovernance';
+import { BlastRadiusInput, BlastRadiusResult, ComponentLot } from '../src/domain/types';
 
 test('mutating Rovo actions fail closed without authenticated principal accountId', async () => {
   const quarantineRes = await setLotQuarantineAction({
@@ -169,4 +170,55 @@ test('buildTwgLotDocumentPayload constructs deep Jira URLs and lineage metadata'
   assert.ok(payload.contentText.includes('Keller Sensorik GmbH'));
   assert.ok(payload.contentText.includes('ICU Patient Monitor PM-400'));
   assert.ok(payload.contentText.includes('KAN-12'));
+});
+
+test('evaluateIssueReleaseGate blocks transitions on quarantined lots and allows cleared or unrelated issues', () => {
+  const dataset: BlastRadiusInput = {
+    rootId: 'lot-402',
+    suppliers: [{ id: 'sup-1', name: 'Keller Sensorik GmbH', tier: 'TIER_1', region: 'Stuttgart, DE', riskRating: 80 }],
+    lots: [
+      {
+        id: 'lot-402',
+        lotCode: 'LOT-2026-402B',
+        partNumber: 'PRS-410',
+        partName: 'MEMS Pressure Transducer (0-10 kPa)',
+        supplierId: 'sup-1',
+        status: 'QUARANTINED',
+        unitCount: 420,
+        unitCostUsd: 145,
+      },
+      {
+        id: 'lot-511',
+        lotCode: 'B26-511C',
+        partNumber: 'PSU-24V-15',
+        partName: '24V 15W Medical Isolation DC-DC Supply',
+        supplierId: 'sup-1',
+        status: 'CLEARED',
+        unitCount: 600,
+        unitCostUsd: 85,
+      },
+    ],
+    assemblies: [],
+    artifacts: [
+      { id: 'art-jira-1', kind: 'JIRA_ISSUE', externalKey: 'KAN-1', title: 'Containment ticket' },
+      { id: 'art-jira-2', kind: 'JIRA_ISSUE', externalKey: 'KAN-2', title: 'Cleared batch verification' },
+    ],
+    edges: [
+      { sourceId: 'lot-402', targetId: 'art-jira-1', relation: 'TRACKED_IN_JIRA' },
+      { sourceId: 'lot-511', targetId: 'art-jira-2', relation: 'TRACKED_IN_JIRA' },
+    ],
+  };
+
+  const blocked = evaluateIssueReleaseGate('KAN-1', 'Release check', dataset);
+  assert.equal(blocked.result, false);
+  assert.match(blocked.errorMessage ?? '', /LOT-2026-402B/);
+
+  const mentionBlocked = evaluateIssueReleaseGate('KAN-77', 'Investigate drift on lot-2026-402b', dataset);
+  assert.equal(mentionBlocked.result, false);
+
+  const cleared = evaluateIssueReleaseGate('KAN-2', 'Cleared batch check', dataset);
+  assert.equal(cleared.result, true);
+
+  const unrelated = evaluateIssueReleaseGate('KAN-99', 'Update documentation links', dataset);
+  assert.equal(unrelated.result, true);
 });

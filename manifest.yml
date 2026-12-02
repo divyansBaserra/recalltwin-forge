@@ -39,6 +39,18 @@ modules:
       title: RecallTwin Lot Clearance
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
 
+  jira:workflowValidator:
+    - key: recalltwin-release-gate
+      name: RecallTwin Release Gate Validator
+      description: Blocks Jira workflow transitions when a linked component lot or its blast radius contains a quarantined batch.
+      function: fn-workflow-validator
+
+  trigger:
+    - key: recalltwin-auto-link-trigger
+      function: fn-issue-created
+      events:
+        - avi:jira:created:issue
+
   rovo:agent:
     - key: recalltwin-capa-agent
       name: RecallTwin CAPA Agent
@@ -217,6 +229,10 @@ modules:
       handler: index.publishCapaDossierAction
     - key: twg-conn-change
       handler: index.onConnectionChangeHandler
+    - key: fn-workflow-validator
+      handler: index.validateReleaseGateTransition
+    - key: fn-issue-created
+      handler: index.onJiraIssueCreatedTrigger
 
 resources:
   - key: custom-ui

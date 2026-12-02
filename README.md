@@ -11,7 +11,8 @@ When a supplied component lot or firmware revision fails incoming inspection in 
 - **Teamwork Graph Read + Write:**
   - Queries curated Teamwork Graph fields (`atlassianUserInTeams`, `atlassianTeamMembers`, `atlassianUserAssignedJiraWorkItems`, `atlassianUserGoalsAndProjects`) via `api.asUser().requestTeamworkGraph()` to rank available engineers by open Jira load.
   - Exposes `graph:connector` (`recalltwin-twg-connector`) using `@forge/teamwork-graph` `graph.setObjects()` and `@forge/kvs` to index component lot records in Rovo Search and Rovo Chat.
-- **Assignable Rovo Agent, Skill & Actions (`rovo:agent`, `rovo:skill`, `action`):** `@RecallTwin CAPA Agent` bundled with `capa-containment-skill` and 6 typed Forge actions (including Confluence investigation report publishing).
+- **Jira Workflow Gate & Event Auto-Linking (`jira:workflowValidator`, `trigger`):** Hard-enforces containment clearance during Jira workflow transitions (`validateReleaseGateTransition`) whenever linked batches are `QUARANTINED`, and automatically links newly created Jira issues referencing batch codes or part numbers (`avi:jira:created:issue`).
+- **Assignable Rovo Agent, Skill & Actions (`rovo:agent`, `rovo:skill`, `action`):** `@RecallTwin CAPA Agent` bundled with `capa-containment-skill` and 6 typed Forge actions (including Confluence investigation report publishing with automatic cross-link comments back onto tracked Jira tickets).
 - **Atlassian MCP Server (`rovo:mcp`):** Exposes `trace-lot-blast-radius`, `simulate-quarantine-hold`, `check-lot-clearance`, and `recommend-unloaded-sme` to Rovo Studio and external MCP clients.
 - **Runs on Atlassian Eligible:** Zero external fetch egress; all data, calculations, and UI stay inside Atlassian Forge (`$0` LLM / external API billing).
 

@@ -32,6 +32,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [auditFilter, setAuditFilter] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState<'IDLE' | 'COPIED' | 'FAILED'>('IDLE');
+  const [showToolSpec, setShowToolSpec] = useState(false);
 
   async function copyRovoPrompt() {
     const selectedCode = lots.find((l) => l.id === selectedLotId)?.lotCode ?? selectedLotId;
@@ -97,6 +98,9 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
             </p>
           </div>
           <div className="rt-actions">
+            <button className="rt-btn" type="button" onClick={() => setShowToolSpec((prev) => !prev)}>
+              {showToolSpec ? 'Hide Tool Contracts' : 'Tool Contracts'}
+            </button>
             <button className="rt-btn" type="button" onClick={() => void copyRovoPrompt()}>
               {copiedPrompt === 'COPIED' ? 'Copied Prompt' : copiedPrompt === 'FAILED' ? 'Clipboard Blocked' : 'Copy Rovo Prompt'}
             </button>
@@ -105,6 +109,24 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
             </button>
           </div>
         </div>
+
+        {showToolSpec && (
+          <pre className="rt-code-block" style={{ marginTop: 10 }}>
+{JSON.stringify(
+  {
+    serverKey: 'recalltwin-mcp',
+    tools: [
+      { key: 'trace-lot-blast-radius', verb: 'GET', required: ['targetId'] },
+      { key: 'simulate-quarantine-hold', verb: 'GET', required: ['lotId', 'scenario'] },
+      { key: 'check-lot-clearance', verb: 'GET', required: ['issueKey'] },
+      { key: 'recommend-unloaded-sme', verb: 'GET', optional: ['projectKey'] },
+    ],
+  },
+  null,
+  2,
+)}
+          </pre>
+        )}
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
           <select className="rt-select" aria-label="Select MCP tool" value={toolKey} onChange={(e) => setToolKey(e.target.value as McpToolKey)}>
