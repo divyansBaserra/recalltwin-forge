@@ -13,9 +13,9 @@ interface PositionedNode extends GraphNodeView {
   y: number;
 }
 
-const NODE_W = 228;
+const NODE_W = 220;
 const NODE_H = 64;
-const COL_GAP = 300;
+const COL_GAP = 320;
 const ROW_GAP = 100;
 const TOP_PAD = 44;
 
@@ -96,72 +96,92 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
   const svgWidth = Math.max(660, hops.length * COL_GAP + 20);
   const svgHeight = Math.max(274, TOP_PAD + maxRows * ROW_GAP + 24);
 
-  const renderEdges = (activeOnly: boolean) =>
-    edges.map((edge, idx) => {
-      const src = positioned.get(edge.sourceId);
-      const dst = positioned.get(edge.targetId);
-      if (!src || !dst) return null;
+  const computeEdgeGeometry = (edge: LotEdge) => {
+    const src = positioned.get(edge.sourceId);
+    const dst = positioned.get(edge.targetId);
+    if (!src || !dst) return null;
 
-      const isActive = edge.sourceId === selectedNodeId || edge.targetId === selectedNodeId;
-      if (isActive !== activeOnly) return null;
+    const isActive = edge.sourceId === selectedNodeId || edge.targetId === selectedNodeId;
+    const isDanger = src.status === 'QUARANTINED' || dst.status === 'QUARANTINED';
+    const forward = dst.x >= src.x;
+    const x1 = forward ? src.x + NODE_W : src.x;
+    const y1 = src.y + NODE_H / 2;
+    const x2 = forward ? dst.x : dst.x + NODE_W;
+    const y2 = dst.y + NODE_H / 2;
+    const handle = Math.max(48, Math.abs(x2 - x1) * 0.54);
+    const c1x = x1 + (forward ? handle : -handle);
+    const c2x = x2 - (forward ? handle : -handle);
+    const d = `M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}`;
 
-      const forward = dst.x >= src.x;
-      const x1 = forward ? src.x + NODE_W : src.x;
-      const y1 = src.y + NODE_H / 2;
-      const x2 = forward ? dst.x : dst.x + NODE_W;
-      const y2 = dst.y + NODE_H / 2;
-      const curveOffset = ((idx % 3) - 1) * 18;
-      const mx = (x1 + x2) / 2;
-      const my = (y1 + y2) / 2 + curveOffset;
-      const t = 0.34 + (idx % 3) * 0.16;
-      const omt = 1 - t;
-      const lx = omt * omt * x1 + 2 * omt * t * mx + t * t * x2;
-      const ly = omt * omt * y1 + 2 * omt * t * my + t * t * y2;
-      const label = SHORT_REL[edge.relation] ?? edge.relation;
+    const t = 0.72;
+    const omt = 1 - t;
+    const lx = omt ** 3 * x1 + 3 * omt ** 2 * t * c1x + 3 * omt * t ** 2 * c2x + t ** 3 * x2;
+    const ly = omt ** 3 * y1 + 3 * omt ** 2 * t * y1 + 3 * omt * t ** 2 * y2 + t ** 3 * y2;
 
-      const isDanger = src.status === 'QUARANTINED' || dst.status === 'QUARANTINED';
-      const markerEnd = isActive
-        ? isDanger
-          ? 'url(#rt-arrow-danger)'
-          : 'url(#rt-arrow-active)'
-        : 'url(#rt-arrow-muted)';
+    return {
+      edge,
+      isActive,
+      isDanger,
+      d,
+      lx,
+      ly,
+      label: SHORT_REL[edge.relation] ?? edge.relation,
+    };
+  };
 
-      return (
-        <g key={`${edge.sourceId}-${edge.targetId}-${idx}`}>
+  const edgeItems = edges
+    .map(computeEdgeGeometry)
+    .filter((item): item is NonNullable<ReturnType<typeof computeEdgeGeometry>> => item !== null);
+
+  const renderEdgePaths = (activeOnly: boolean) =>
+    edgeItems
+      .filter((item) => item.isActive === activeOnly)
+      .map((item, idx) => {
+        const stroke = item.isActive ? (item.isDanger ? '#d92d20' : '#0071e3') : '#d2d2d7';
+        const markerEnd = item.isActive
+          ? item.isDanger
+            ? 'url(#rt-arrow-danger)'
+            : 'url(#rt-arrow-active)'
+          : 'url(#rt-arrow-muted)';
+        return (
           <path
-            d={`M ${x1} ${y1} Q ${mx} ${my}, ${x2} ${y2}`}
+            key={`path-${item.edge.sourceId}-${item.edge.targetId}-${idx}`}
+            d={item.d}
             fill="none"
-            className={isActive && isDanger ? 'rt-edge-pulse' : undefined}
-            stroke={isActive ? (isDanger ? '#ff3b30' : '#007aff') : '#c7c7cc'}
-            strokeWidth={isActive ? 2.2 : 1.25}
-            opacity={isActive ? 0.96 : 0.55}
+            stroke={stroke}
+            strokeWidth={item.isActive ? 1.85 : 1.2}
+            strokeLinecap="round"
+            opacity={item.isActive ? 0.85 : 0.7}
             markerEnd={markerEnd}
           />
-          {isActive && (
-            <g transform={`translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`}>
-              <rect
-                x={-42}
-                y={-10}
-                width={84}
-                height={20}
-                rx={10}
-                fill="#ffffff"
-                stroke={isDanger ? 'rgba(255,59,48,0.35)' : 'rgba(0,122,255,0.35)'}
-              />
-              <text
-                y={3.5}
-                fontSize="9.5"
-                fontWeight="600"
-                fill={isDanger ? '#b71c1c' : '#0051a8'}
-                textAnchor="middle"
-              >
-                {label}
-              </text>
-            </g>
-          )}
+        );
+      });
+
+  const renderActiveEdgeLabels = () =>
+    edgeItems
+      .filter((item) => item.isActive)
+      .map((item, idx) => (
+        <g key={`lbl-${item.edge.sourceId}-${item.edge.targetId}-${idx}`} transform={`translate(${item.lx.toFixed(1)}, ${item.ly.toFixed(1)})`}>
+          <rect
+            x={-39}
+            y={-10}
+            width={78}
+            height={20}
+            rx={10}
+            fill="#ffffff"
+            stroke={item.isDanger ? 'rgba(217, 45, 32, 0.25)' : 'rgba(0, 113, 227, 0.25)'}
+          />
+          <text
+            y={3.5}
+            fontSize="9.5"
+            fontWeight="600"
+            fill={item.isDanger ? '#b42318' : '#0051a8'}
+            textAnchor="middle"
+          >
+            {item.label}
+          </text>
         </g>
-      );
-    });
+      ));
 
   return (
     <div className="rt-canvas-wrap">
@@ -170,14 +190,14 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
           <filter id="rt-apple-shadow" x="-6%" y="-10%" width="112%" height="128%">
             <feDropShadow dx="0" dy="1.5" stdDeviation="2.5" floodColor="#000000" floodOpacity="0.06" />
           </filter>
-          <marker id="rt-arrow-active" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
-            <polygon points="0 0, 8 3, 0 6" fill="#007aff" />
+          <marker id="rt-arrow-active" markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto">
+            <polygon points="0 0, 7 3, 0 6" fill="#0071e3" />
           </marker>
-          <marker id="rt-arrow-danger" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
-            <polygon points="0 0, 8 3, 0 6" fill="#ff3b30" />
+          <marker id="rt-arrow-danger" markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto">
+            <polygon points="0 0, 7 3, 0 6" fill="#d92d20" />
           </marker>
-          <marker id="rt-arrow-muted" markerWidth="7" markerHeight="5" refX="6" refY="2.5" orient="auto">
-            <polygon points="0 0, 7 2.5, 0 5" fill="#c7c7cc" />
+          <marker id="rt-arrow-muted" markerWidth="6" markerHeight="5" refX="5" refY="2.5" orient="auto">
+            <polygon points="0 0, 6 2.5, 0 5" fill="#c7c7cc" />
           </marker>
         </defs>
 
@@ -195,7 +215,8 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
           </text>
         ))}
 
-        {renderEdges(false)}
+        {renderEdgePaths(false)}
+        {renderEdgePaths(true)}
 
         {Array.from(positioned.values()).map((node) => {
           const isSelected = node.id === selectedNodeId;
@@ -217,41 +238,27 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
               }}
               style={{ cursor: 'pointer', outline: 'none' }}
             >
-              {isQuarantinedOrigin && (
-                <rect
-                  x={-4}
-                  y={-4}
-                  width={NODE_W + 8}
-                  height={NODE_H + 8}
-                  rx={12}
-                  fill="none"
-                  stroke="#ff3b30"
-                  strokeWidth={1.5}
-                  strokeDasharray="4 3"
-                  opacity={0.75}
-                />
-              )}
               <rect
                 width={NODE_W}
                 height={NODE_H}
-                rx={10}
-                fill={isSelected ? '#f0f7ff' : '#ffffff'}
-                stroke={isSelected ? '#007aff' : '#e5e5ea'}
+                rx={12}
+                fill={isSelected ? '#f5f9ff' : isQuarantinedOrigin ? '#fffafa' : '#ffffff'}
+                stroke={isSelected ? '#0071e3' : isQuarantinedOrigin ? 'rgba(217, 45, 32, 0.35)' : '#e5e5ea'}
                 strokeWidth={isSelected ? 1.8 : 1}
                 filter="url(#rt-apple-shadow)"
               />
-              <rect x={6} y={10} width={4} height={NODE_H - 20} rx={2} fill={accent} />
-              <text x={18} y={22} fontSize="9.5" fontWeight="600" letterSpacing="0.03em" fill="#6e6e73">
+              <rect x={7} y={11} width={4} height={NODE_H - 22} rx={2} fill={accent} />
+              <text x={19} y={22} fontSize="9.5" fontWeight="600" letterSpacing="0.03em" fill="#6e6e73">
                 {CATEGORY_LABELS[node.category] ?? node.category} · {formatNodeMeta(node.status)}
               </text>
-              <text x={18} y={43} fontSize="12.5" fontWeight="600" fill="#1d1d1f">
-                {node.label.length > 25 ? `${node.label.slice(0, 24)}...` : node.label}
+              <text x={19} y={43} fontSize="12.5" fontWeight="600" fill="#1d1d1f">
+                {node.label.length > 24 ? `${node.label.slice(0, 23)}...` : node.label}
               </text>
             </g>
           );
         })}
 
-        {renderEdges(true)}
+        {renderActiveEdgeLabels()}
       </svg>
     </div>
   );
