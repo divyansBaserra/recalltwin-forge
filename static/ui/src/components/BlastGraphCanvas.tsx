@@ -20,12 +20,34 @@ const ROW_GAP = 100;
 const TOP_PAD = 44;
 
 const SHORT_REL: Record<string, string> = {
-  SUPPLIES: 'SUPPLIES',
-  INSTALLED_IN: 'INSTALLED IN',
-  GOVERNED_BY_SOP: 'SOP',
-  TRACKED_IN_JIRA: 'JIRA CAPA',
-  BLOCKS_GOAL: 'BLOCKS GOAL',
+  SUPPLIES: 'Supplies',
+  INSTALLED_IN: 'Installed In',
+  GOVERNED_BY_SOP: 'Governed By',
+  TRACKED_IN_JIRA: 'Jira Gate',
+  BLOCKS_GOAL: 'Blocks Goal',
 };
+
+const CATEGORY_LABELS: Record<string, string> = {
+  SUPPLIER: 'Supplier',
+  LOT: 'Lot',
+  ASSEMBLY: 'Assembly',
+  JIRA_ISSUE: 'Jira Issue',
+  CONFLUENCE_SOP: 'Confluence SOP',
+  ATLASSIAN_GOAL: 'Atlassian Goal',
+};
+
+function formatNodeMeta(val: string): string {
+  if (val === 'QUARANTINED') return 'Quarantined';
+  if (val === 'AT_RISK') return 'At Risk';
+  if (val === 'CLEARED') return 'Cleared';
+  if (val === 'FDA_21_CFR_820') return 'FDA 21 CFR 820';
+  if (val === 'ISO_26262') return 'ISO 26262';
+  if (val === 'AS9100') return 'AS9100';
+  if (val === 'TIER_1') return 'Tier 1';
+  if (val === 'TIER_2') return 'Tier 2';
+  if (val === 'ON_TRACK') return 'On Track';
+  return val.replace(/_/g, ' ');
+}
 
 function statusStroke(status: string): string {
   if (status === 'QUARANTINED') {
@@ -88,9 +110,13 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
       const y1 = src.y + NODE_H / 2;
       const x2 = forward ? dst.x : dst.x + NODE_W;
       const y2 = dst.y + NODE_H / 2;
-      const curveOffset = ((idx % 3) - 1) * 16;
+      const curveOffset = ((idx % 3) - 1) * 18;
       const mx = (x1 + x2) / 2;
       const my = (y1 + y2) / 2 + curveOffset;
+      const t = 0.34 + (idx % 3) * 0.16;
+      const omt = 1 - t;
+      const lx = omt * omt * x1 + 2 * omt * t * mx + t * t * x2;
+      const ly = omt * omt * y1 + 2 * omt * t * my + t * t * y2;
       const label = SHORT_REL[edge.relation] ?? edge.relation;
 
       return (
@@ -105,8 +131,8 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
             markerEnd={isActive ? 'url(#rt-arrow-active)' : 'url(#rt-arrow-muted)'}
           />
           {isActive && (
-            <g transform={`translate(${mx}, ${my})`}>
-              <rect x={-45} y={-10} width={90} height={20} rx={10} fill="#ffffff" stroke="rgba(0,122,255,0.35)" />
+            <g transform={`translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`}>
+              <rect x={-42} y={-10} width={84} height={20} rx={10} fill="#ffffff" stroke="rgba(0,122,255,0.35)" />
               <text y={3.5} fontSize="9.5" fontWeight="600" fill="#0051a8" textAnchor="middle">
                 {label}
               </text>
@@ -183,7 +209,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
               />
               <rect x={6} y={10} width={4} height={NODE_H - 20} rx={2} fill={accent} />
               <text x={18} y={22} fontSize="9.5" fontWeight="600" letterSpacing="0.03em" fill="#6e6e73">
-                {node.category} · {node.status}
+                {CATEGORY_LABELS[node.category] ?? node.category} · {formatNodeMeta(node.status)}
               </text>
               <text x={18} y={43} fontSize="12.5" fontWeight="600" fill="#1d1d1f">
                 {node.label.length > 25 ? `${node.label.slice(0, 24)}...` : node.label}
