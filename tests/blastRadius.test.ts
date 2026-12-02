@@ -178,4 +178,38 @@ test('computePrecisionRecallTelemetry derives bounded FMEA RPN, Weibull curve, a
     containmentScopePct: 100,
   });
   assert.ok(partialScope.simulatedExposureUsd < fullScope.simulatedExposureUsd);
+
+  // Directed BFS must NOT contaminate a CLEARED sibling lot that shares a downstream assembly with a QUARANTINED lot
+  const isolatedClearedGraph: BlastRadiusInput = {
+    rootId: 'lot-cleared',
+    suppliers: [
+      { id: 'sup-shared', name: 'Shared Fab', tier: 'TIER_1', region: 'DE', riskRating: 50 },
+    ],
+    lots: [
+      { ...SAMPLE_INPUT.lots[0], id: 'lot-cleared', lotCode: 'LOT-CLR', supplierId: 'sup-shared', status: 'CLEARED' },
+      { ...SAMPLE_INPUT.lots[0], id: 'lot-bad', lotCode: 'LOT-BAD', supplierId: 'sup-shared', status: 'QUARANTINED' },
+    ],
+    assemblies: [
+      { ...SAMPLE_INPUT.assemblies[0], id: 'asm-shared', lotIds: ['lot-cleared', 'lot-bad'] },
+    ],
+    artifacts: [],
+    edges: [
+      { sourceId: 'sup-shared', targetId: 'lot-cleared', relation: 'SUPPLIES' },
+      { sourceId: 'sup-shared', targetId: 'lot-bad', relation: 'SUPPLIES' },
+      { sourceId: 'lot-cleared', targetId: 'asm-shared', relation: 'INSTALLED_IN' },
+      { sourceId: 'lot-bad', targetId: 'asm-shared', relation: 'INSTALLED_IN' },
+    ],
+  };
+  const clearedBlast = computeBlastRadius(isolatedClearedGraph);
+  assert.equal(clearedBlast.affectedLots.length, 1);
+  assert.equal(clearedBlast.affectedLots[0].id, 'lot-cleared');
+  assert.equal(clearedBlast.affectedLots.some((l) => l.status === 'QUARANTINED'), false);
+
+  // NaN containmentScopePct must fall back safely rather than producing NaN dollars
+  const nanScope = simulateMitigation(blast, augmented.lots, augmented.suppliers, {
+    scenario: 'REROUTE_BACKUP',
+    targetLotId: 'lot-402',
+    containmentScopePct: Number.NaN,
+  });
+  assert.equal(Number.isFinite(nanScope.simulatedExposureUsd), true);
 });

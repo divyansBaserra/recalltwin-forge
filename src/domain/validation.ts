@@ -38,11 +38,11 @@ export function assertNonEmptyText(
   if (typeof value !== 'string') {
     throw new ValidationError(`${fieldName} must be a string`);
   }
-  const trimmed = value.trim();
-  if (trimmed.length === 0 || trimmed.length > maxLen) {
+  const cleaned = stripControlChars(value).trim();
+  if (cleaned.length === 0 || cleaned.length > maxLen) {
     throw new ValidationError(`${fieldName} length must be between 1 and ${maxLen}`);
   }
-  return stripControlChars(trimmed);
+  return cleaned;
 }
 
 export function assertLotStatus(value: unknown): LotStatus {

@@ -59,11 +59,18 @@ function handleActionError(err: unknown): ActionResult {
 export async function traceLotBlastRadiusAction(payload: ActionPayload): Promise<ActionResult> {
   try {
     const rawTarget = readInputString(payload, 'targetId') ?? payload.context?.extension?.issueKey;
-    const targetText = assertSafeId(assertNonEmptyText(rawTarget, 'targetId', 64), 'targetId');
+    const targetInput = typeof rawTarget === 'string' ? rawTarget.trim() : rawTarget;
+    const targetText = assertSafeId(assertNonEmptyText(targetInput, 'targetId', 64), 'targetId');
     const resolvedId = (await resolveNodeIdByQuery(targetText)) ?? targetText;
     const dataset = await loadGraphDataset(resolvedId);
+    if (dataset.lots.length === 0 && dataset.artifacts.length === 0) {
+      return {
+        success: false,
+        message: 'No component lots found yet in RecallTwin. Load the Reference Case Study or register a lot in RecallTwin Command Center first.',
+      };
+    }
     const blast = computeBlastRadius(dataset);
-    const rootLot = dataset.lots.find((l) => l.id === blast.rootId);
+    const rootLot = dataset.lots.find((l) => l.id === blast.rootId) ?? blast.affectedLots[0];
     const telemetry = rootLot
       ? computePrecisionRecallTelemetry(rootLot, dataset, blast)
       : undefined;
@@ -84,8 +91,9 @@ export async function simulateQuarantineAction(payload: ActionPayload): Promise<
   try {
     const rawLot = readInputString(payload, 'lotId');
     const rawScenario = readInputString(payload, 'scenario');
-    const lotText = assertSafeId(assertNonEmptyText(rawLot, 'lotId', 64), 'lotId');
-    const scenarioStr = assertNonEmptyText(rawScenario, 'scenario', 32);
+    const lotInput = typeof rawLot === 'string' ? rawLot.trim() : rawLot;
+    const lotText = assertSafeId(assertNonEmptyText(lotInput, 'lotId', 64), 'lotId');
+    const scenarioStr = assertNonEmptyText(rawScenario, 'scenario', 32).toUpperCase();
 
     if (scenarioStr !== 'QUARANTINE_NOW' && scenarioStr !== 'DELAYED_RECALL' && scenarioStr !== 'REROUTE_BACKUP') {
       throw new ValidationError('scenario must be QUARANTINE_NOW, DELAYED_RECALL, or REROUTE_BACKUP');
@@ -93,6 +101,12 @@ export async function simulateQuarantineAction(payload: ActionPayload): Promise<
 
     const resolvedId = (await resolveNodeIdByQuery(lotText)) ?? lotText;
     const dataset = await loadGraphDataset(resolvedId);
+    if (dataset.lots.length === 0) {
+      return {
+        success: false,
+        message: 'No component lots found yet in RecallTwin. Load the Reference Case Study or register a lot in RecallTwin Command Center first.',
+      };
+    }
     const baseline = computeBlastRadius(dataset);
     const delta = simulateMitigation(baseline, dataset.lots, dataset.suppliers, {
       scenario: scenarioStr,
@@ -117,7 +131,8 @@ export async function simulateQuarantineAction(payload: ActionPayload): Promise<
 export async function checkLotClearanceAction(payload: ActionPayload): Promise<ActionResult> {
   try {
     const rawKey = readInputString(payload, 'issueKey') ?? payload.context?.extension?.issueKey;
-    const issueKey = assertJiraIssueKey(rawKey);
+    const normalizedKey = typeof rawKey === 'string' ? rawKey.trim().toUpperCase() : rawKey;
+    const issueKey = assertJiraIssueKey(normalizedKey);
     const resolvedId = await resolveNodeIdByQuery(issueKey);
     if (!resolvedId) {
       const baseline = await loadGraphDataset('lot-402');
@@ -192,9 +207,10 @@ export async function setLotQuarantineAction(payload: ActionPayload): Promise<Ac
   try {
     const actorId = requireAuthenticatedActor(payload);
     const rawLot = readInputString(payload, 'lotId');
+    const lotInput = typeof rawLot === 'string' ? rawLot.trim() : rawLot;
     const status = assertLotStatus(readInputString(payload, 'status'));
     const reason = assertNonEmptyText(readInputString(payload, 'reason'), 'reason', 400);
-    const lotText = assertSafeId(assertNonEmptyText(rawLot, 'lotId', 64), 'lotId');
+    const lotText = assertSafeId(assertNonEmptyText(lotInput, 'lotId', 64), 'lotId');
     const resolvedId = (await resolveNodeIdByQuery(lotText)) ?? lotText;
 
     const updated = await updateLotStatus(resolvedId, status, actorId, reason);
@@ -224,7 +240,8 @@ export async function publishCapaDossierAction(payload: ActionPayload): Promise<
   try {
     const actorId = requireAuthenticatedActor(payload);
     const rawLot = readInputString(payload, 'lotId');
-    const lotText = assertSafeId(assertNonEmptyText(rawLot, 'lotId', 64), 'lotId');
+    const lotInput = typeof rawLot === 'string' ? rawLot.trim() : rawLot;
+    const lotText = assertSafeId(assertNonEmptyText(lotInput, 'lotId', 64), 'lotId');
     const resolvedId = (await resolveNodeIdByQuery(lotText)) ?? lotText;
     const rawSpace = readInputString(payload, 'spaceKey');
     const spaceKey = typeof rawSpace === 'string' && rawSpace.trim() ? rawSpace.trim().slice(0, 32) : undefined;
@@ -251,7 +268,7 @@ export async function publishCapaDossierAction(payload: ActionPayload): Promise<
       success: true,
       message: result.published
         ? `Published Confluence 8D CAPA Dossier: ${result.page?.title}`
-        : 'Confluence space unavailable; generated structured 8D CAPA markdown dossier.',
+        : `Confluence publish unavailable${result.errorReason ? ` (${result.errorReason})` : ''}; generated structured 8D CAPA markdown dossier.`,
       data: result,
     };
   } catch (err) {

@@ -28,7 +28,8 @@ interface NodeIndex {
   lots: Map<string, ComponentLot>;
   assemblies: Map<string, Assembly>;
   artifacts: Map<string, LinkedArtifact>;
-  adjacency: Map<string, LotEdge[]>;
+  outgoing: Map<string, LotEdge[]>;
+  incoming: Map<string, LotEdge[]>;
 }
 
 function buildNodeIndex(input: BlastRadiusInput): NodeIndex {
@@ -36,19 +37,41 @@ function buildNodeIndex(input: BlastRadiusInput): NodeIndex {
   const lots = new Map(input.lots.map((l) => [l.id, l]));
   const assemblies = new Map(input.assemblies.map((a) => [a.id, a]));
   const artifacts = new Map(input.artifacts.map((a) => [a.id, a]));
-  const adjacency = new Map<string, LotEdge[]>();
+  const outgoing = new Map<string, LotEdge[]>();
+  const incoming = new Map<string, LotEdge[]>();
 
   const boundedEdges = input.edges.slice(0, MAX_EDGES);
   for (const edge of boundedEdges) {
-    const forward = adjacency.get(edge.sourceId) ?? [];
-    forward.push(edge);
-    adjacency.set(edge.sourceId, forward);
+    const outList = outgoing.get(edge.sourceId) ?? [];
+    outList.push(edge);
+    outgoing.set(edge.sourceId, outList);
 
-    const reverse = adjacency.get(edge.targetId) ?? [];
-    reverse.push(edge);
-    adjacency.set(edge.targetId, reverse);
+    const inList = incoming.get(edge.targetId) ?? [];
+    inList.push(edge);
+    incoming.set(edge.targetId, inList);
   }
-  return { suppliers, lots, assemblies, artifacts, adjacency };
+  return { suppliers, lots, assemblies, artifacts, outgoing, incoming };
+}
+
+function collectDirectedEdges(id: string, hop: number, idx: NodeIndex): LotEdge[] {
+  const out = idx.outgoing.get(id) ?? [];
+  const inc = idx.incoming.get(id) ?? [];
+
+  if (idx.suppliers.has(id)) {
+    return hop === 0 ? out : [];
+  }
+  if (idx.lots.has(id)) {
+    return [...out, ...inc.filter((e) => e.relation === 'SUPPLIES')];
+  }
+  if (idx.assemblies.has(id)) {
+    return hop === 0 ? [...out, ...inc.filter((e) => e.relation === 'INSTALLED_IN')] : out;
+  }
+  if (idx.artifacts.has(id)) {
+    return hop === 0
+      ? [...out, ...inc.filter((e) => e.relation === 'TRACKED_IN_JIRA' || e.relation === 'GOVERNED_BY_SOP')]
+      : [];
+  }
+  return [];
 }
 
 function toNodeView(id: string, hop: number, idx: NodeIndex): GraphNodeView | null {
@@ -160,7 +183,7 @@ export function computeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
   const graphNodes: GraphNodeView[] = [];
   const graphEdges: LotEdge[] = [];
   const seenEdgeKeys = new Set<string>();
-  let truncated = false;
+  let truncated = input.edges.length > MAX_EDGES;
 
   for (let head = 0; head < queue.length && head < MAX_VISITED_NODES; head += 1) {
     const current = queue[head];
@@ -171,13 +194,11 @@ export function computeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
     if (current.hop >= maxHops) {
       continue;
     }
-    const neighbors = idx.adjacency.get(current.id) ?? [];
+    const neighbors = collectDirectedEdges(current.id, current.hop, idx);
     for (const edge of neighbors) {
       const nextId = edge.sourceId === current.id ? edge.targetId : edge.sourceId;
-      const edgeKey = `${edge.sourceId}->${edge.targetId}:${edge.relation}`;
-      if (!seenEdgeKeys.has(edgeKey) && graphEdges.length < MAX_EDGES) {
-        seenEdgeKeys.add(edgeKey);
-        graphEdges.push(edge);
+      if (!toNodeView(nextId, current.hop + 1, idx)) {
+        continue;
       }
       if (!visited.has(nextId)) {
         if (visited.size >= MAX_VISITED_NODES) {
@@ -186,6 +207,15 @@ export function computeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
         }
         visited.add(nextId);
         queue.push({ id: nextId, hop: current.hop + 1 });
+      }
+      const edgeKey = `${edge.sourceId}->${edge.targetId}:${edge.relation}`;
+      if (!seenEdgeKeys.has(edgeKey)) {
+        if (graphEdges.length >= MAX_EDGES) {
+          truncated = true;
+          break;
+        }
+        seenEdgeKeys.add(edgeKey);
+        graphEdges.push(edge);
       }
     }
   }
@@ -246,7 +276,11 @@ export function simulateMitigation(
     ? Math.min(100, Math.round((backupCapacity / Math.max(1, targetLot.unitCount)) * 100))
     : 0;
   const delayDays = clampPositiveInt(options.delayDays, 7, 30);
-  const scopePct = Math.max(10, Math.min(100, Math.round(options.containmentScopePct ?? 100)));
+  const rawScope = options.containmentScopePct;
+  const scopePct =
+    typeof rawScope === 'number' && Number.isFinite(rawScope)
+      ? Math.max(10, Math.min(100, Math.round(rawScope)))
+      : 100;
   const scopeScale = scopePct / 100;
 
   let factor = Math.round((0.08 + (0.42 - 0.08) * scopeScale) * 100) / 100;
@@ -318,11 +352,28 @@ export function findSiblingExposedLots(
   return siblings;
 }
 
+function containsCodeToken(haystackUpper: string, rawCode: string): boolean {
+  const token = rawCode.trim().toUpperCase();
+  if (!token) return false;
+  let fromIndex = 0;
+  while (fromIndex <= haystackUpper.length) {
+    const idx = haystackUpper.indexOf(token, fromIndex);
+    if (idx === -1) return false;
+    const before = idx > 0 ? haystackUpper.charAt(idx - 1) : '';
+    const after = idx + token.length < haystackUpper.length ? haystackUpper.charAt(idx + token.length) : '';
+    const beforeOk = !/[A-Z0-9_-]/.test(before);
+    const afterOk = !/[A-Z0-9_-]/.test(after);
+    if (beforeOk && afterOk) return true;
+    fromIndex = idx + token.length;
+  }
+  return false;
+}
+
 export function matchLotMentionInText(text: string, lots: ComponentLot[]): ComponentLot | null {
   const upper = text.trim().toUpperCase();
   if (!upper) return null;
   for (const lot of lots.slice(0, MAX_VISITED_NODES)) {
-    if (upper.includes(lot.lotCode.toUpperCase()) || upper.includes(lot.partNumber.toUpperCase())) {
+    if (containsCodeToken(upper, lot.lotCode) || containsCodeToken(upper, lot.partNumber)) {
       return lot;
     }
   }

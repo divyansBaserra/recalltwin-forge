@@ -84,7 +84,12 @@ export const PrecisionExposureChart: React.FC<Props> = ({
         </div>
       </div>
 
-      <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: 'auto', display: 'block', background: '#fbfbfd', borderRadius: 12, border: '1px solid rgba(60, 60, 67, 0.1)' }}>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label="Weibull Field-Escape Financial Exposure Trajectory"
+        style={{ width: '100%', height: 'auto', display: 'block', background: '#fbfbfd', borderRadius: 12, border: '1px solid rgba(60, 60, 67, 0.1)' }}
+      >
         <defs>
           <linearGradient id="rtRerouteFill" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#34c759" stopOpacity="0.26" />

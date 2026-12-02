@@ -34,11 +34,15 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
 
   useEffect(() => {
     if (toolKey === 'check-lot-clearance') {
-      if (issueKey) setTargetInput(issueKey);
+      if (issueKey) {
+        setTargetInput(issueKey);
+      } else if (!/^[A-Z][A-Z0-9_]{1,15}-\d{1,8}$/.test(targetInput.trim().toUpperCase())) {
+        setTargetInput(projectKey ? `${projectKey}-1` : 'KAN-1');
+      }
     } else if (selectedLotId) {
       setTargetInput(selectedLotId);
     }
-  }, [selectedLotId, issueKey, toolKey]);
+  }, [selectedLotId, issueKey, projectKey, toolKey]);
 
   async function executeMcpTool() {
     setRunning(true);
@@ -104,7 +108,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-          <select className="rt-select" value={toolKey} onChange={(e) => setToolKey(e.target.value as McpToolKey)}>
+          <select className="rt-select" aria-label="Select MCP tool" value={toolKey} onChange={(e) => setToolKey(e.target.value as McpToolKey)}>
             <option value="trace-lot-blast-radius">trace-lot-blast-radius</option>
             <option value="simulate-quarantine-hold">simulate-quarantine-hold</option>
             <option value="check-lot-clearance">check-lot-clearance</option>
@@ -114,6 +118,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
           {toolKey !== 'recommend-unloaded-sme' && (
             <input
               className="rt-input"
+              aria-label="MCP target ID or issue key"
               style={{ maxWidth: 220 }}
               placeholder={toolKey === 'check-lot-clearance' ? 'Issue Key (e.g. KAN-1)' : 'Lot ID or Lot Code'}
               value={targetInput}
@@ -130,6 +135,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
           {toolKey === 'simulate-quarantine-hold' && (
             <select
               className="rt-select"
+              aria-label="Simulation scenario"
               value={scenario}
               onChange={(e) => setScenario(e.target.value as typeof scenario)}
             >

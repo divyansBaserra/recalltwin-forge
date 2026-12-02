@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke, NavigationTarget, router, view } from '@forge/bridge';
 import { computeBlastRadius, simulateMitigation } from '../../../src/domain/blastRadius';
 import { computePrecisionRecallTelemetry } from '../../../src/domain/reliabilityEngine';
@@ -25,8 +25,8 @@ function isSafeAtlassianPath(url: string | undefined): url is string {
     url &&
       (url.startsWith('/wiki/') ||
         url.startsWith('/browse/') ||
-        url.startsWith('content:') ||
-        url.startsWith('https://')),
+        url.startsWith('/jira') ||
+        url.startsWith('content:')),
   );
 }
 
@@ -38,6 +38,7 @@ export const App: React.FC = () => {
   const [maxHops, setMaxHops] = useState<number>(4);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
+  const [createModalError, setCreateModalError] = useState<string | null>(null);
   const [showIssueLinkBox, setShowIssueLinkBox] = useState<boolean>(false);
   const [linkLotId, setLinkLotId] = useState<string>('');
   const [actionReason, setActionReason] = useState<string>('');
@@ -48,35 +49,60 @@ export const App: React.FC = () => {
   const [busy, setBusy] = useState<boolean>(false);
   const [notice, setNotice] = useState<{ text: string; linkUrl?: string; linkLabel?: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const refreshSeqRef = useRef<number>(0);
 
-  async function refreshDashboard(lotId?: string) {
+  async function refreshDashboard(lotId?: string, hopsOverride?: number) {
+    const seq = ++refreshSeqRef.current;
     setBusy(true);
     setErrorMsg(null);
     try {
       const ctx = (await view.getContext()) as { moduleKey?: string };
+      if (seq !== refreshSeqRef.current) return;
       if (ctx?.moduleKey) setModuleKey(ctx.moduleKey);
       const data = (await invoke('getDashboardState', {
         selectedRootId: lotId,
-        maxHops: 4,
+        maxHops: hopsOverride ?? maxHops,
       })) as DashboardState;
+      if (seq !== refreshSeqRef.current) return;
       setState(data);
-      const nextRoot = data.blast?.rootId ?? data.dataset.lots[0]?.id;
-      if (nextRoot) {
-        setSelectedNodeId(nextRoot);
-        if (data.dataset.lots.some((l) => l.id === nextRoot)) {
-          setSelectedLotId(nextRoot);
-        }
+
+      const lots = data.dataset.lots;
+      const rootInLots =
+        data.blast?.rootId && lots.some((l) => l.id === data.blast?.rootId)
+          ? data.blast.rootId
+          : undefined;
+      const resolvedLotId =
+        lotId && lots.some((l) => l.id === lotId)
+          ? lotId
+          : (data.linkedLotId && lots.some((l) => l.id === data.linkedLotId)
+              ? data.linkedLotId
+              : undefined) ??
+            rootInLots ??
+            (data.suggestedLotId && lots.some((l) => l.id === data.suggestedLotId)
+              ? data.suggestedLotId
+              : undefined) ??
+            lots[0]?.id;
+
+      if (resolvedLotId) {
+        setSelectedLotId(resolvedLotId);
       }
-      if (!linkLotId) {
-        const preferredLotId = data.suggestedLotId ?? data.dataset.lots[0]?.id;
-        if (preferredLotId) {
-          setLinkLotId(preferredLotId);
-        }
+      const nextNode = data.blast?.rootId ?? resolvedLotId;
+      if (nextNode) {
+        setSelectedNodeId(nextNode);
+      }
+
+      if (!linkLotId || !lots.some((l) => l.id === linkLotId)) {
+        const preferredLotId = data.suggestedLotId ?? lots[0]?.id ?? '';
+        setLinkLotId(preferredLotId);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to load RecallTwin data.');
+      if (seq === refreshSeqRef.current) {
+        setErrorMsg(err instanceof Error ? err.message : 'Failed to load RecallTwin data.');
+      }
     } finally {
-      setBusy(false);
+      if (seq === refreshSeqRef.current) {
+        setBusy(false);
+      }
     }
   }
 
@@ -88,21 +114,25 @@ export const App: React.FC = () => {
     if (!isSafeAtlassianPath(url)) {
       return;
     }
-    if (url.startsWith('/browse/')) {
-      const key = url.slice('/browse/'.length).trim();
-      if (/^[A-Z][A-Z0-9_]{1,15}-\d{1,8}$/.test(key)) {
-        await router.open({ target: NavigationTarget.Issue, issueKey: key });
-        return;
+    try {
+      if (url.startsWith('/browse/')) {
+        const key = url.slice('/browse/'.length).trim();
+        if (/^[A-Z][A-Z0-9_]{1,15}-\d{1,8}$/.test(key)) {
+          await router.open({ target: NavigationTarget.Issue, issueKey: key });
+          return;
+        }
       }
-    }
-    if (url.startsWith('content:')) {
-      const contentId = url.slice('content:'.length).trim();
-      if (/^[A-Za-z0-9_-]{1,32}$/.test(contentId)) {
-        await router.open({ target: NavigationTarget.ContentView, contentId });
-        return;
+      if (url.startsWith('content:')) {
+        const contentId = url.slice('content:'.length).trim();
+        if (/^[A-Za-z0-9_-]{1,32}$/.test(contentId)) {
+          await router.open({ target: NavigationTarget.ContentView, contentId });
+          return;
+        }
       }
+      await router.open(url);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to navigate to Atlassian target.');
     }
-    await router.open(url);
   }
 
   async function handleSeedDemo() {
@@ -114,6 +144,7 @@ export const App: React.FC = () => {
         createdIssueKey: string | null;
         twgSyncMessage: string;
       };
+      setSimulation(null);
       setNotice({
         text: `Seeded ${res.seededLots} lots${res.createdIssueKey ? ` and linked ${res.createdIssueKey}` : ''}. ${res.twgSyncMessage}`,
         linkUrl: res.createdIssueKey ? `/browse/${res.createdIssueKey}` : undefined,
@@ -129,36 +160,42 @@ export const App: React.FC = () => {
   async function handleCreateLot(payload: CreateLotFormPayload) {
     setBusy(true);
     setErrorMsg(null);
+    setCreateModalError(null);
     try {
       const res = (await invoke('createLotAction', payload)) as {
         lot: { id: string; lotCode: string };
         linkedIssueKey: string | null;
         twgSyncMessage: string;
+        warning?: string;
       };
       setShowCreateModal(false);
+      setSimulation(null);
       setNotice({
-        text: `Registered lot ${res.lot.lotCode}${res.linkedIssueKey ? ` and linked ${res.linkedIssueKey}` : ''}. ${res.twgSyncMessage}`,
+        text: `Registered lot ${res.lot.lotCode}${res.linkedIssueKey ? ` and linked ${res.linkedIssueKey}` : ''}. ${res.twgSyncMessage}${res.warning ? ` (${res.warning})` : ''}`,
         linkUrl: res.linkedIssueKey ? `/browse/${res.linkedIssueKey}` : undefined,
         linkLabel: res.linkedIssueKey ? `Open ${res.linkedIssueKey}` : undefined,
       });
       await refreshDashboard(res.lot.id);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to register lot.');
+      setCreateModalError(err instanceof Error ? err.message : 'Failed to register lot.');
       setBusy(false);
     }
   }
 
   async function handleLinkCurrentIssue() {
-    if (!state?.issueKey || !linkLotId) return;
+    const targetLotId = linkLotId || state?.dataset.lots[0]?.id;
+    if (!state?.issueKey || !targetLotId) return;
     setBusy(true);
     setErrorMsg(null);
     try {
       const res = (await invoke('linkIssueToLotAction', {
-        lotId: linkLotId,
+        lotId: targetLotId,
         issueKey: state.issueKey,
       })) as { lotCode: string; issueKey: string };
+      setSimulation(null);
+      setShowIssueLinkBox(false);
       setNotice({ text: `Linked ${res.issueKey} to lot ${res.lotCode}.` });
-      await refreshDashboard(linkLotId);
+      await refreshDashboard(targetLotId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to link Jira issue.');
       setBusy(false);
@@ -176,6 +213,7 @@ export const App: React.FC = () => {
         reason: reasonText,
       });
       setActionReason('');
+      setSimulation(null);
       setNotice({ text: `Lot ${selectedLotId} updated to ${status} (${reasonText}).` });
       await refreshDashboard(selectedLotId);
     } catch (err) {
@@ -214,11 +252,15 @@ export const App: React.FC = () => {
     if (!state || !localBlast) return null;
     const activeLot = state.dataset.lots.find((l) => l.id === selectedLotId);
     if (!activeLot) return null;
-    const hasDossier = state.auditEvents.some(
-      (e) => e.lot_id === selectedLotId && e.action_type.includes('DOSSIER'),
-    );
+    const hasDossier =
+      state.auditEvents.some((e) => e.lot_id === selectedLotId && e.action_type.includes('DOSSIER')) ||
+      localBlast.affectedArtifacts.some(
+        (a) => a.kind === 'CONFLUENCE_SOP' && a.externalKey.startsWith('8D-'),
+      );
     const hasOwner =
-      state.dataset.artifacts.some((a) => a.kind === 'JIRA_ISSUE' && Boolean(a.ownerAccountId || a.ownerName)) ||
+      localBlast.affectedArtifacts.some(
+        (a) => a.kind === 'JIRA_ISSUE' && Boolean(a.ownerAccountId || a.ownerName),
+      ) ||
       state.auditEvents.some((e) => e.lot_id === selectedLotId && e.action_type === 'SME_ASSIGNED');
     return computePrecisionRecallTelemetry(activeLot, state.dataset, localBlast, {
       hasDossierEvent: hasDossier,
@@ -241,6 +283,7 @@ export const App: React.FC = () => {
         lotIds: unquarantinedSiblingIds,
         reason: `Cascade containment hold correlated with ${currentLot?.lotCode ?? selectedLotId}`,
       })) as { quarantinedCount: number; lotCodes: string[] };
+      setSimulation(null);
       setNotice({
         text: `Cascade hold applied to ${res.quarantinedCount} correlated sibling lot(s): ${res.lotCodes.join(', ')}.`,
       });
@@ -322,13 +365,14 @@ export const App: React.FC = () => {
           ),
         ].join('\n');
 
+    const safeFileSlug = currentLot.lotCode.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
     const blob = new Blob([content], { type: isJson ? 'application/json' : 'text/markdown' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `recalltwin-${currentLot.lotCode.toLowerCase()}.${format}`;
+    link.download = `recalltwin-${safeFileSlug}.${format}`;
     link.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function handleSimulate(scenario: 'QUARANTINE_NOW' | 'REROUTE_BACKUP' | 'DELAYED_RECALL') {
@@ -414,6 +458,7 @@ export const App: React.FC = () => {
     try {
       const res = (await invoke('publishDossierAction', { lotId: selectedLotId })) as {
         published: boolean;
+        errorReason?: string;
         page?: { id?: string; title: string; url: string };
       };
       setNotice(
@@ -423,7 +468,9 @@ export const App: React.FC = () => {
               linkUrl: res.page.id ? `content:${res.page.id}` : res.page.url,
               linkLabel: 'Open Confluence Dossier',
             }
-          : { text: 'Confluence space unavailable; 8D dossier generated via Rovo action fallback.' },
+          : {
+              text: `Confluence publish unavailable${res.errorReason ? ` (${res.errorReason})` : ''}; 8D markdown generated for Rovo/local export.`,
+            },
       );
       await refreshDashboard(selectedLotId);
     } catch (err) {
@@ -627,10 +674,10 @@ export const App: React.FC = () => {
               Associate {state.issueKey} with a component lot to enforce automated release clearance checks.
             </p>
             <div className="rt-actions">
-              <select className="rt-select" value={linkLotId || lots[0].id} onChange={(e) => setLinkLotId(e.target.value)}>
+              <select className="rt-select" aria-label="Select component lot to link" value={linkLotId || lots[0].id} onChange={(e) => setLinkLotId(e.target.value)}>
                 {lots.map((l) => (
                   <option key={l.id} value={l.id}>
-                    {l.lotCode} - {l.partName} ({l.status})
+                    {l.lotCode} - {l.partName} ({formatLotStatus(l.status)})
                   </option>
                 ))}
               </select>
@@ -678,7 +725,7 @@ export const App: React.FC = () => {
             {blast.affectedAssemblies.length > 0 && (
               <p style={{ fontSize: 12, color: '#6e6e73', margin: '0 0 10px' }}>
                 <strong>Affected Assemblies:</strong>{' '}
-                {blast.affectedAssemblies.map((a) => `${a.name} (${a.regulatedStandard})`).join(', ')}
+                {blast.affectedAssemblies.map((a) => `${a.name} (${formatStandard(a.regulatedStandard)})`).join(', ')}
               </p>
             )}
             <div className="rt-actions">
@@ -710,9 +757,9 @@ export const App: React.FC = () => {
             </div>
             {showIssueLinkBox && state.issueKey && (
               <div className="rt-actions" style={{ marginTop: 10 }}>
-                <select className="rt-select" value={linkLotId || lots[0].id} onChange={(e) => setLinkLotId(e.target.value)}>
+                <select className="rt-select" aria-label="Select another component lot to link" value={linkLotId || lots[0].id} onChange={(e) => setLinkLotId(e.target.value)}>
                   {lots.map((l) => (
-                    <option key={l.id} value={l.id}>{l.lotCode} ({l.status})</option>
+                    <option key={l.id} value={l.id}>{l.lotCode} ({formatLotStatus(l.status)})</option>
                   ))}
                 </select>
                 <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleLinkCurrentIssue()}>
@@ -783,6 +830,7 @@ export const App: React.FC = () => {
               </select>
               <select
                 className="rt-select"
+                aria-label="Select active component lot"
                 value={selectedLotId}
                 onChange={(e) => {
                   setSelectedLotId(e.target.value);
@@ -798,7 +846,14 @@ export const App: React.FC = () => {
               </select>
             </>
           )}
-          <button className="rt-btn" disabled={busy} onClick={() => setShowCreateModal(true)}>
+          <button
+            className="rt-btn"
+            disabled={busy}
+            onClick={() => {
+              setCreateModalError(null);
+              setShowCreateModal(true);
+            }}
+          >
             + Register Lot
           </button>
           <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleSeedDemo()}>
@@ -824,7 +879,11 @@ export const App: React.FC = () => {
           suppliers={state.dataset.suppliers}
           assemblies={state.dataset.assemblies}
           busy={busy}
-          onClose={() => setShowCreateModal(false)}
+          submitError={createModalError}
+          onClose={() => {
+            setCreateModalError(null);
+            setShowCreateModal(false);
+          }}
           onSubmit={handleCreateLot}
         />
       )}
@@ -949,10 +1008,12 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          <div className="rt-tabs">
+          <div className="rt-tabs" role="tablist" aria-label="RecallTwin views">
             {(['GRAPH', 'MATRIX', 'SIMULATOR', 'TWG', 'AUDIT'] as TabKey[]).map((tab) => (
               <button
                 key={tab}
+                role="tab"
+                aria-selected={activeTab === tab}
                 className={`rt-tab ${activeTab === tab ? 'rt-tab-active' : ''}`}
                 onClick={() => setActiveTab(tab)}
               >

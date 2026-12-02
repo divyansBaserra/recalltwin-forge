@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { SimulationDelta } from '../types';
 
 interface Props {
@@ -21,18 +21,30 @@ export const GuidedPlaybookBar: React.FC<Props> = ({
   onFocusReroute,
 }) => {
   const [expanded, setExpanded] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<'IDLE' | 'COPIED' | 'FAILED'>('IDLE');
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   const rovoPrompt = `Trace blast radius for ${lotCode}, compare backup reroute savings, and recommend an unloaded SME.`;
 
   async function handleCopyPrompt() {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
     try {
       await navigator.clipboard.writeText(rovoPrompt);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setCopyState('COPIED');
     } catch {
-      setCopied(false);
+      setCopyState('FAILED');
     }
+    timerRef.current = window.setTimeout(() => setCopyState('IDLE'), 2200);
   }
 
   return (
@@ -54,7 +66,7 @@ export const GuidedPlaybookBar: React.FC<Props> = ({
             Model Reroute
           </button>
           <button className="rt-btn" type="button" onClick={() => void handleCopyPrompt()}>
-            {copied ? 'Prompt Copied' : 'Brief Rovo'}
+            {copyState === 'COPIED' ? 'Prompt Copied' : copyState === 'FAILED' ? 'Clipboard Blocked' : 'Brief Rovo'}
           </button>
           <button className="rt-link-btn" type="button" onClick={() => setExpanded(!expanded)}>
             {expanded ? 'Hide Steps' : '3-Step Playbook'}
