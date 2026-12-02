@@ -189,7 +189,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
     <div className="rt-canvas-wrap">
       <svg width={svgWidth} height={svgHeight} role="img" aria-label="Blast Radius Dependency Graph">
         <defs>
-          <filter id="rt-apple-shadow" x="-6%" y="-10%" width="112%" height="128%">
+          <filter id="rt-node-shadow" x="-6%" y="-10%" width="112%" height="128%">
             <feDropShadow dx="0" dy="1.5" stdDeviation="2.5" floodColor="#000000" floodOpacity="0.06" />
           </filter>
           <marker id="rt-arrow-active" markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto">
@@ -247,7 +247,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
                 fill={isSelected ? '#f5f9ff' : isQuarantinedOrigin ? '#fffafa' : '#ffffff'}
                 stroke={isSelected ? '#0071e3' : isQuarantinedOrigin ? 'rgba(217, 45, 32, 0.35)' : '#e5e5ea'}
                 strokeWidth={isSelected ? 1.8 : 1}
-                filter="url(#rt-apple-shadow)"
+                filter="url(#rt-node-shadow)"
               />
               <rect x={7} y={11} width={4} height={NODE_H - 22} rx={2} fill={accent} />
               <text x={19} y={22} fontSize="9.5" fontWeight="600" letterSpacing="0.03em" fill="#6e6e73">

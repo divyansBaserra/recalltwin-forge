@@ -7,6 +7,7 @@ import {
   traceLotBlastRadiusAction,
 } from '../src/handlers/rovoActions';
 import { buildDossierStorageHtml } from '../src/services/atlassianSync';
+import { buildTwgLotDocumentPayload } from '../src/services/twgService';
 import { BlastRadiusResult, ComponentLot } from '../src/domain/types';
 
 test('mutating Rovo actions fail closed without authenticated principal accountId', async () => {
@@ -133,4 +134,39 @@ test('matchLotMentionInText matches lotCode or partNumber case-insensitively', (
 
   const { assertNonEmptyText, ValidationError: ValErr } = require('../src/domain/validation');
   assert.throws(() => assertNonEmptyText('\u0000\u0001\u0007', 'reason', 100), ValErr);
+});
+
+test('buildTwgLotDocumentPayload constructs deep Jira URLs and lineage metadata', () => {
+  const lot: ComponentLot = {
+    id: 'lot-402',
+    lotCode: 'LOT-2026-402B',
+    partNumber: 'PRS-410',
+    partName: 'Differential Pressure Sensor Rev-C',
+    supplierId: 'sup-apex',
+    status: 'QUARANTINED',
+    unitCount: 420,
+    unitCostUsd: 145,
+  };
+  const payload = buildTwgLotDocumentPayload(lot, 'https://example.atlassian.net', {
+    suppliers: [{ id: 'sup-apex', name: 'MedFab Precision GmbH', tier: 'TIER_1', region: 'Munich, DE', riskRating: 82 }],
+    assemblies: [
+      {
+        id: 'asm-cardio',
+        name: 'CardioPulse ICU Monitor Gen4',
+        productLine: 'Critical Care',
+        regulatedStandard: 'FDA_21_CFR_820',
+        slaPenaltyPerDayUsd: 18500,
+        lotIds: ['lot-402'],
+      },
+    ],
+    artifacts: [
+      { id: 'art-jira-1', kind: 'JIRA_ISSUE', externalKey: 'KAN-12', title: 'Recall Hold', url: '/browse/KAN-12' },
+    ],
+    edges: [{ sourceId: 'lot-402', targetId: 'art-jira-1', relation: 'TRACKED_IN_JIRA' }],
+  });
+  assert.equal(payload.id, 'recalltwin-lot-402');
+  assert.equal(payload.url, 'https://example.atlassian.net/browse/KAN-12');
+  assert.ok(payload.contentText.includes('MedFab Precision GmbH'));
+  assert.ok(payload.contentText.includes('CardioPulse ICU Monitor Gen4'));
+  assert.ok(payload.contentText.includes('KAN-12'));
 });

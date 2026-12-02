@@ -216,7 +216,26 @@ export async function seedRecallScenario(params: {
     `14/125 failed incoming calibration @ 37C (+3.4% drift); linked to ${jiraKey}`,
   );
 
-  const syncResult = await syncLotsToTeamworkGraph(DEMO_LOTS);
+  const syncResult = await syncLotsToTeamworkGraph(DEMO_LOTS, {
+    suppliers: DEMO_SUPPLIERS,
+    assemblies: DEMO_ASSEMBLIES,
+    artifacts: [
+      ...baseArtifacts,
+      {
+        id: artJiraId,
+        kind: 'JIRA_ISSUE',
+        externalKey: jiraKey,
+        title: 'Recall Hold: LOT-2026-402B Sensor Calibration Drift',
+        ownerAccountId: params.actorAccountId,
+        status: 'IN_PROGRESS',
+        url: createdIssueKey ? `/browse/${createdIssueKey}` : undefined,
+      },
+    ],
+    edges: [
+      ...DEMO_EDGES,
+      { sourceId: 'lot-402', targetId: artJiraId, relation: 'TRACKED_IN_JIRA' },
+    ],
+  });
   return {
     seededLots: DEMO_LOTS.length,
     createdIssueKey,

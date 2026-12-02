@@ -885,7 +885,7 @@ export const App: React.FC = () => {
             Map affected regulated assemblies, Jira tracking issues, and Confluence procedures from a suspect supplier batch, compare containment costs, and enforce release holds.
           </p>
           <div className="rt-onboarding-grid">
-            <div className="rt-bento-feature">
+            <div className="rt-setup-card">
               <div>
                 <h3 style={{ margin: '0 0 6px', fontSize: 15, letterSpacing: '-0.015em', color: '#172b4d' }}>
                   Initialize Sample Dataset
@@ -900,7 +900,7 @@ export const App: React.FC = () => {
                 </button>
               </div>
             </div>
-            <div className="rt-bento-feature">
+            <div className="rt-setup-card">
               <div>
                 <h3 style={{ margin: '0 0 6px', fontSize: 15, letterSpacing: '-0.015em', color: '#172b4d' }}>
                   Register Component Lot

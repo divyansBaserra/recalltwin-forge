@@ -333,6 +333,7 @@ export async function recordPublishedDossierArtifact(params: {
   pageTitle: string;
   pageUrl: string;
   sourceNote?: string;
+  linkedJiraKeys?: string[];
 }): Promise<void> {
   const safeLotId = assertSafeId(params.lotId.trim(), 'lotId');
   const artId = `art-conf-${assertSafeId(params.pageId, 'pageId')}`;
@@ -346,6 +347,19 @@ export async function recordPublishedDossierArtifact(params: {
     url: params.pageUrl,
   });
   await upsertEdge({ sourceId: safeLotId, targetId: artId, relation: 'GOVERNED_BY_SOP' });
+
+  const jiraKeys = (params.linkedJiraKeys ?? []).slice(0, 3);
+  if (jiraKeys.length > 0) {
+    await Promise.allSettled(
+      jiraKeys.map((issueKey) =>
+        postClearanceComment(
+          issueKey,
+          `[RecallTwin] Published 8D CAPA Containment Report: ${params.pageTitle} (${params.pageUrl}).`,
+        ),
+      ),
+    );
+  }
+
   await recordAuditEvent(
     safeLotId,
     params.actorAccountId,

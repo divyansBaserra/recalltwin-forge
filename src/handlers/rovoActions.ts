@@ -262,6 +262,7 @@ export async function publishCapaDossierAction(payload: ActionPayload): Promise<
         pageTitle: result.page.title,
         pageUrl: result.page.url,
         sourceNote: 'via Rovo',
+        linkedJiraKeys: blast.affectedArtifacts.filter((a) => a.kind === 'JIRA_ISSUE').map((a) => a.externalKey),
       });
     }
     return {

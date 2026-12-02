@@ -15,7 +15,7 @@ When a supplied component lot or firmware revision fails incoming inspection in 
 - **Atlassian MCP Server (`rovo:mcp`):** Exposes `trace-lot-blast-radius`, `simulate-quarantine-hold`, `check-lot-clearance`, and `recommend-unloaded-sme` to Rovo Studio and external MCP clients.
 - **Runs on Atlassian Eligible:** Zero external fetch egress; all data, calculations, and UI stay inside Atlassian Forge (`$0` LLM / external API billing).
 
-## Judge Quick-Start
+## Quick-Start Verification
 1. Install RecallTwin onto your Jira Cloud site (and optionally Confluence for automated investigation report publishing).
 2. Open any Jira project -> **RecallTwin Command Center** in the project navigation.
 3. Click **Initialize Sample Dataset** to populate a coherent critical-care hardware dataset (`MedFab Precision GmbH`, `Nordic Circuit AB`, `LOT-2026-402B Differential Pressure Sensor Rev-C`, `CardioPulse ICU Monitor Gen4`, `AeroVent ICU Ventilator Gen3`), or click **+ Register Lot** to enter your own batch.

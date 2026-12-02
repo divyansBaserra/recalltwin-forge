@@ -230,6 +230,7 @@ resolver.define('publishDossierAction', async (req: Request<Record<string, unkno
       pageId: result.page.id,
       pageTitle: result.page.title,
       pageUrl: result.page.url,
+      linkedJiraKeys: blast.affectedArtifacts.filter((a) => a.kind === 'JIRA_ISSUE').map((a) => a.externalKey),
     });
   }
   return result;
@@ -250,7 +251,7 @@ resolver.define('syncTwgConnector', async (req: Request<Record<string, unknown>>
   const { accountId } = extractContextIds(req);
   requireUiActor(accountId, 'syncTwgConnector');
   const dataset = await loadGraphDataset('lot-402');
-  return syncLotsToTeamworkGraph(dataset.lots);
+  return syncLotsToTeamworkGraph(dataset.lots, dataset);
 });
 
 resolver.define('createLotAction', async (req: Request<Record<string, unknown>>) => {
