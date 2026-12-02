@@ -12,9 +12,9 @@ import { createCapaJiraIssue, scanProjectJiraIssues } from './atlassianSync';
 import { syncLotsToTeamworkGraph } from './twgService';
 
 const DEMO_SUPPLIERS: Supplier[] = [
-  { id: 'sup-apex', name: 'Apex MicroFab GmbH', tier: 'TIER_1', region: 'Munich, DE', riskRating: 82, backupSupplierId: 'sup-nordic' },
-  { id: 'sup-nordic', name: 'Nordic Precision AB', tier: 'TIER_1', region: 'Gothenburg, SE', riskRating: 18 },
-  { id: 'sup-kanto', name: 'Kanto SolidCell KK', tier: 'TIER_2', region: 'Osaka, JP', riskRating: 54, backupSupplierId: 'sup-nordic' },
+  { id: 'sup-apex', name: 'Apex MicroFab GmbH', tier: 'TIER_1', region: 'Munich, DE', riskRating: 82, backupSupplierId: 'sup-nordic', maxWeeklyCapacityUnits: 450 },
+  { id: 'sup-nordic', name: 'Nordic Precision AB', tier: 'TIER_1', region: 'Gothenburg, SE', riskRating: 18, maxWeeklyCapacityUnits: 1200 },
+  { id: 'sup-kanto', name: 'Kanto SolidCell KK', tier: 'TIER_2', region: 'Osaka, JP', riskRating: 54, backupSupplierId: 'sup-nordic', maxWeeklyCapacityUnits: 700 },
 ];
 
 const DEMO_LOTS: ComponentLot[] = [
@@ -187,8 +187,9 @@ export async function seedRecallScenario(params: {
   }
 
   const jiraKey = createdIssueKey ?? 'CAPA-402';
+  const artJiraId = `art-jira-${jiraKey.toLowerCase()}`;
   await upsertArtifact({
-    id: `art-jira-${jiraKey}`,
+    id: artJiraId,
     kind: 'JIRA_ISSUE',
     externalKey: jiraKey,
     title: 'CAPA-8D: LOT-2026-402B Sensor Drift Containment',
@@ -198,7 +199,7 @@ export async function seedRecallScenario(params: {
   });
   await upsertEdge({
     sourceId: 'lot-402',
-    targetId: `art-jira-${jiraKey}`,
+    targetId: artJiraId,
     relation: 'TRACKED_IN_JIRA',
   });
 

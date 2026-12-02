@@ -151,8 +151,15 @@ async function fetchFallbackJiraCandidates(projectKey?: string): Promise<SmeCand
       }
     }
 
-    const users = (await usersRes.json()) as Array<{ accountId?: string; displayName?: string; accountType?: string }>;
-    const humanUsers = users.filter((u) => u.accountId && u.accountType !== 'app').slice(0, 8);
+    const users = (await usersRes.json()) as Array<{
+      accountId?: string;
+      displayName?: string;
+      accountType?: string;
+      active?: boolean;
+    }>;
+    const humanUsers = users
+      .filter((u) => u.accountId && u.accountType !== 'app' && u.accountType !== 'customer' && u.active !== false)
+      .slice(0, 8);
     return humanUsers.map((u, i) => {
       const accountId = u.accountId as string;
       return {
@@ -176,9 +183,23 @@ export async function fetchTeamworkContext(
   _cloudId: string,
   projectKey?: string,
 ): Promise<TwgContextSnapshot> {
-  const userAri = `ari:cloud:identity::user/${accountId}`;
+  const cleanAccount = accountId.trim();
   const activeConnection = (await kvs.get<string>(CONNECTION_KVS_KEY)) ?? null;
   const lastSyncSummary = (await kvs.get<string>(SYNC_STATUS_KVS_KEY)) ?? null;
+  if (!cleanAccount || cleanAccount === 'unknown-user') {
+    const fallback = await fetchFallbackJiraCandidates(projectKey);
+    return {
+      source: 'JIRA_FALLBACK',
+      userTeams: [],
+      userGoalsCount: 0,
+      assignedWorkItemsCount: 0,
+      rankedSmes: rankUnloadedSme(fallback),
+      connectorConnected: Boolean(activeConnection),
+      lastSyncSummary,
+      diagnosticNote: 'Authenticated accountId missing; using Jira project fallback candidates.',
+    };
+  }
+  const userAri = `ari:cloud:identity::user/${cleanAccount}`;
   const twgResult = await queryTwg(USER_CONTEXT_QUERY, { userId: userAri, first: 25 });
   const data = twgResult.data;
 
@@ -272,35 +293,46 @@ export async function syncLotsToTeamworkGraph(lots: ComponentLot[]): Promise<{
     return { synced: true, accepted: 0, rejected: 0, message: 'No component lots available to sync.' };
   }
 
-  const result = await graph.setObjects({
-    connectionId,
-    objects: batch.map((lot) => ({
-      schemaVersion: '1.0',
-      id: `recalltwin-${lot.id}`,
-      updateSequenceNumber: Math.floor(Date.now() / 1000),
-      displayName: `${lot.lotCode} - ${lot.partName} [${lot.status}]`,
-      url: `https://atlassian.net/recalltwin/lots/${encodeURIComponent(lot.id)}`,
-      createdAt: now,
-      lastUpdatedAt: now,
-      permissions: [{ accessControls: [{ principals: [{ type: 'EVERYONE' }] }] }],
-      'atlassian:document': {
-        type: { category: 'DOCUMENT', mimeType: 'text/plain' },
-        content: {
-          mimeType: 'text/plain',
-          text: `Component Lot ${lot.lotCode} (${lot.partNumber} ${lot.partName}), status ${lot.status}, ${lot.unitCount} units at $${lot.unitCostUsd}/unit.`,
+  try {
+    const result = await graph.setObjects({
+      connectionId,
+      objects: batch.map((lot) => ({
+        schemaVersion: '1.0',
+        id: `recalltwin-${lot.id}`,
+        updateSequenceNumber: Date.now(),
+        displayName: `${lot.lotCode} - ${lot.partName} [${lot.status}]`,
+        url: `https://home.atlassian.com/`,
+        createdAt: now,
+        lastUpdatedAt: now,
+        permissions: [{ accessControls: [{ principals: [{ type: 'EVERYONE' }] }] }],
+        'atlassian:document': {
+          type: { category: 'DOCUMENT', mimeType: 'text/plain' },
+          content: {
+            mimeType: 'text/plain',
+            text: `Component Lot ${lot.lotCode} (${lot.partNumber} ${lot.partName}), status ${lot.status}, ${lot.unitCount} units at $${lot.unitCostUsd}/unit.`,
+          },
         },
-      },
-    })),
-  });
+      })),
+    });
 
-  const rejected = result.results?.rejected ?? [];
-  const accepted = result.results?.accepted?.length ?? 0;
-  const message =
-    result.success && rejected.length === 0
-      ? `Synced ${accepted} lot lineage records to Teamwork Graph.`
-      : `Partial or failed TWG sync: ${accepted} accepted, ${rejected.length} rejected.`;
-  await kvs.set(SYNC_STATUS_KVS_KEY, `${now} | ${message}`);
-  return { synced: result.success && rejected.length === 0, accepted, rejected: rejected.length, message };
+    const rejected = result.results?.rejected ?? [];
+    const accepted = result.results?.accepted?.length ?? 0;
+    const message =
+      result.success && rejected.length === 0
+        ? `Synced ${accepted} lot lineage records to Teamwork Graph.`
+        : `Partial or failed TWG sync: ${accepted} accepted, ${rejected.length} rejected.`;
+    await kvs.set(SYNC_STATUS_KVS_KEY, `${now} | ${message}`);
+    return { synced: result.success && rejected.length === 0, accepted, rejected: rejected.length, message };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'TWG connector request failed';
+    const message = `TWG connector sync skipped: ${msg}`;
+    try {
+      await kvs.set(SYNC_STATUS_KVS_KEY, `${now} | ${message}`);
+    } catch {
+      // Non-fatal diagnostic cache failure.
+    }
+    return { synced: false, accepted: 0, rejected: batch.length, message };
+  }
 }
 
 export async function handleConnectionChange(request: ConnectionChangeRequest): Promise<{ success: boolean }> {

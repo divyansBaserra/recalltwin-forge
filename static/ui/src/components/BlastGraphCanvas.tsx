@@ -119,21 +119,42 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
       const ly = omt * omt * y1 + 2 * omt * t * my + t * t * y2;
       const label = SHORT_REL[edge.relation] ?? edge.relation;
 
+      const isDanger = src.status === 'QUARANTINED' || dst.status === 'QUARANTINED';
+      const markerEnd = isActive
+        ? isDanger
+          ? 'url(#rt-arrow-danger)'
+          : 'url(#rt-arrow-active)'
+        : 'url(#rt-arrow-muted)';
+
       return (
         <g key={`${edge.sourceId}-${edge.targetId}-${idx}`}>
           <path
             d={`M ${x1} ${y1} Q ${mx} ${my}, ${x2} ${y2}`}
             fill="none"
-            className={isActive && (src.status === 'QUARANTINED' || dst.status === 'QUARANTINED') ? 'rt-edge-pulse' : undefined}
-            stroke={isActive ? (src.status === 'QUARANTINED' || dst.status === 'QUARANTINED' ? '#ff3b30' : '#007aff') : '#c7c7cc'}
+            className={isActive && isDanger ? 'rt-edge-pulse' : undefined}
+            stroke={isActive ? (isDanger ? '#ff3b30' : '#007aff') : '#c7c7cc'}
             strokeWidth={isActive ? 2.2 : 1.25}
             opacity={isActive ? 0.96 : 0.55}
-            markerEnd={isActive ? 'url(#rt-arrow-active)' : 'url(#rt-arrow-muted)'}
+            markerEnd={markerEnd}
           />
           {isActive && (
             <g transform={`translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`}>
-              <rect x={-42} y={-10} width={84} height={20} rx={10} fill="#ffffff" stroke="rgba(0,122,255,0.35)" />
-              <text y={3.5} fontSize="9.5" fontWeight="600" fill="#0051a8" textAnchor="middle">
+              <rect
+                x={-42}
+                y={-10}
+                width={84}
+                height={20}
+                rx={10}
+                fill="#ffffff"
+                stroke={isDanger ? 'rgba(255,59,48,0.35)' : 'rgba(0,122,255,0.35)'}
+              />
+              <text
+                y={3.5}
+                fontSize="9.5"
+                fontWeight="600"
+                fill={isDanger ? '#b71c1c' : '#0051a8'}
+                textAnchor="middle"
+              >
                 {label}
               </text>
             </g>
@@ -151,6 +172,9 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
           </filter>
           <marker id="rt-arrow-active" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#007aff" />
+          </marker>
+          <marker id="rt-arrow-danger" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#ff3b30" />
           </marker>
           <marker id="rt-arrow-muted" markerWidth="7" markerHeight="5" refX="6" refY="2.5" orient="auto">
             <polygon points="0 0, 7 2.5, 0 5" fill="#c7c7cc" />
@@ -181,8 +205,17 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
             <g
               key={node.id}
               transform={`translate(${node.x}, ${node.y})`}
+              role="button"
+              tabIndex={0}
+              aria-label={`${CATEGORY_LABELS[node.category] ?? node.category}: ${node.label} (${formatNodeMeta(node.status)})`}
               onClick={() => onSelectNode(node.id)}
-              style={{ cursor: 'pointer' }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelectNode(node.id);
+                }
+              }}
+              style={{ cursor: 'pointer', outline: 'none' }}
             >
               {isQuarantinedOrigin && (
                 <rect

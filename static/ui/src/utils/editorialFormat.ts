@@ -30,13 +30,16 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 const AUDIT_LABELS: Record<string, string> = {
-  LOT_CREATED: 'Lot Registered',
-  LOT_STATUS_UPDATED: 'Disposition Updated',
+  LOT_REGISTERED: 'Lot Registered',
+  STATUS_QUARANTINED: 'Quarantined Hold',
+  STATUS_AT_RISK: 'Flagged At Risk',
+  STATUS_CLEARED: 'Cleared for Release',
   DOSSIER_PUBLISHED: '8D Dossier Published',
   SME_ASSIGNED: 'Containment Lead Assigned',
-  ISSUE_LINKED: 'Jira Gate Linked',
-  EIGHT_D_PLAN_SPAWNED: '8D Tasks Created',
-  DEMO_SEEDED: 'Case Study Loaded',
+  JIRA_LINKED: 'Jira Gate Linked',
+  CAPA_PLAN_SPAWNED: '8D Tasks Created',
+  QUARANTINE_HOLD_INITIATED: 'Quarantine Initiated',
+  IQC_WATCH_ALERT: 'IQC Watch Flagged',
 };
 
 function titleFallback(raw: string): string {

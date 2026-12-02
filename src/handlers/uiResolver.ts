@@ -67,12 +67,38 @@ function requireUiActor(accountId: string, actionName: string): string {
   return accountId;
 }
 
+function resolveInDataset(
+  query: string,
+  dataset: { lots: Array<{ id: string; lotCode: string }>; artifacts: Array<{ id: string; externalKey: string }> },
+): string | null {
+  const lower = query.trim().toLowerCase();
+  if (!lower) return null;
+  const lotMatch = dataset.lots.find((l) => l.id.toLowerCase() === lower || l.lotCode.toLowerCase() === lower);
+  if (lotMatch) return lotMatch.id;
+  const artMatch = dataset.artifacts.find(
+    (a) => a.id.toLowerCase() === lower || a.externalKey.toLowerCase() === lower,
+  );
+  return artMatch ? artMatch.id : null;
+}
+
 resolver.define('getDashboardState', async (req: Request<Record<string, unknown>>) => {
   const { accountId, cloudId, projectKey, issueKey } = extractContextIds(req);
+  requireUiActor(accountId, 'getDashboardState');
   const payload = (req.payload ?? {}) as { selectedRootId?: string; maxHops?: number };
   const initialDataset = await loadGraphDataset('lot-402');
 
-  const issueResolvedId = issueKey ? await resolveNodeIdByQuery(issueKey) : null;
+  const issueResolvedId = issueKey
+    ? resolveInDataset(issueKey, initialDataset) ?? (await resolveNodeIdByQuery(issueKey))
+    : null;
+  const linkedLotEdge = issueResolvedId
+    ? initialDataset.edges.find(
+        (e) =>
+          e.targetId === issueResolvedId &&
+          e.relation === 'TRACKED_IN_JIRA' &&
+          initialDataset.lots.some((l) => l.id === e.sourceId),
+      )
+    : undefined;
+
   let suggestedLotId: string | undefined;
   let suggestedLotCode: string | undefined;
   if (issueKey && !issueResolvedId && initialDataset.lots.length > 0) {
@@ -89,7 +115,11 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
   }
   let rootId: string | null = null;
   if (payload.selectedRootId) {
-    rootId = await resolveNodeIdByQuery(payload.selectedRootId);
+    rootId =
+      resolveInDataset(payload.selectedRootId, initialDataset) ??
+      (await resolveNodeIdByQuery(payload.selectedRootId));
+  } else if (linkedLotEdge?.sourceId) {
+    rootId = linkedLotEdge.sourceId;
   } else if (issueResolvedId) {
     rootId = issueResolvedId;
   } else if (suggestedLotId) {
@@ -99,20 +129,27 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
     rootId = initialDataset.lots[0].id;
   }
 
-  const blast = rootId
-    ? computeBlastRadius({
+  let blast = null;
+  if (rootId) {
+    try {
+      blast = computeBlastRadius({
         ...initialDataset,
         rootId,
         maxHops: clampPositiveInt(payload.maxHops, 4, 6),
-      })
-    : null;
-  const auditEvents = await listRecentAuditEvents(20);
+      });
+    } catch {
+      blast = null;
+    }
+  }
+  const linkedLotId = linkedLotEdge?.sourceId ?? blast?.affectedLots[0]?.id;
+  const auditEvents = await listRecentAuditEvents(50);
   const twg = await fetchTeamworkContext(accountId, cloudId, projectKey);
 
   return {
     projectKey,
     issueKey,
     issueLinked: Boolean(issueResolvedId),
+    linkedLotId,
     suggestedLotId,
     suggestedLotCode,
     dataset: initialDataset,
@@ -123,6 +160,8 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
 });
 
 resolver.define('runSimulation', async (req: Request<Record<string, unknown>>) => {
+  const { accountId } = extractContextIds(req);
+  requireUiActor(accountId, 'runSimulation');
   const payload = (req.payload ?? {}) as {
     rootId?: string;
     targetLotId?: string;
@@ -152,7 +191,9 @@ resolver.define('updateLotStatusAction', async (req: Request<Record<string, unkn
   if (!updated) {
     throw new Error(`Lot not found: ${lotId}`);
   }
-  const targetKey = payload.issueKey ? assertJiraIssueKey(payload.issueKey) : issueKey;
+  const targetKey = payload.issueKey
+    ? assertJiraIssueKey(payload.issueKey.trim().toUpperCase())
+    : issueKey;
   if (targetKey) {
     await postClearanceComment(
       targetKey,
@@ -168,6 +209,10 @@ resolver.define('publishDossierAction', async (req: Request<Record<string, unkno
   const actorId = requireUiActor(accountId, 'publishDossierAction');
   const payload = (req.payload ?? {}) as { lotId?: string; spaceKey?: string };
   const lotId = assertSafeId(payload.lotId ?? 'lot-402', 'lotId');
+  const spaceKey =
+    typeof payload.spaceKey === 'string' && payload.spaceKey.trim()
+      ? payload.spaceKey.trim().replace(/[^A-Za-z0-9_~-]/g, '').slice(0, 32)
+      : undefined;
   const dataset = await loadGraphDataset(lotId);
   const lot = dataset.lots.find((l) => l.id === lotId);
   if (!lot) {
@@ -175,7 +220,7 @@ resolver.define('publishDossierAction', async (req: Request<Record<string, unkno
   }
   const blast = computeBlastRadius(dataset);
   const telemetry = computePrecisionRecallTelemetry(lot, dataset, blast);
-  const result = await publishConfluenceDossier(lot, blast, payload.spaceKey, telemetry);
+  const result = await publishConfluenceDossier(lot, blast, spaceKey, telemetry);
   if (result.published && result.page) {
     await recordPublishedDossierArtifact({
       lotId: lot.id,
@@ -296,13 +341,14 @@ resolver.define('spawnEightDPlanAction', async (req: Request<Record<string, unkn
 
 resolver.define('runMcpToolPreview', async (req: Request<Record<string, unknown>>) => {
   const { accountId, cloudId, projectKey, issueKey } = extractContextIds(req);
+  const actorId = requireUiActor(accountId, 'runMcpToolPreview');
   const payload = (req.payload ?? {}) as { toolKey?: string; input?: Record<string, unknown> };
   const actionCtx = {
     input: payload.input ?? {},
     context: {
       cloudId,
       extension: { projectKey, issueKey },
-      principal: { accountId },
+      principal: { accountId: actorId },
     },
   };
   switch (payload.toolKey) {
@@ -332,9 +378,9 @@ resolver.define('cascadeHoldLotsAction', async (req: Request<Record<string, unkn
     'reason',
     400,
   );
-  const boundedIds = rawList
-    .slice(0, 10)
-    .map((item) => assertSafeId(typeof item === 'string' ? item : '', 'lotId'));
+  const boundedIds = Array.from(
+    new Set(rawList.slice(0, 10).map((item) => assertSafeId(typeof item === 'string' ? item : '', 'lotId'))),
+  );
 
   const updatedLots = [];
   for (const id of boundedIds) {

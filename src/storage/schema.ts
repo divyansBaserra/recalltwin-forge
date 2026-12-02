@@ -1,6 +1,8 @@
 import { migrationRunner } from '@forge/sql';
 
-export async function ensureSchema(): Promise<void> {
+let pendingMigration: Promise<void> | null = null;
+
+async function runMigrations(): Promise<void> {
   await migrationRunner
     .enqueue(
       'v001_suppliers_and_lots',
@@ -70,5 +72,22 @@ export async function ensureSchema(): Promise<void> {
         created_at VARCHAR(40) NOT NULL
       )`,
     )
+    .enqueue(
+      'v007_supplier_capacity',
+      `ALTER TABLE rt_suppliers ADD COLUMN max_weekly_capacity_units INT NULL`,
+    )
+    .enqueue(
+      'v008_lot_cost_double',
+      `ALTER TABLE rt_component_lots MODIFY COLUMN unit_cost_usd DOUBLE NOT NULL`,
+    )
     .run();
+}
+
+export async function ensureSchema(): Promise<void> {
+  if (!pendingMigration) {
+    pendingMigration = runMigrations().finally(() => {
+      pendingMigration = null;
+    });
+  }
+  await pendingMigration;
 }

@@ -126,6 +126,10 @@ test('matchLotMentionInText matches lotCode or partNumber case-insensitively', (
   ];
   assert.equal(matchLotMentionInText('Containment gate for lot-2026-402b burn-in', lots)?.id, 'lot-402');
   assert.equal(matchLotMentionInText('Inspect hv-fet-900 yield drift', lots)?.id, 'lot-402');
+  assert.equal(matchLotMentionInText('Reject substring HV-FET-9000X false match', lots), null);
   assert.equal(matchLotMentionInText('Unrelated UI typography update', lots), null);
   assert.equal(matchLotMentionInText('', lots), null);
+
+  const { assertNonEmptyText, ValidationError: ValErr } = require('../src/domain/validation');
+  assert.throws(() => assertNonEmptyText('\u0000\u0001\u0007', 'reason', 100), ValErr);
 });

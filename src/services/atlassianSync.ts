@@ -148,20 +148,24 @@ export async function assignJiraIssue(issueKey: string, accountId: string): Prom
 }
 
 export async function postClearanceComment(issueKey: string, commentText: string): Promise<boolean> {
-  const safeKey = assertJiraIssueKey(issueKey);
-  const safeText = assertNonEmptyText(commentText, 'commentText', 1800);
-  const res = await api.asUser().requestJira(route`/rest/api/3/issue/${safeKey}/comment`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      body: {
-        type: 'doc',
-        version: 1,
-        content: [{ type: 'paragraph', content: [{ type: 'text', text: safeText }] }],
-      },
-    }),
-  });
-  return res.ok;
+  try {
+    const safeKey = assertJiraIssueKey(issueKey);
+    const safeText = assertNonEmptyText(commentText, 'commentText', 1800);
+    const res = await api.asUser().requestJira(route`/rest/api/3/issue/${safeKey}/comment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        body: {
+          type: 'doc',
+          version: 1,
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: safeText }] }],
+        },
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 function escapeHtml(text: string): string {
@@ -210,7 +214,12 @@ export async function publishConfluenceDossier(
   blast: BlastRadiusResult,
   preferredSpaceKey?: string,
   telemetry?: PrecisionRecallTelemetry,
-): Promise<{ published: boolean; page?: PublishedConfluencePage; fallbackMarkdown: string }> {
+): Promise<{
+  published: boolean;
+  page?: PublishedConfluencePage;
+  errorReason?: string;
+  fallbackMarkdown: string;
+}> {
   const fallbackMarkdown = [
     `# 8D CAPA Containment Dossier: ${lot.lotCode}`,
     `- Regulatory Basis: FDA 21 CFR 820.100 (${blast.fdaRecallClass}) | AIAG-VDA AP: ${blast.actionPriority} | Ripple Index: ${blast.rippleIndex}`,
@@ -225,19 +234,35 @@ export async function publishConfluenceDossier(
   ].join('\n');
 
   try {
-    const spacesRes = await api.asUser().requestConfluence(route`/wiki/api/v2/spaces?limit=10`);
+    const cleanSpace = preferredSpaceKey?.trim().replace(/[^A-Za-z0-9_~-]/g, '').slice(0, 32);
+    const spacesRes = await api
+      .asUser()
+      .requestConfluence(
+        cleanSpace
+          ? route`/wiki/api/v2/spaces?keys=${cleanSpace}&limit=5`
+          : route`/wiki/api/v2/spaces?limit=10`,
+      );
     if (!spacesRes.ok) {
-      return { published: false, fallbackMarkdown };
+      return {
+        published: false,
+        errorReason: `Confluence spaces lookup failed (HTTP ${spacesRes.status})`,
+        fallbackMarkdown,
+      };
     }
     const spacesData = (await spacesRes.json()) as { results?: Array<{ id: string; key: string; name: string }> };
     const spaces = spacesData.results ?? [];
-    const targetSpace =
-      (preferredSpaceKey ? spaces.find((s) => s.key === preferredSpaceKey) : undefined) ?? spaces[0];
+    const targetSpace = cleanSpace
+      ? spaces.find((s) => s.key.toUpperCase() === cleanSpace.toUpperCase())
+      : spaces[0];
     if (!targetSpace) {
-      return { published: false, fallbackMarkdown };
+      return {
+        published: false,
+        errorReason: cleanSpace ? `Confluence space ${cleanSpace} not found` : 'No accessible Confluence space found',
+        fallbackMarkdown,
+      };
     }
 
-    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const stamp = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const title = `8D CAPA Dossier - ${lot.lotCode} (${stamp}Z)`;
     const createRes = await api.asUser().requestConfluence(route`/wiki/api/v2/pages`, {
       method: 'POST',
@@ -250,7 +275,11 @@ export async function publishConfluenceDossier(
       }),
     });
     if (!createRes.ok) {
-      return { published: false, fallbackMarkdown };
+      return {
+        published: false,
+        errorReason: `Confluence page creation failed (HTTP ${createRes.status})`,
+        fallbackMarkdown,
+      };
     }
     const pageData = (await createRes.json()) as { id: string; title: string; _links?: { webui?: string } };
     return {
@@ -262,7 +291,11 @@ export async function publishConfluenceDossier(
       },
       fallbackMarkdown,
     };
-  } catch {
-    return { published: false, fallbackMarkdown };
+  } catch (err) {
+    return {
+      published: false,
+      errorReason: err instanceof Error ? err.message : 'Confluence request error',
+      fallbackMarkdown,
+    };
   }
 }
