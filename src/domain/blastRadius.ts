@@ -255,6 +255,81 @@ export function computeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
   };
 }
 
+export interface ScenarioCostsSnapshot {
+  dayZeroUnmitigatedUsd: number;
+  rerouteUsd: number;
+  quarantineUsd: number;
+  delayedUsd: number;
+  componentScrapUsd: number;
+  wipLineHoldUsd: number;
+  fieldEscapeUsd: number;
+  backup?: Supplier;
+  capacityCoveragePct: number;
+}
+
+/**
+ * Single deterministic economic model shared by both the 0-30 day cost curve
+ * and point-in-time mitigation strategy table so numbers always reconcile 1-to-1.
+ */
+export function computeScenarioCostsAtDay(
+  baseline: BlastRadiusResult,
+  targetLot: ComponentLot,
+  suppliers: Supplier[],
+  day: number,
+  containmentScopePct = 100,
+): ScenarioCostsSnapshot {
+  const supplier = suppliers.find((s) => s.id === targetLot.supplierId);
+  const backup = supplier?.backupSupplierId
+    ? suppliers.find((s) => s.id === supplier.backupSupplierId)
+    : undefined;
+
+  const backupCapacity = backup?.maxWeeklyCapacityUnits ?? 500;
+  const capacityCoveragePct = backup
+    ? Math.min(100, Math.round((backupCapacity / Math.max(1, targetLot.unitCount)) * 100))
+    : 0;
+  const shortfallFactor = Math.max(0, 100 - capacityCoveragePct) / 100;
+  const rerouteBaseFactor = backup ? 0.24 + shortfallFactor * 0.2 : 0.38;
+
+  const safeDay = Math.max(0, Math.min(30, Math.round(day)));
+  const rawScope = containmentScopePct;
+  const scopePct =
+    typeof rawScope === 'number' && Number.isFinite(rawScope)
+      ? Math.max(10, Math.min(100, Math.round(rawScope)))
+      : 100;
+  const scopeScale = scopePct / 100;
+  const containedMultiplier = 0.15 + 0.85 * scopeScale;
+
+  const lotValue = targetLot.unitCount * targetLot.unitCostUsd;
+  const baselineCost = Math.max(1, baseline.estimatedRecallCostUsd);
+  const dayZeroUnmitigatedUsd = Math.max(1, Math.round(baselineCost * 0.6 + lotValue * 0.4));
+
+  const escapeRatio = safeDay === 0 ? 0 : 1 - Math.exp(-Math.pow(safeDay / 14, 1.35));
+  const componentScrapUsd = Math.round(lotValue * scopeScale * (0.35 + 0.65 * escapeRatio));
+  const wipLineHoldUsd = Math.round(baseline.dailySlaExposureUsd * Math.min(safeDay, 12) * 0.45);
+  const fieldEscapeUsd = Math.round(baselineCost * 1.45 * escapeRatio);
+
+  const delayedUsd = dayZeroUnmitigatedUsd + wipLineHoldUsd + fieldEscapeUsd;
+  const quarantineUsd = Math.round(
+    (baselineCost * 0.42 + baseline.dailySlaExposureUsd * Math.min(safeDay, 4) * 0.25) * containedMultiplier,
+  );
+  const rerouteUsd = Math.round(
+    (baselineCost * rerouteBaseFactor + baseline.dailySlaExposureUsd * Math.min(safeDay, 2) * 0.15) *
+      containedMultiplier,
+  );
+
+  return {
+    dayZeroUnmitigatedUsd,
+    rerouteUsd,
+    quarantineUsd,
+    delayedUsd,
+    componentScrapUsd,
+    wipLineHoldUsd,
+    fieldEscapeUsd,
+    backup,
+    capacityCoveragePct,
+  };
+}
+
 export function simulateMitigation(
   baseline: BlastRadiusResult,
   lots: ComponentLot[],
@@ -265,43 +340,35 @@ export function simulateMitigation(
   if (!targetLot) {
     throw new ValidationError(`Target lot not found: ${options.targetLotId}`);
   }
-  const supplier = suppliers.find((s) => s.id === targetLot.supplierId);
-  const backup = supplier?.backupSupplierId
-    ? suppliers.find((s) => s.id === supplier.backupSupplierId)
-    : undefined;
 
-  const baselineExposureUsd = Math.max(1, baseline.estimatedRecallCostUsd + baseline.dailySlaExposureUsd * 7);
-  const backupCapacity = backup?.maxWeeklyCapacityUnits ?? 500;
-  const capacityCoveragePct = backup
-    ? Math.min(100, Math.round((backupCapacity / Math.max(1, targetLot.unitCount)) * 100))
-    : 0;
   const delayDays = clampPositiveInt(options.delayDays, 7, 30);
   const rawScope = options.containmentScopePct;
   const scopePct =
     typeof rawScope === 'number' && Number.isFinite(rawScope)
       ? Math.max(10, Math.min(100, Math.round(rawScope)))
       : 100;
-  const scopeScale = scopePct / 100;
 
-  let factor = Math.round((0.08 + (0.42 - 0.08) * scopeScale) * 100) / 100;
+  const costs = computeScenarioCostsAtDay(baseline, targetLot, suppliers, delayDays, scopePct);
+  const baselineExposureUsd = costs.dayZeroUnmitigatedUsd;
+
+  let simulatedExposureUsd = costs.quarantineUsd;
   let recommendedDisposition: NcrDisposition = 'HOLD_PENDING_MRB';
-  let summary = `Immediate containment on ${targetLot.lotCode} (${scopePct}% batch scope) isolates downstream assemblies before field shipment.`;
+  let summary = `Immediate hold on ${targetLot.lotCode} (${scopePct}% batch scope) isolates impacted assemblies before shipment.`;
 
   if (options.scenario === 'DELAYED_RECALL') {
-    factor = Math.round((1 + (delayDays / 7) * 0.45) * 100) / 100;
+    simulatedExposureUsd = costs.delayedUsd;
     recommendedDisposition = 'SCRAP';
-    summary = `Delaying containment ${delayDays} days on ${targetLot.lotCode} propagates defective units across field assemblies (+${Math.round((factor - 1) * 100)}% SLA & recall cost).`;
+    const pctIncrease = Math.round(((simulatedExposureUsd - baselineExposureUsd) / baselineExposureUsd) * 100);
+    summary = `Delaying action ${delayDays} days on ${targetLot.lotCode} compounds field exposure (+${pctIncrease}% cost vs. Day-0 baseline).`;
   } else if (options.scenario === 'REROUTE_BACKUP') {
-    const capacityShortfall = Math.max(0, 100 - capacityCoveragePct) / 100;
-    const baseRerouteFactor = backup ? 0.24 + capacityShortfall * 0.2 : 0.38;
-    factor = Math.round((0.06 + (baseRerouteFactor - 0.06) * scopeScale) * 100) / 100;
+    simulatedExposureUsd = costs.rerouteUsd;
     recommendedDisposition = 'RETURN_TO_VENDOR_SCAR';
-    summary = backup
-      ? `Issue SCAR on ${targetLot.lotCode} (${scopePct}% scope) and reroute supply to ${backup.name} (${backup.region}, ${capacityCoveragePct}% capacity coverage), reducing exposure by ${Math.round((1 - factor) * 100)}%.`
-      : `Quarantine ${targetLot.lotCode} (${scopePct}% scope) with internal stock reallocation (no pre-qualified backup supplier on file).`;
+    const pctSaved = Math.round(((baselineExposureUsd - simulatedExposureUsd) / baselineExposureUsd) * 100);
+    summary = costs.backup
+      ? `Switch supply from ${targetLot.lotCode} (${scopePct}% scope) to ${costs.backup.name} (${costs.backup.region}, ${costs.capacityCoveragePct}% capacity coverage), saving ${pctSaved}% vs. Day-0 baseline.`
+      : `Quarantine ${targetLot.lotCode} (${scopePct}% scope) with internal stock reallocation (no qualified backup supplier on file).`;
   }
 
-  const simulatedExposureUsd = Math.round(baselineExposureUsd * factor);
   const savingsUsd = baselineExposureUsd - simulatedExposureUsd;
   const exposureReductionPct = Math.round((savingsUsd / baselineExposureUsd) * 100);
 
@@ -312,8 +379,8 @@ export function simulateMitigation(
     simulatedExposureUsd,
     savingsUsd,
     exposureReductionPct,
-    backupSupplierName: backup?.name,
-    capacityCoveragePct,
+    backupSupplierName: costs.backup?.name,
+    capacityCoveragePct: costs.capacityCoveragePct,
     recommendedDisposition,
     summary,
   };

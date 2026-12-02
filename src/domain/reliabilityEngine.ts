@@ -1,3 +1,4 @@
+import { computeScenarioCostsAtDay } from './blastRadius';
 import {
   AuditReadinessItem,
   BlastRadiusInput,
@@ -79,37 +80,16 @@ export function computeExposureCurve(
   suppliers: Supplier[],
   containmentScopePct = 100,
 ): ExposureCurvePoint[] {
-  const { backup } = findBackupSupplier(lot, suppliers);
-  const backupCapacity = backup?.maxWeeklyCapacityUnits ?? 500;
-  const coveragePct = backup ? Math.min(100, Math.round((backupCapacity / Math.max(1, lot.unitCount)) * 100)) : 0;
-  const shortfallFactor = Math.max(0, 100 - coveragePct) / 100;
-  const rerouteBaseFactor = backup ? 0.24 + shortfallFactor * 0.2 : 0.38;
-  const lotValue = lot.unitCount * lot.unitCostUsd;
-  const baseline = Math.max(1, blast.estimatedRecallCostUsd);
-  const scopeScale = clampInt(containmentScopePct, 10, 100) / 100;
-  const containedMultiplier = 0.15 + 0.85 * scopeScale;
-
   return CURVE_HORIZONS_DAYS.map((day) => {
-    const escapeRatio = day === 0 ? 0 : 1 - Math.exp(-Math.pow(day / 14, 1.35));
-    const componentScrapUsd = Math.round(lotValue * scopeScale * (0.35 + 0.65 * escapeRatio));
-    const wipLineHoldUsd = Math.round(blast.dailySlaExposureUsd * Math.min(day, 12) * 0.45);
-    const fieldEscapeUsd = Math.round(baseline * 1.45 * escapeRatio);
-    const delayedUsd = Math.round(baseline * 0.6 + wipLineHoldUsd + fieldEscapeUsd + lotValue * 0.4);
-    const quarantineUsd = Math.round(
-      (baseline * 0.42 + blast.dailySlaExposureUsd * Math.min(day, 4) * 0.25) * containedMultiplier,
-    );
-    const rerouteUsd = Math.round(
-      (baseline * rerouteBaseFactor + blast.dailySlaExposureUsd * Math.min(day, 2) * 0.15) * containedMultiplier,
-    );
-
+    const snapshot = computeScenarioCostsAtDay(blast, lot, suppliers, day, containmentScopePct);
     return {
       day,
-      rerouteUsd,
-      quarantineUsd,
-      delayedUsd,
-      componentScrapUsd,
-      wipLineHoldUsd,
-      fieldEscapeUsd,
+      rerouteUsd: snapshot.rerouteUsd,
+      quarantineUsd: snapshot.quarantineUsd,
+      delayedUsd: snapshot.delayedUsd,
+      componentScrapUsd: snapshot.componentScrapUsd,
+      wipLineHoldUsd: snapshot.wipLineHoldUsd,
+      fieldEscapeUsd: snapshot.fieldEscapeUsd,
     };
   });
 }

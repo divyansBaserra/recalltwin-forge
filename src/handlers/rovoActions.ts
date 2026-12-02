@@ -66,7 +66,7 @@ export async function traceLotBlastRadiusAction(payload: ActionPayload): Promise
     if (dataset.lots.length === 0 && dataset.artifacts.length === 0) {
       return {
         success: false,
-        message: 'No component lots found yet in RecallTwin. Load the Reference Case Study or register a lot in RecallTwin Command Center first.',
+        message: 'No component lots found yet in RecallTwin. Load the Case Study or register a lot in RecallTwin first.',
       };
     }
     const blast = computeBlastRadius(dataset);
@@ -104,7 +104,7 @@ export async function simulateQuarantineAction(payload: ActionPayload): Promise<
     if (dataset.lots.length === 0) {
       return {
         success: false,
-        message: 'No component lots found yet in RecallTwin. Load the Reference Case Study or register a lot in RecallTwin Command Center first.',
+        message: 'No component lots found yet in RecallTwin. Load the Case Study or register a lot in RecallTwin first.',
       };
     }
     const baseline = computeBlastRadius(dataset);

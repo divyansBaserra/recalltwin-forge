@@ -138,7 +138,7 @@ export const SimulationPanel: React.FC<Props> = ({
               <tr>
                 <th>Strategy</th>
                 <th>Estimated Cost</th>
-                <th>Savings / Loss</th>
+                <th>vs. Day-0 Baseline</th>
                 <th>Backup Capacity</th>
                 <th>Recommended Action</th>
               </tr>

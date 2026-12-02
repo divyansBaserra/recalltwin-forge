@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeBlastRadius, findSiblingExposedLots, rankUnloadedSme, simulateMitigation } from '../src/domain/blastRadius';
+import { computeExposureCurve } from '../src/domain/reliabilityEngine';
 import { assertJiraIssueKey, assertLotStatus, ValidationError } from '../src/domain/validation';
 import { BlastRadiusInput } from '../src/domain/types';
 
@@ -75,6 +76,12 @@ test('simulateMitigation compares immediate reroute vs delayed recall', () => {
   assert.equal(reroute.capacityCoveragePct, 100);
   assert.ok(reroute.savingsUsd > 0);
   assert.ok(delayed.savingsUsd < 0);
+
+  const curve = computeExposureCurve(SAMPLE_INPUT.lots[0], baseline, SAMPLE_INPUT.suppliers, 100);
+  const day7Point = curve.find((p) => p.day === 7);
+  assert.ok(day7Point);
+  assert.equal(reroute.simulatedExposureUsd, day7Point.rerouteUsd);
+  assert.equal(delayed.simulatedExposureUsd, day7Point.delayedUsd);
 });
 
 test('rankUnloadedSme prioritizes low Jira workload and strong domain match', () => {

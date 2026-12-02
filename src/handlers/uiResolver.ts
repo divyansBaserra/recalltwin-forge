@@ -142,8 +142,10 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
     }
   }
   const linkedLotId = linkedLotEdge?.sourceId ?? blast?.affectedLots[0]?.id;
-  const auditEvents = await listRecentAuditEvents(50);
-  const twg = await fetchTeamworkContext(accountId, cloudId, projectKey);
+  const [auditEvents, twg] = await Promise.all([
+    listRecentAuditEvents(50),
+    fetchTeamworkContext(accountId, cloudId, projectKey),
+  ]);
 
   return {
     projectKey,
