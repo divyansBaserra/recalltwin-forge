@@ -31,6 +31,19 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
   const [mcpResult, setMcpResult] = useState<McpRunResult | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [auditFilter, setAuditFilter] = useState('');
+  const [copiedPrompt, setCopiedPrompt] = useState<'IDLE' | 'COPIED' | 'FAILED'>('IDLE');
+
+  async function copyRovoPrompt() {
+    const selectedCode = lots.find((l) => l.id === selectedLotId)?.lotCode ?? selectedLotId;
+    const promptText = `Trace blast radius for ${selectedCode}, compare backup reroute savings, and recommend an unloaded SME.`;
+    try {
+      await navigator.clipboard.writeText(promptText);
+      setCopiedPrompt('COPIED');
+    } catch {
+      setCopiedPrompt('FAILED');
+    }
+    window.setTimeout(() => setCopiedPrompt('IDLE'), 2000);
+  }
 
   useEffect(() => {
     if (toolKey === 'check-lot-clearance') {
@@ -75,36 +88,22 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
 
   return (
     <div style={{ display: 'grid', gap: 12 }}>
-      <div className="rt-grid-kpis" style={{ marginBottom: 0 }}>
-        <div className="rt-card">
-          <div className="rt-kpi-label">Data Residency</div>
-          <div style={{ fontWeight: 700, marginTop: 4, color: '#1d7a36' }}>Runs on Atlassian (Zero Egress)</div>
-        </div>
-        <div className="rt-card">
-          <div className="rt-kpi-label">Rovo Agent &amp; Skill</div>
-          <div style={{ fontWeight: 700, marginTop: 4 }}>RecallTwin CAPA Agent</div>
-        </div>
-        <div className="rt-card">
-          <div className="rt-kpi-label">Atlassian MCP Server</div>
-          <div style={{ fontWeight: 700, marginTop: 4 }}>recalltwin-mcp (4 tools)</div>
-        </div>
-        <div className="rt-card">
-          <div className="rt-kpi-label">Forge SQL &amp; TWG</div>
-          <div style={{ fontWeight: 700, marginTop: 4 }}>6 MySQL Tables + Graph Sync</div>
-        </div>
-      </div>
-
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div>
-            <h3 style={{ margin: 0 }}>Live MCP Tool Console (recalltwin-mcp)</h3>
+            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Rovo Agent &amp; MCP Console</h3>
             <p className="rt-subtitle">
-              Invoke the same validated tools exposed via <code>rovo:mcp</code> to external MCP clients and Rovo Studio.
+              Runs natively on Atlassian (Forge SQL + <code>recalltwin-mcp</code> · 4 tools · zero external egress).
             </p>
           </div>
-          <button className="rt-btn rt-btn-primary" disabled={running} onClick={() => void executeMcpTool()}>
-            {running ? 'Running MCP Tool...' : 'Execute MCP Tool'}
-          </button>
+          <div className="rt-actions">
+            <button className="rt-btn" type="button" onClick={() => void copyRovoPrompt()}>
+              {copiedPrompt === 'COPIED' ? 'Copied Rovo Prompt' : copiedPrompt === 'FAILED' ? 'Clipboard Blocked' : 'Copy Rovo Prompt'}
+            </button>
+            <button className="rt-btn rt-btn-primary" disabled={running} onClick={() => void executeMcpTool()}>
+              {running ? 'Running MCP Tool...' : 'Execute MCP Tool'}
+            </button>
+          </div>
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>

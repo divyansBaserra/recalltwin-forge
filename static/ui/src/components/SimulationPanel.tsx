@@ -48,7 +48,7 @@ export const SimulationPanel: React.FC<Props> = ({
             </p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-            <div style={{ minWidth: 210, background: '#f5f5f7', padding: '10px 14px', borderRadius: 12 }}>
+            <div style={{ minWidth: 210, background: '#f7f8f9', border: '1px solid rgba(9, 30, 66, 0.08)', padding: '9px 13px', borderRadius: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 600 }}>
                 <span>Delay Window</span>
                 <span className="rt-mono-chip">{delayDays} {delayDays === 1 ? 'day' : 'days'}</span>
@@ -59,11 +59,11 @@ export const SimulationPanel: React.FC<Props> = ({
                 max={30}
                 value={delayDays}
                 aria-label="Delayed containment days"
-                style={{ width: '100%', marginTop: 6, accentColor: '#0071e3' }}
+                style={{ width: '100%', marginTop: 6, accentColor: '#0052cc' }}
                 onChange={(e) => onDelayDaysChange(Number(e.target.value))}
               />
             </div>
-            <div style={{ minWidth: 210, background: '#f5f5f7', padding: '10px 14px', borderRadius: 12 }}>
+            <div style={{ minWidth: 210, background: '#f7f8f9', border: '1px solid rgba(9, 30, 66, 0.08)', padding: '9px 13px', borderRadius: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 600 }}>
                 <span>Containment Scope</span>
                 <span className="rt-mono-chip">{scopePct}% batch</span>
@@ -75,7 +75,7 @@ export const SimulationPanel: React.FC<Props> = ({
                 step={5}
                 value={scopePct}
                 aria-label="Batch containment scope percentage"
-                style={{ width: '100%', marginTop: 6, accentColor: '#248a3d' }}
+                style={{ width: '100%', marginTop: 6, accentColor: '#1f845a' }}
                 onChange={(e) => onScopePctChange(Number(e.target.value))}
               />
             </div>
