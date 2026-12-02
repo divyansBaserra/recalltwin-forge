@@ -7,7 +7,7 @@ When a component lot, supplier batch, or firmware version fails in regulated man
 
 ## Architecture & Bonus Track Integrations
 - **Forge SQL (`@forge/sql`):** Multi-tenant isolated MySQL relational store (`rt_suppliers`, `rt_component_lots`, `rt_assemblies`, `rt_lot_edges`, `rt_linked_artifacts`, `rt_audit_events`) using `migrationRunner` and 100% parameterized `sql.prepare().bindParams()`.
-- **Bounded Blast-Radius & Simulation Engine (`src/domain/blastRadius.ts`):** Pure, finite-bound BFS (`MAX_GRAPH_HOPS = 6`, `MAX_VISITED_NODES = 500`) computing Containment Risk Score (0-100), Units at Risk, Daily SLA Exposure, and deterministic What-If deltas (`QUARANTINE_NOW`, `REROUTE_BACKUP`, `DELAYED_RECALL`).
+- **Bounded Blast-Radius & Computational Reliability Engine (`src/domain/blastRadius.ts`, `src/domain/reliabilityEngine.ts`):** Directed lineage BFS (`MAX_GRAPH_HOPS = 6`, `MAX_VISITED_NODES = 500`, `MAX_EDGES = 1000`) preventing cross-lot contamination across shared assemblies, computing Containment Risk Score (0-100), Units Exposed, AIAG-VDA FMEA `S x O x D` RPN, Supply SPOF & Line Buffer Hours, 0-30 day Weibull Field-Escape Trajectories, Contamination Probability (`%`) across sibling batches, and two-axis What-If deltas (`REROUTE_BACKUP`, `QUARANTINE_NOW`, `DELAYED_RECALL`, `10-100%` containment scope).
 - **Teamwork Graph Read + Write:**
   - Queries curated Teamwork Graph fields (`atlassianUserInTeams`, `atlassianTeamMembers`, `atlassianUserAssignedJiraWorkItems`, `atlassianUserGoalsAndProjects`) via `api.asUser().requestTeamworkGraph()` to rank least-loaded SMEs.
   - Exposes `graph:connector` (`recalltwin-twg-connector`) using `@forge/teamwork-graph` `graph.setObjects()` and `@forge/kvs` to index lot lineage in Rovo Search and Rovo Chat.
@@ -18,9 +18,9 @@ When a component lot, supplier batch, or firmware version fails in regulated man
 ## Judge Quick-Start
 1. Install RecallTwin onto your Jira Cloud site (and optionally Confluence for 8D Dossier auto-publishing).
 2. Open any Jira project -> **RecallTwin Command Center** in the left sidebar.
-3. Click **Load Reference Case Study** for an instant populated scenario, OR click **+ Register Lot** to register custom suppliers, component lots, regulated assemblies, IQC QA notes, and Jira issue links.
-4. Explore the interactive **Blast-Radius Map** (click any node to highlight its lineage and inspect metrics), track **8D CAPA Containment Progress**, run the deterministic **What-If Simulator**, assign the top unloaded SME directly to your Jira CAPA issue in **Teamwork Graph & SMEs**, or execute live MCP tools in **MCP Tools & Audit Trail**.
-5. Open any Jira issue to use the **RecallTwin Lot Clearance** panel: link any issue to a component lot (`Link Lot to {ISSUE-KEY}`), enforce release clearance holds, or publish a Confluence 8D CAPA Dossier with direct navigation.
+3. Click **Load Case Study** for an instant populated scenario, OR click **+ Register Lot** to register custom suppliers, component lots, firmware revisions, fractional unit costs, regulated assemblies, and Jira issue links.
+4. Explore the **Blast-Radius Map** (click any node for cross-surface handoff across tabs), track **8D CAPA Containment Progress** with 1-click gap auto-fix and **Cascade Hold**, adjust both **Delay Window** (`1-30` days) and **Containment Scope** (`10-100%`) sliders in **Containment Simulator**, assign the lowest-load SME directly to your Jira CAPA issue in **Teamwork Graph**, or run live MCP tools in **MCP & Audit Log**.
+5. Open any Jira issue to use the **RecallTwin Lot Clearance** panel: auto-detect unlinked lot mentions, link any issue to a component lot (`Link Lot to {ISSUE-KEY}`), view inline FMEA RPN/buffer telemetry, enforce release holds, or publish a Confluence 8D CAPA Dossier (`D1-D8` + FMEA S/O/D table).
 6. *(Optional for TWG Connector push)* In **Atlassian Administration -> Apps -> Connected apps -> RecallTwin -> Connections**, click **Connect** (no external OAuth required), then click **Sync Lots to Teamwork Graph**.
 
 ## Key Regulatory & Research Foundations
