@@ -1,6 +1,6 @@
 const ACTION_LABELS: Record<string, string> = {
-  IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Quarantine Lot & Start Investigation',
-  ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Place Hold & Review Supplier',
+  IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Place Batch on Hold & Open 8D CAPA',
+  ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Place Engineering Hold & Review Supplier',
   MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor & Document in Confluence',
 };
 

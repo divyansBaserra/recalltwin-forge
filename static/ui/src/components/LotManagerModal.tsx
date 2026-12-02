@@ -39,9 +39,9 @@ export const LotManagerModal: React.FC<Props> = ({
   onClose,
   onSubmit,
 }) => {
-  const [lotCode, setLotCode] = useState('LOT-2026-W44-B');
-  const [partNumber, setPartNumber] = useState('PRS-415');
-  const [partName, setPartName] = useState('Differential Pressure Sensor Rev-E');
+  const [lotCode, setLotCode] = useState('B26-118A');
+  const [partNumber, setPartNumber] = useState('FLT-302');
+  const [partName, setPartName] = useState('Inline Airway Flow Calibration Sensor');
   const [firmwareVersion, setFirmwareVersion] = useState('');
   const [status, setStatus] = useState<'AT_RISK' | 'QUARANTINED' | 'CLEARED'>('AT_RISK');
   const [unitCount, setUnitCount] = useState('350');
@@ -49,12 +49,12 @@ export const LotManagerModal: React.FC<Props> = ({
 
   const [useNewSupplier, setUseNewSupplier] = useState(suppliers.length === 0);
   const [supplierId, setSupplierId] = useState(suppliers[0]?.id ?? '');
-  const [newSupplierName, setNewSupplierName] = useState('Helvetia MedComponents AG');
-  const [newSupplierRegion, setNewSupplierRegion] = useState('Zurich, CH');
+  const [newSupplierName, setNewSupplierName] = useState('Meier Precision AG');
+  const [newSupplierRegion, setNewSupplierRegion] = useState('Basel, CH');
 
   const [useNewAssembly, setUseNewAssembly] = useState(assemblies.length === 0);
   const [assemblyId, setAssemblyId] = useState(assemblies[0]?.id ?? '');
-  const [newAssemblyName, setNewAssemblyName] = useState('VitalSense Patient Monitor Gen2');
+  const [newAssemblyName, setNewAssemblyName] = useState('Infusion Controller IC-310');
   const [newAssemblyStandard, setNewAssemblyStandard] = useState<'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100'>('FDA_21_CFR_820');
   const [newAssemblySlaPerDay, setNewAssemblySlaPerDay] = useState('14500');
   const [issueKey, setIssueKey] = useState('');

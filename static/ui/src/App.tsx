@@ -430,7 +430,7 @@ export const App: React.FC = () => {
     if (gate === 'D3') {
       return (
         <button className="rt-link-btn" type="button" disabled={busy} onClick={() => void handleStatusChange('QUARANTINED')}>
-          Apply Quarantine Hold
+          Place on Hold
         </button>
       );
     }
@@ -733,10 +733,10 @@ export const App: React.FC = () => {
             )}
             <div className="rt-actions">
               <button className="rt-btn rt-btn-danger" disabled={busy} onClick={() => void handleStatusChange('QUARANTINED')}>
-                Quarantine Lot
+                Place on Hold
               </button>
               <button className="rt-btn rt-btn-success" disabled={busy} onClick={() => void handleStatusChange('CLEARED')}>
-                Clear Lot
+                Release Hold
               </button>
               <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handlePublishDossier()}>
                 Publish 8D Dossier
@@ -891,7 +891,7 @@ export const App: React.FC = () => {
                   Initialize Sample Dataset
                 </h3>
                 <p style={{ fontSize: 13, color: '#44546f', margin: 0 }}>
-                  Populate four medical hardware component lots across MedFab Precision GmbH, Nordic Circuit AB, and Kanto MicroPower KK.
+                  Populate four medical hardware component batches across Keller Sensorik GmbH, Bergman Electronics AB, and Nakanishi Power Co.
                 </p>
               </div>
               <div>
@@ -1053,10 +1053,10 @@ export const App: React.FC = () => {
                   />
                   <div className="rt-actions">
                     <button className="rt-btn rt-btn-danger" disabled={busy} onClick={() => void handleStatusChange('QUARANTINED')}>
-                      Quarantine Lot
+                      Place on Hold
                     </button>
                     <button className="rt-btn rt-btn-success" disabled={busy} onClick={() => void handleStatusChange('CLEARED')}>
-                      Clear Lot
+                      Release Hold
                     </button>
                   </div>
                 </div>

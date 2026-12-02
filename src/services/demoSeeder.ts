@@ -12,9 +12,9 @@ import { createCapaJiraIssue, scanProjectJiraIssues } from './atlassianSync';
 import { syncLotsToTeamworkGraph } from './twgService';
 
 const DEMO_SUPPLIERS: Supplier[] = [
-  { id: 'sup-apex', name: 'MedFab Precision GmbH', tier: 'TIER_1', region: 'Munich, DE', riskRating: 82, backupSupplierId: 'sup-nordic', maxWeeklyCapacityUnits: 450 },
-  { id: 'sup-nordic', name: 'Nordic Circuit AB', tier: 'TIER_1', region: 'Gothenburg, SE', riskRating: 18, maxWeeklyCapacityUnits: 1200 },
-  { id: 'sup-kanto', name: 'Kanto MicroPower KK', tier: 'TIER_2', region: 'Osaka, JP', riskRating: 54, backupSupplierId: 'sup-nordic', maxWeeklyCapacityUnits: 700 },
+  { id: 'sup-apex', name: 'Keller Sensorik GmbH', tier: 'TIER_1', region: 'Stuttgart, DE', riskRating: 82, backupSupplierId: 'sup-nordic', maxWeeklyCapacityUnits: 450 },
+  { id: 'sup-nordic', name: 'Bergman Electronics AB', tier: 'TIER_1', region: 'Linkoping, SE', riskRating: 18, maxWeeklyCapacityUnits: 1200 },
+  { id: 'sup-kanto', name: 'Nakanishi Power Co.', tier: 'TIER_2', region: 'Kyoto, JP', riskRating: 54, backupSupplierId: 'sup-nordic', maxWeeklyCapacityUnits: 700 },
 ];
 
 const DEMO_LOTS: ComponentLot[] = [
@@ -22,7 +22,7 @@ const DEMO_LOTS: ComponentLot[] = [
     id: 'lot-402',
     lotCode: 'LOT-2026-402B',
     partNumber: 'PRS-410',
-    partName: 'Differential Pressure Sensor Rev-C',
+    partName: 'MEMS Pressure Transducer (0-10 kPa)',
     supplierId: 'sup-apex',
     firmwareVersion: 'fw-4.2.1',
     status: 'QUARANTINED',
@@ -31,9 +31,9 @@ const DEMO_LOTS: ComponentLot[] = [
   },
   {
     id: 'lot-409',
-    lotCode: 'LOT-2026-409A',
-    partNumber: 'PRS-412',
-    partName: 'Differential Pressure Sensor Rev-D',
+    lotCode: 'B26-409A',
+    partNumber: 'VLV-118',
+    partName: 'Proportional Inspiratory Flow Valve',
     supplierId: 'sup-apex',
     firmwareVersion: 'fw-4.2.2',
     status: 'AT_RISK',
@@ -42,22 +42,22 @@ const DEMO_LOTS: ComponentLot[] = [
   },
   {
     id: 'lot-511',
-    lotCode: 'LOT-2026-511C',
-    partNumber: 'PWR-220',
-    partName: 'Isolated Medical Power Module',
+    lotCode: 'B26-511C',
+    partNumber: 'PSU-24V-15',
+    partName: '24V 15W Medical Isolation DC-DC Supply',
     supplierId: 'sup-kanto',
-    firmwareVersion: 'pwr-2.0.4',
+    firmwareVersion: 'rev-2.4',
     status: 'CLEARED',
     unitCount: 600,
     unitCostUsd: 85,
   },
   {
     id: 'lot-604',
-    lotCode: 'LOT-2026-604D',
-    partNumber: 'AFE-305',
-    partName: '24-Bit Analog Front-End IC',
+    lotCode: 'B26-604D',
+    partNumber: 'ADC-2480',
+    partName: '24-Bit Delta-Sigma Instrumentation ADC',
     supplierId: 'sup-kanto',
-    firmwareVersion: 'afe-1.9.0',
+    firmwareVersion: 'rev-1.9',
     status: 'AT_RISK',
     unitCount: 190,
     unitCostUsd: 210,
@@ -67,7 +67,7 @@ const DEMO_LOTS: ComponentLot[] = [
 const DEMO_ASSEMBLIES: Assembly[] = [
   {
     id: 'asm-cardio',
-    name: 'CardioPulse ICU Monitor Gen4',
+    name: 'ICU Patient Monitor PM-400',
     productLine: 'Critical Care Monitoring',
     regulatedStandard: 'FDA_21_CFR_820',
     slaPenaltyPerDayUsd: 18500,
@@ -75,16 +75,16 @@ const DEMO_ASSEMBLIES: Assembly[] = [
   },
   {
     id: 'asm-telemetry',
-    name: 'PulseDock Bedside Telemetry Hub',
-    productLine: 'Clinical Connectivity',
+    name: 'Bedside Telemetry Gateway TG-210',
+    productLine: 'Clinical Networking',
     regulatedStandard: 'FDA_21_CFR_820',
     slaPenaltyPerDayUsd: 9200,
     lotIds: ['lot-409', 'lot-511'],
   },
   {
     id: 'asm-ecu',
-    name: 'AeroVent ICU Ventilator Gen3',
-    productLine: 'Respiratory Care',
+    name: 'Critical Care Ventilator CV-800',
+    productLine: 'Respiratory Systems',
     regulatedStandard: 'FDA_21_CFR_820',
     slaPenaltyPerDayUsd: 24000,
     lotIds: ['lot-409', 'lot-604'],
@@ -155,7 +155,7 @@ export async function seedRecallScenario(params: {
       id: 'art-goal-ev',
       kind: 'ATLASSIAN_GOAL',
       externalKey: 'GOAL-VENT-02',
-      title: 'AeroVent Q4 Field Reliability Gate',
+      title: 'Ventilator CV-800 Q4 Field Reliability Gate',
       status: 'AT_RISK',
     },
   ];
@@ -176,8 +176,8 @@ export async function seedRecallScenario(params: {
     } else {
       const created = await createCapaJiraIssue(
         params.projectKey,
-        '[Recall Hold] LOT-2026-402B Differential Pressure Sensor Calibration Drift',
-        'Incoming test flagged 14/125 pressure sensors (MedFab Precision GmbH, batch 2026-W41, fw-4.2.1) exceeding +3.4% zero-offset drift at 37C. Lot LOT-2026-402B placed on quarantine hold while qualifying backup supply from Nordic Circuit AB.',
+        '[Recall Hold] LOT-2026-402B MEMS Pressure Transducer Offset Drift',
+        'Incoming test flagged 14/125 pressure transducers (Keller Sensorik GmbH, batch 2026-W41, fw-4.2.1) exceeding +3.4% zero-offset drift at 37C. Lot LOT-2026-402B placed on quarantine hold while qualifying backup supply from Bergman Electronics AB.',
         params.actorAccountId,
       );
       if (created) {

@@ -13,7 +13,7 @@ Present a concise engineering summary anchored directly to observed tool output:
 
 ### Example Response
 - **Lot:** `LOT-2026-402B` (`QUARANTINED`) | **Priority:** `HIGH` | **Classification:** `FDA Class I`
-- **Impact:** `420` Differential Pressure Sensors (`MedFab Precision GmbH`) -> `CardioPulse ICU Monitor Gen4` (`$18,500/day` downtime SLA, FMEA RPN `240`, Single-Supplier Risk `15%`)
-- **Best Recovery (Day 7):** `Switch to Backup Supplier` (`Nordic Circuit AB`, `$33,486`) vs `Quarantine Batch Now` (`$67,388`) vs `Delay Action` (`$207,243`)
+- **Impact:** `420` MEMS Pressure Transducers (`Keller Sensorik GmbH`) -> `ICU Patient Monitor PM-400` (`$18,500/day` downtime SLA, FMEA RPN `240`, Single-Supplier Risk `15%`)
+- **Best Recovery (Day 7):** `Switch to Backup Supplier` (`Bergman Electronics AB`, `$33,486`) vs `Quarantine Batch Now` (`$67,388`) vs `Delay Action` (`$207,243`)
 - **Recommended Owner:** Least-loaded qualified engineer from Teamwork Graph (`Availability Score: 96/100`)
 - **Next Step:** Confirm if I should publish the 8D CAPA Containment Report to Confluence (`publish-capa-dossier`).

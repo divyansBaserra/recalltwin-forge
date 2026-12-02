@@ -187,7 +187,7 @@ function formatConfluenceEnum(val: string): string {
     QUARANTINED: 'Quarantined',
     AT_RISK: 'At Risk',
     CLEARED: 'Cleared',
-    IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Quarantine Lot and Start 8D CAPA',
+    IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Place Batch on Hold and Open 8D CAPA',
     ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Place Engineering Hold and Review Supplier',
     MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor and Document in Confluence',
   };

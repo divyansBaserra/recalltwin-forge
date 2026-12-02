@@ -141,19 +141,19 @@ test('buildTwgLotDocumentPayload constructs deep Jira URLs and lineage metadata'
     id: 'lot-402',
     lotCode: 'LOT-2026-402B',
     partNumber: 'PRS-410',
-    partName: 'Differential Pressure Sensor Rev-C',
+    partName: 'MEMS Pressure Transducer (0-10 kPa)',
     supplierId: 'sup-apex',
     status: 'QUARANTINED',
     unitCount: 420,
     unitCostUsd: 145,
   };
   const payload = buildTwgLotDocumentPayload(lot, 'https://example.atlassian.net', {
-    suppliers: [{ id: 'sup-apex', name: 'MedFab Precision GmbH', tier: 'TIER_1', region: 'Munich, DE', riskRating: 82 }],
+    suppliers: [{ id: 'sup-apex', name: 'Keller Sensorik GmbH', tier: 'TIER_1', region: 'Stuttgart, DE', riskRating: 82 }],
     assemblies: [
       {
         id: 'asm-cardio',
-        name: 'CardioPulse ICU Monitor Gen4',
-        productLine: 'Critical Care',
+        name: 'ICU Patient Monitor PM-400',
+        productLine: 'Critical Care Monitoring',
         regulatedStandard: 'FDA_21_CFR_820',
         slaPenaltyPerDayUsd: 18500,
         lotIds: ['lot-402'],
@@ -166,7 +166,7 @@ test('buildTwgLotDocumentPayload constructs deep Jira URLs and lineage metadata'
   });
   assert.equal(payload.id, 'recalltwin-lot-402');
   assert.equal(payload.url, 'https://example.atlassian.net/browse/KAN-12');
-  assert.ok(payload.contentText.includes('MedFab Precision GmbH'));
-  assert.ok(payload.contentText.includes('CardioPulse ICU Monitor Gen4'));
+  assert.ok(payload.contentText.includes('Keller Sensorik GmbH'));
+  assert.ok(payload.contentText.includes('ICU Patient Monitor PM-400'));
   assert.ok(payload.contentText.includes('KAN-12'));
 });

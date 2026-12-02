@@ -8,15 +8,15 @@ import { BlastRadiusInput } from '../src/domain/types';
 const SAMPLE_INPUT: BlastRadiusInput = {
   rootId: 'lot-402',
   suppliers: [
-    { id: 'sup-1', name: 'Apex MicroFab', tier: 'TIER_1', region: 'DE', riskRating: 78, backupSupplierId: 'sup-2' },
-    { id: 'sup-2', name: 'Nordic Precision', tier: 'TIER_1', region: 'SE', riskRating: 20 },
+    { id: 'sup-1', name: 'Keller Sensorik GmbH', tier: 'TIER_1', region: 'DE', riskRating: 78, backupSupplierId: 'sup-2' },
+    { id: 'sup-2', name: 'Bergman Electronics AB', tier: 'TIER_1', region: 'SE', riskRating: 20 },
   ],
   lots: [
     {
       id: 'lot-402',
       lotCode: 'LOT-2026-402B',
-      partNumber: 'SNS-880',
-      partName: 'Optical Flow Sensor',
+      partNumber: 'PRS-410',
+      partName: 'MEMS Pressure Transducer (0-10 kPa)',
       supplierId: 'sup-1',
       status: 'QUARANTINED',
       unitCount: 400,
@@ -26,8 +26,8 @@ const SAMPLE_INPUT: BlastRadiusInput = {
   assemblies: [
     {
       id: 'asm-1',
-      name: 'CardioPulse Monitor Gen4',
-      productLine: 'MedTech ICU',
+      name: 'ICU Patient Monitor PM-400',
+      productLine: 'Critical Care Monitoring',
       regulatedStandard: 'FDA_21_CFR_820',
       slaPenaltyPerDayUsd: 15000,
       lotIds: ['lot-402'],
@@ -71,7 +71,7 @@ test('simulateMitigation compares immediate reroute vs delayed recall', () => {
     scenario: 'DELAYED_RECALL',
     targetLotId: 'lot-402',
   });
-  assert.equal(reroute.backupSupplierName, 'Nordic Precision');
+  assert.equal(reroute.backupSupplierName, 'Bergman Electronics AB');
   assert.equal(reroute.recommendedDisposition, 'RETURN_TO_VENDOR_SCAR');
   assert.equal(reroute.capacityCoveragePct, 100);
   assert.ok(reroute.savingsUsd > 0);

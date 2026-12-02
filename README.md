@@ -18,7 +18,7 @@ When a supplied component lot or firmware revision fails incoming inspection in 
 ## Quick-Start Verification
 1. Install RecallTwin onto your Jira Cloud site (and optionally Confluence for automated investigation report publishing).
 2. Open any Jira project -> **RecallTwin Command Center** in the project navigation.
-3. Click **Initialize Sample Dataset** to populate a coherent critical-care hardware dataset (`MedFab Precision GmbH`, `Nordic Circuit AB`, `LOT-2026-402B Differential Pressure Sensor Rev-C`, `CardioPulse ICU Monitor Gen4`, `AeroVent ICU Ventilator Gen3`), or click **+ Register Lot** to enter your own batch.
+3. Click **Initialize Sample Dataset** to populate a coherent critical-care hardware dataset (`Keller Sensorik GmbH`, `Bergman Electronics AB`, `LOT-2026-402B MEMS Pressure Transducer (0-10 kPa)`, `ICU Patient Monitor PM-400`, `Critical Care Ventilator CV-800`), or click **+ Register Lot** to enter your own batch.
 4. Explore the 5 calm views:
    - **Impact Map:** Trace upstream supplier to downstream products, SOPs, Jira tickets, and Goals; quarantine/clear lots; apply **Cascade Hold** across related batches; expand **Readiness Checklist & Linked Records**; or **Publish Report to Confluence**.
    - **Lot Matrix:** Inspect all registered batches and scan Jira project issues to link mentions in 1 click.
