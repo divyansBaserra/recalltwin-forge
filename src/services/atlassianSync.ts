@@ -176,6 +176,24 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function formatConfluenceEnum(val: string): string {
+  const LABELS: Record<string, string> = {
+    FDA_21_CFR_820: 'FDA 21 CFR 820 (MedTech)',
+    ISO_26262: 'ISO 26262 (Automotive)',
+    AS9100: 'AS9100 (Aerospace)',
+    CLASS_I: 'Class I (High)',
+    CLASS_II: 'Class II (Medium)',
+    CLASS_III: 'Class III (Low)',
+    QUARANTINED: 'Quarantined',
+    AT_RISK: 'At Risk',
+    CLEARED: 'Cleared',
+    IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Quarantine Lot and Start 8D CAPA',
+    ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Place Engineering Hold and Review Supplier',
+    MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor and Document in Confluence',
+  };
+  return LABELS[val] ?? val.replace(/_/g, ' ');
+}
+
 export function buildDossierStorageHtml(
   lot: ComponentLot,
   blast: BlastRadiusResult,
@@ -184,28 +202,29 @@ export function buildDossierStorageHtml(
   const asmRows = blast.affectedAssemblies
     .map(
       (a) =>
-        `<tr><td>${escapeHtml(a.name)}</td><td>${escapeHtml(a.regulatedStandard)}</td><td>$${a.slaPenaltyPerDayUsd.toLocaleString()}/day</td></tr>`,
+        `<tr><td>${escapeHtml(a.name)}</td><td>${escapeHtml(formatConfluenceEnum(a.regulatedStandard))}</td><td>$${a.slaPenaltyPerDayUsd.toLocaleString()}/day</td></tr>`,
     )
     .join('');
 
   const fmeaSection = telemetry
     ? [
         `<h2>AIAG-VDA FMEA &amp; Supply Continuity Telemetry</h2>`,
-        `<table><thead><tr><th>Severity (S)</th><th>Occurrence (O)</th><th>Detection (D)</th><th>RPN</th><th>SPOF Vulnerability</th><th>Line Buffer</th><th>8D Readiness</th></tr></thead>` +
+        `<table><thead><tr><th>Severity (S)</th><th>Occurrence (O)</th><th>Detection (D)</th><th>RPN</th><th>Single-Supplier Risk</th><th>Line Buffer</th><th>8D Readiness</th></tr></thead>` +
           `<tbody><tr><td>${telemetry.fmea.severityScore}/10</td><td>${telemetry.fmea.occurrenceScore}/10</td><td>${telemetry.fmea.detectionScore}/10</td>` +
           `<td><strong>${telemetry.fmea.rpn}</strong></td><td>${telemetry.fmea.spofRiskPct}%</td><td>${telemetry.fmea.bufferHours} hrs</td><td>${telemetry.readinessPct}%</td></tr></tbody></table>`,
       ].join('')
     : '';
 
   return [
-    `<h1>8D CAPA Containment Dossier: ${escapeHtml(lot.lotCode)}</h1>`,
-    `<p><strong>Regulatory Basis:</strong> FDA 21 CFR 820.100 &amp; 7.3(m) (${escapeHtml(blast.fdaRecallClass)}) | <strong>AIAG-VDA Action Priority:</strong> ${escapeHtml(blast.actionPriority)} | <strong>Ripple Index:</strong> ${blast.rippleIndex}</p>`,
-    `<p><strong>D2 Problem Definition:</strong> ${escapeHtml(lot.partNumber)} - ${escapeHtml(lot.partName)} | <strong>Status:</strong> ${escapeHtml(lot.status)} | <strong>Units at Risk:</strong> ${blast.unitsAtRisk}</p>`,
-    `<p><strong>D3 Interim Containment Action (ICA):</strong> ${escapeHtml(blast.recommendedAction)} | <strong>Risk Score:</strong> ${blast.containmentRiskScore}/100 | <strong>Est. Recall Cost:</strong> $${blast.estimatedRecallCostUsd.toLocaleString()}</p>`,
+    `<h1>8D CAPA Containment Report: ${escapeHtml(lot.lotCode)}</h1>`,
+    `<p><strong>Regulatory Basis:</strong> FDA 21 CFR 820.100 &amp; 7.3(m) (${escapeHtml(formatConfluenceEnum(blast.fdaRecallClass))}) | <strong>AIAG-VDA Action Priority:</strong> ${escapeHtml(blast.actionPriority)} | <strong>Exposure Index:</strong> ${blast.rippleIndex}</p>`,
+    `<p><strong>D2 Problem Definition:</strong> ${escapeHtml(lot.partNumber)} - ${escapeHtml(lot.partName)} | <strong>Disposition:</strong> ${escapeHtml(formatConfluenceEnum(lot.status))} | <strong>Units at Risk:</strong> ${blast.unitsAtRisk.toLocaleString()}</p>`,
+    `<p><strong>D3 Interim Containment Action (ICA):</strong> ${escapeHtml(formatConfluenceEnum(blast.recommendedAction))} | <strong>Severity Score:</strong> ${blast.containmentRiskScore}/100 | <strong>Est. Recall Cost:</strong> $${blast.estimatedRecallCostUsd.toLocaleString()}</p>`,
     fmeaSection,
-    `<p><strong>D4-D7 Root Cause &amp; Recurrence Prevention:</strong> Trace upstream supplier batch, validate backup supplier qualification, and update FMEA/SOP controls in Confluence.</p>`,
-    `<h2>Affected Regulated Assemblies</h2>`,
-    `<table><thead><tr><th>Assembly</th><th>Standard</th><th>Daily SLA Exposure</th></tr></thead><tbody>${asmRows}</tbody></table>`,
+    `<p><strong>D4-D5 Root Cause &amp; Corrective Plan:</strong> Trace upstream supplier batch, validate backup supplier qualification, and implement incoming lot screening thresholds.</p>`,
+    `<p><strong>D6-D7 Verification &amp; Recurrence Prevention:</strong> Verify containment hold effectiveness in Jira Release Gate and update FMEA and Confluence SOP controls.</p>`,
+    `<h2>D8 Affected Regulated Assemblies</h2>`,
+    `<table><thead><tr><th>Assembly</th><th>Standard</th><th>Daily Downtime SLA</th></tr></thead><tbody>${asmRows}</tbody></table>`,
   ].join('');
 }
 
@@ -228,7 +247,7 @@ export async function publishConfluenceDossier(
     `- Units at Risk: ${blast.unitsAtRisk} | Daily SLA Exposure: $${blast.dailySlaExposureUsd}`,
     ...(telemetry
       ? [
-          `- AIAG-VDA FMEA: RPN ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore}/O${telemetry.fmea.occurrenceScore}/D${telemetry.fmea.detectionScore}) | SPOF ${telemetry.fmea.spofRiskPct}% | Buffer ${telemetry.fmea.bufferHours}h | Readiness ${telemetry.readinessPct}%`,
+          `- AIAG-VDA FMEA: RPN ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore}/O${telemetry.fmea.occurrenceScore}/D${telemetry.fmea.detectionScore}) | Single-Supplier Risk ${telemetry.fmea.spofRiskPct}% | Buffer ${telemetry.fmea.bufferHours}h | Readiness ${telemetry.readinessPct}%`,
         ]
       : []),
   ].join('\n');

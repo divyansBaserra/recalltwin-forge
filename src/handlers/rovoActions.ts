@@ -66,7 +66,7 @@ export async function traceLotBlastRadiusAction(payload: ActionPayload): Promise
     if (dataset.lots.length === 0 && dataset.artifacts.length === 0) {
       return {
         success: false,
-        message: 'No component lots found yet in RecallTwin. Load the Case Study or register a lot in RecallTwin first.',
+        message: 'No component lots found yet in RecallTwin. Initialize the sample dataset or register a component lot first.',
       };
     }
     const blast = computeBlastRadius(dataset);
@@ -104,7 +104,7 @@ export async function simulateQuarantineAction(payload: ActionPayload): Promise<
     if (dataset.lots.length === 0) {
       return {
         success: false,
-        message: 'No component lots found yet in RecallTwin. Load the Case Study or register a lot in RecallTwin first.',
+        message: 'No component lots found yet in RecallTwin. Initialize the sample dataset or register a component lot first.',
       };
     }
     const baseline = computeBlastRadius(dataset);
@@ -119,7 +119,7 @@ export async function simulateQuarantineAction(payload: ActionPayload): Promise<
     return {
       success: true,
       message: telemetry
-        ? `${delta.summary} (SPOF Risk: ${telemetry.fmea.spofRiskPct}%, Line Buffer: ${telemetry.fmea.bufferHours}h).`
+        ? `${delta.summary} (Single-Supplier Risk: ${telemetry.fmea.spofRiskPct}%, Line Buffer: ${telemetry.fmea.bufferHours}h).`
         : delta.summary,
       data: telemetry ? { ...delta, fmea: telemetry.fmea, exposureCurve: telemetry.exposureCurve } : delta,
     };

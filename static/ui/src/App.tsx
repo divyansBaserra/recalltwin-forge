@@ -10,8 +10,10 @@ import { TraceabilityMatrixPanel } from './components/TraceabilityMatrixPanel';
 import { TwgContextPanel } from './components/TwgContextPanel';
 import { DashboardState, GraphNodeView, SimulationDelta } from './types';
 import {
+  formatArtifactKind,
   formatFdaClass,
   formatLotStatus,
+  formatNodeCategory,
   formatRecommendedAction,
   formatStandard,
 } from './utils/editorialFormat';
@@ -351,7 +353,7 @@ export const App: React.FC = () => {
           `- **Units at Risk:** ${localBlast.unitsAtRisk} | **Est. Exposure:** $${localBlast.estimatedRecallCostUsd.toLocaleString()}`,
           ...(telemetry
             ? [
-                `- **FMEA S/O/D RPN:** ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore} x O${telemetry.fmea.occurrenceScore} x D${telemetry.fmea.detectionScore}) | **SPOF Risk:** ${telemetry.fmea.spofRiskPct}% | **Line Buffer:** ${telemetry.fmea.bufferHours} hrs | **8D Readiness:** ${telemetry.readinessPct}%`,
+                `- **FMEA S/O/D RPN:** ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore} x O${telemetry.fmea.occurrenceScore} x D${telemetry.fmea.detectionScore}) | **Single-Supplier Risk:** ${telemetry.fmea.spofRiskPct}% | **Line Buffer:** ${telemetry.fmea.bufferHours} hrs | **8D Readiness:** ${telemetry.readinessPct}%`,
               ]
             : []),
           '',
@@ -543,7 +545,7 @@ export const App: React.FC = () => {
       <div className="rt-inspector">
         <div className="rt-inspector-grid">
           <div>
-            <div className="rt-prop-label">{node.category.replace(/_/g, ' ')} · Hop {node.hop}</div>
+            <div className="rt-prop-label">{formatNodeCategory(node.category)} · Hop {node.hop}</div>
             <div className="rt-prop-val">{node.label}</div>
           </div>
           <div>
@@ -655,9 +657,9 @@ export const App: React.FC = () => {
         )}
         {lots.length === 0 ? (
           <div className="rt-empty">
-            <p>No component lot lineage seeded yet for this workspace.</p>
+            <p>No component lots are registered for this project yet.</p>
             <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleSeedDemo()}>
-              Load Reference Case Study
+              Initialize Sample Dataset
             </button>
           </div>
         ) : !state.issueLinked && state.issueKey ? (
@@ -719,8 +721,8 @@ export const App: React.FC = () => {
                 <span className="rt-mono-chip">
                   FMEA RPN: {telemetry.fmea.rpn} (S{telemetry.fmea.severityScore}·O{telemetry.fmea.occurrenceScore}·D{telemetry.fmea.detectionScore})
                 </span>
-                <span className="rt-mono-chip">Buffer: {telemetry.fmea.bufferHours}h</span>
-                <span className="rt-mono-chip">SPOF: {telemetry.fmea.spofRiskPct}%</span>
+                <span className="rt-mono-chip">Line Buffer: {telemetry.fmea.bufferHours}h</span>
+                <span className="rt-mono-chip">Single-Supplier Risk: {telemetry.fmea.spofRiskPct}%</span>
               </div>
             )}
             {blast.affectedAssemblies.length > 0 && (
@@ -842,7 +844,7 @@ export const App: React.FC = () => {
             disabled={busy}
             onClick={() => void handleSeedDemo()}
           >
-            {lots.length > 0 ? 'Reset Case Study' : 'Load Case Study'}
+            {lots.length > 0 ? 'Reset Sample Data' : 'Initialize Sample Dataset'}
           </button>
         </div>
       </div>
@@ -875,36 +877,36 @@ export const App: React.FC = () => {
 
       {lots.length === 0 || !blast ? (
         <div className="rt-card" style={{ padding: 26 }}>
-          <span className="rt-eyebrow" style={{ color: '#0052cc' }}>Get Started</span>
+          <span className="rt-eyebrow" style={{ color: '#0052cc' }}>Workspace Setup</span>
           <h2 style={{ margin: '4px 0 8px', fontSize: 20, letterSpacing: '-0.02em', color: '#172b4d' }}>
-            Track a component recall in minutes.
+            Trace component recall exposure across Jira and Confluence.
           </h2>
           <p style={{ fontSize: 13.5, color: '#44546f', margin: '0 0 18px', maxWidth: 620 }}>
-            Find every affected assembly, Jira issue, and Confluence doc from a faulty supplier batch, compare containment costs, and gate unsafe releases.
+            Map affected regulated assemblies, Jira tracking issues, and Confluence procedures from a suspect supplier batch, compare containment costs, and enforce release holds.
           </p>
           <div className="rt-onboarding-grid">
             <div className="rt-bento-feature">
               <div>
                 <h3 style={{ margin: '0 0 6px', fontSize: 15, letterSpacing: '-0.015em', color: '#172b4d' }}>
-                  Load Sample Recall
+                  Initialize Sample Dataset
                 </h3>
                 <p style={{ fontSize: 13, color: '#44546f', margin: 0 }}>
-                  Explore four realistic medical &amp; EV batches with linked Jira CAPA tasks and backup supplier modeling.
+                  Populate four medical hardware component lots across MedFab Precision GmbH, Nordic Circuit AB, and Kanto MicroPower KK.
                 </p>
               </div>
               <div>
                 <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleSeedDemo()}>
-                  Load Case Study
+                  Initialize Sample Dataset
                 </button>
               </div>
             </div>
             <div className="rt-bento-feature">
               <div>
                 <h3 style={{ margin: '0 0 6px', fontSize: 15, letterSpacing: '-0.015em', color: '#172b4d' }}>
-                  Register Your Own Lot
+                  Register Component Lot
                 </h3>
                 <p style={{ fontSize: 13, color: '#44546f', margin: 0 }}>
-                  Add a real supplier batch, part number, firmware version, and unit count linked to your Jira project.
+                  Record a supplier batch code, part number, firmware revision, unit count, and affected regulated assemblies.
                 </p>
               </div>
               <div>
@@ -1111,7 +1113,7 @@ export const App: React.FC = () => {
                       </span>
                     )}
                     <span className="rt-quiet-chip">
-                      · {blast.affectedAssemblies.length + blast.affectedArtifacts.length} linked
+                      {blast.affectedAssemblies.length + blast.affectedArtifacts.length} linked records
                     </span>
                   </div>
                   <div className="rt-actions">
@@ -1138,7 +1140,7 @@ export const App: React.FC = () => {
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                             <strong>{item.gate}: {item.label}</strong>
                             <span className={`rt-badge ${item.passed ? 'rt-badge-CLEARED' : 'rt-badge-AT_RISK'}`}>
-                              {item.passed ? 'VERIFIED' : 'GAP'}
+                              {item.passed ? 'Verified' : 'Action Needed'}
                             </span>
                           </div>
                           {!item.passed && (
@@ -1153,14 +1155,14 @@ export const App: React.FC = () => {
                         <>
                           <div className="rt-capa-step">
                             <strong>D1 Team Routing:</strong>{' '}
-                            {state.twg.rankedSmes[0] ? `Ready (${state.twg.rankedSmes[0].displayName})` : 'Pending SME'}
+                            {state.twg.rankedSmes[0] ? `Ready (${state.twg.rankedSmes[0].displayName})` : 'Pending Assignment'}
                           </div>
                           <div className="rt-capa-step">
                             <strong>D2 Blast Traced:</strong> {blast.affectedAssemblies.length} assemblies, {blast.unitsAtRisk} units
                           </div>
                           <div className="rt-capa-step">
                             <strong>D3 Quarantine Gate:</strong>{' '}
-                            {currentLot?.status === 'QUARANTINED' ? 'HOLD ACTIVE (BLOCKED)' : currentLot?.status}
+                            {currentLot?.status === 'QUARANTINED' ? 'Quarantine Hold Active' : formatLotStatus(currentLot?.status ?? 'AT_RISK')}
                           </div>
                           <div className="rt-capa-step">
                             <strong>D4-D8 Confluence Dossier:</strong> {hasDossierEvent ? 'Published' : 'Ready to Publish'}
@@ -1193,7 +1195,7 @@ export const App: React.FC = () => {
                           ))}
                           {blast.affectedArtifacts.map((art) => (
                             <tr key={art.id}>
-                              <td>{art.kind}</td>
+                              <td>{formatArtifactKind(art.kind)}</td>
                               <td><span className="rt-mono-chip">{art.externalKey}</span></td>
                               <td>{art.title}</td>
                               <td>

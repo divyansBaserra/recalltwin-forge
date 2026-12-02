@@ -45,7 +45,7 @@ export const SimulationPanel: React.FC<Props> = ({
           <div>
             <h3 style={{ margin: 0, letterSpacing: '-0.015em', color: '#172b4d' }}>Recovery Cost Simulator</h3>
             <p className="rt-subtitle">
-              Compare response delay and batch coverage for <span className="rt-mono-chip">{targetLotCode ?? targetLotId}</span> · runs locally in your browser.
+              Model containment timing, batch coverage, and backup supplier capacity for <span className="rt-mono-chip">{targetLotCode ?? targetLotId}</span>.
             </p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
@@ -85,13 +85,13 @@ export const SimulationPanel: React.FC<Props> = ({
 
         <div className="rt-actions" style={{ marginTop: 14, marginBottom: 14 }}>
           <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => onSimulate('REROUTE_BACKUP')}>
-            Compare: Backup Supplier
+            Backup Supplier
           </button>
           <button className="rt-btn" disabled={busy} onClick={() => onSimulate('QUARANTINE_NOW')}>
-            Compare: Quarantine Now
+            Immediate Hold
           </button>
           <button className="rt-btn rt-btn-danger" disabled={busy} onClick={() => onSimulate('DELAYED_RECALL')}>
-            Compare: Wait {delayDays} Days
+            {delayDays}-Day Delay
           </button>
         </div>
 
@@ -138,7 +138,7 @@ export const SimulationPanel: React.FC<Props> = ({
               <tr>
                 <th>Strategy</th>
                 <th>Estimated Cost</th>
-                <th>vs. Day-0 Baseline</th>
+                <th>vs. Unmitigated Baseline</th>
                 <th>Backup Capacity</th>
                 <th>Recommended Action</th>
               </tr>
@@ -147,12 +147,12 @@ export const SimulationPanel: React.FC<Props> = ({
               {comparisons.map((row) => {
                 const barWidth = Math.max(8, Math.round((row.simulatedExposureUsd / maxExposure) * 100));
                 const positive = row.savingsUsd >= 0;
-                const barGrad =
+                const barColor =
                   row.scenario === 'REROUTE_BACKUP'
-                    ? 'linear-gradient(90deg, #34c759, #248a3d)'
+                    ? '#1f845a'
                     : row.scenario === 'QUARANTINE_NOW'
-                      ? 'linear-gradient(90deg, #5ac8fa, #0071e3)'
-                      : 'linear-gradient(90deg, #ff9500, #ff3b30)';
+                      ? '#0052cc'
+                      : '#c9372c';
                 const isOptimal = row.scenario === 'REROUTE_BACKUP' && positive;
                 const label =
                   row.scenario === 'DELAYED_RECALL' ? `Delay Action (${delayDays} Days)` : SCENARIO_LABELS[row.scenario];
@@ -163,13 +163,13 @@ export const SimulationPanel: React.FC<Props> = ({
                         <strong>{label}</strong>
                         {isOptimal && <span className="rt-badge rt-badge-CLEARED">Optimal</span>}
                       </div>
-                      <div style={{ marginTop: 6, background: '#ececef', borderRadius: 999, height: 10, width: 210, overflow: 'hidden' }}>
+                      <div style={{ marginTop: 6, background: '#ececef', borderRadius: 999, height: 6, width: 210, overflow: 'hidden' }}>
                         <div
                           style={{
                             width: `${barWidth}%`,
                             height: '100%',
                             borderRadius: 999,
-                            background: barGrad,
+                            background: barColor,
                             transition: 'width 0.35s cubic-bezier(0.22, 1, 0.36, 1)',
                           }}
                         />

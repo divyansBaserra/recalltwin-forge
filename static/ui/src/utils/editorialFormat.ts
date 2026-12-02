@@ -70,6 +70,29 @@ export function formatLotStatus(code: string): string {
   return STATUS_LABELS[code] ?? titleFallback(code);
 }
 
+const ARTIFACT_KIND_LABELS: Record<string, string> = {
+  JIRA_ISSUE: 'Jira Issue',
+  CONFLUENCE_SOP: 'Confluence SOP',
+  ATLASSIAN_GOAL: 'Atlassian Goal',
+};
+
+const NODE_CATEGORY_LABELS: Record<string, string> = {
+  SUPPLIER: 'Supplier',
+  LOT: 'Component Lot',
+  ASSEMBLY: 'Product Assembly',
+  JIRA_ISSUE: 'Jira Issue',
+  CONFLUENCE_SOP: 'Confluence SOP',
+  ATLASSIAN_GOAL: 'Atlassian Goal',
+};
+
 export function formatAuditAction(code: string): string {
   return AUDIT_LABELS[code] ?? titleFallback(code);
+}
+
+export function formatArtifactKind(code: string): string {
+  return ARTIFACT_KIND_LABELS[code] ?? titleFallback(code);
+}
+
+export function formatNodeCategory(code: string): string {
+  return NODE_CATEGORY_LABELS[code] ?? titleFallback(code);
 }

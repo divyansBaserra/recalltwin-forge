@@ -54,12 +54,12 @@ export const LotManagerModal: React.FC<Props> = ({
 
   const [useNewAssembly, setUseNewAssembly] = useState(assemblies.length === 0);
   const [assemblyId, setAssemblyId] = useState(assemblies[0]?.id ?? '');
-  const [newAssemblyName, setNewAssemblyName] = useState('AeroVent ICU Ventilator Gen4');
+  const [newAssemblyName, setNewAssemblyName] = useState('VitalSense Patient Monitor Gen2');
   const [newAssemblyStandard, setNewAssemblyStandard] = useState<'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100'>('FDA_21_CFR_820');
   const [newAssemblySlaPerDay, setNewAssemblySlaPerDay] = useState('14500');
   const [issueKey, setIssueKey] = useState('');
   const [autoCreateCapa, setAutoCreateCapa] = useState(true);
-  const [qaNote, setQaNote] = useState('Incoming test flagged pressure drift at 37C');
+  const [qaNote, setQaNote] = useState('Incoming QA inspection recorded +2.8% pressure offset at 37C');
   const [localError, setLocalError] = useState<string | null>(null);
   const firstInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -138,7 +138,7 @@ export const LotManagerModal: React.FC<Props> = ({
     >
       <div className="rt-modal">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <h2 style={{ margin: 0, fontSize: 17 }}>Register Component Lot &amp; Lineage</h2>
+          <h2 style={{ margin: 0, fontSize: 17 }}>Register Component Lot</h2>
           <button className="rt-btn" type="button" disabled={busy} onClick={onClose}>Close</button>
         </div>
         {displayedError && <div className="rt-banner rt-banner-error" role="alert">{displayedError}</div>}
@@ -270,7 +270,7 @@ export const LotManagerModal: React.FC<Props> = ({
           <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
             <button className="rt-btn" type="button" disabled={busy} onClick={onClose}>Cancel</button>
             <button className="rt-btn rt-btn-primary" type="submit" disabled={busy}>
-              Save Lot &amp; Sync Lineage
+              Register Lot
             </button>
           </div>
         </form>

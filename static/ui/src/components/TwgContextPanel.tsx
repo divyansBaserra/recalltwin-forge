@@ -59,8 +59,8 @@ export const TwgContextPanel: React.FC<Props> = ({
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Assign an Available Engineer</h3>
-            <p className="rt-subtitle">Ranked by active Jira workload and domain expertise.</p>
+            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Containment Lead Assignment</h3>
+            <p className="rt-subtitle">Candidates ranked by open Jira workload and domain history.</p>
           </div>
           {linkedIssues.length > 0 && (
             <select
@@ -89,7 +89,7 @@ export const TwgContextPanel: React.FC<Props> = ({
                 <th>Engineer</th>
                 <th>Team</th>
                 <th>Open Issues</th>
-                <th>Match Score</th>
+                <th>Availability Score</th>
                 <th>Assignment</th>
               </tr>
             </thead>

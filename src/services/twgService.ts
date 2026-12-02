@@ -283,7 +283,7 @@ export async function syncLotsToTeamworkGraph(lots: ComponentLot[]): Promise<{
       synced: false,
       accepted: 0,
       rejected: 0,
-      message: 'TWG Connector not yet connected in Atlassian Administration -> Connected apps.',
+      message: 'Teamwork Graph connector not yet connected in Atlassian Administration -> Connected apps.',
     };
   }
 
@@ -320,12 +320,12 @@ export async function syncLotsToTeamworkGraph(lots: ComponentLot[]): Promise<{
     const message =
       result.success && rejected.length === 0
         ? `Synced ${accepted} lot lineage records to Teamwork Graph.`
-        : `Partial or failed TWG sync: ${accepted} accepted, ${rejected.length} rejected.`;
+        : `Partial Teamwork Graph sync: ${accepted} accepted, ${rejected.length} rejected.`;
     await kvs.set(SYNC_STATUS_KVS_KEY, `${now} | ${message}`);
     return { synced: result.success && rejected.length === 0, accepted, rejected: rejected.length, message };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'TWG connector request failed';
-    const message = `TWG connector sync skipped: ${msg}`;
+    const msg = err instanceof Error ? err.message : 'Teamwork Graph connector request failed';
+    const message = `Teamwork Graph sync skipped: ${msg}`;
     try {
       await kvs.set(SYNC_STATUS_KVS_KEY, `${now} | ${message}`);
     } catch {

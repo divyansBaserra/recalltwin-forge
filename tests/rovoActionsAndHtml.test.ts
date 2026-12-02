@@ -81,7 +81,8 @@ test('buildDossierStorageHtml escapes HTML/XSS payloads in Confluence storage ou
   assert.equal(html.includes('<script>'), false);
   assert.equal(html.includes('<img'), false);
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
-  assert.ok(html.includes('CLASS_I'));
+  assert.ok(html.includes('Class I (High)'));
+  assert.ok(html.includes('FDA 21 CFR 820 (MedTech)'));
   assert.ok(html.includes('HIGH'));
 
   const htmlWithTelemetry = buildDossierStorageHtml(lot, blast, {

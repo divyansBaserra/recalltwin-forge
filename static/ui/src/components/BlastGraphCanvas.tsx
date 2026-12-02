@@ -46,6 +46,8 @@ function formatNodeMeta(val: string): string {
   if (val === 'TIER_1') return 'Tier 1';
   if (val === 'TIER_2') return 'Tier 2';
   if (val === 'ON_TRACK') return 'On Track';
+  if (val === 'APPROVED') return 'Approved';
+  if (val === 'IN_PROGRESS') return 'In Progress';
   return val.replace(/_/g, ' ');
 }
 

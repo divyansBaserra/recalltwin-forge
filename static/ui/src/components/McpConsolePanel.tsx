@@ -91,27 +91,27 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Automation, MCP &amp; Audit Tools</h3>
+            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Automation Tools &amp; Audit Trail</h3>
             <p className="rt-subtitle">
-              Runs natively inside Atlassian Forge via <code>recalltwin-mcp</code> (4 tools · zero external calls).
+              Invoke registered <code>recalltwin-mcp</code> server tools and review immutable lot disposition logs.
             </p>
           </div>
           <div className="rt-actions">
             <button className="rt-btn" type="button" onClick={() => void copyRovoPrompt()}>
-              {copiedPrompt === 'COPIED' ? 'Copied Rovo Prompt' : copiedPrompt === 'FAILED' ? 'Clipboard Blocked' : 'Copy Rovo Prompt'}
+              {copiedPrompt === 'COPIED' ? 'Copied Prompt' : copiedPrompt === 'FAILED' ? 'Clipboard Blocked' : 'Copy Rovo Prompt'}
             </button>
             <button className="rt-btn rt-btn-primary" disabled={running} onClick={() => void executeMcpTool()}>
-              {running ? 'Running Tool...' : 'Run Tool'}
+              {running ? 'Running...' : 'Execute Tool'}
             </button>
           </div>
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
           <select className="rt-select" aria-label="Select MCP tool" value={toolKey} onChange={(e) => setToolKey(e.target.value as McpToolKey)}>
-            <option value="trace-lot-blast-radius">trace-lot-blast-radius</option>
-            <option value="simulate-quarantine-hold">simulate-quarantine-hold</option>
-            <option value="check-lot-clearance">check-lot-clearance</option>
-            <option value="recommend-unloaded-sme">recommend-unloaded-sme</option>
+            <option value="trace-lot-blast-radius">Trace Lot Blast Radius (trace-lot-blast-radius)</option>
+            <option value="simulate-quarantine-hold">Simulate Containment Strategy (simulate-quarantine-hold)</option>
+            <option value="check-lot-clearance">Check Release Clearance Gate (check-lot-clearance)</option>
+            <option value="recommend-unloaded-sme">Recommend Available Engineer (recommend-unloaded-sme)</option>
           </select>
 
           {toolKey !== 'recommend-unloaded-sme' && (
@@ -149,7 +149,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
         {mcpResult && (
           <div style={{ marginTop: 10 }}>
             <div className="rt-banner" style={{ marginBottom: 8 }}>
-              <strong>{mcpResult.success ? 'Verified' : 'Rejected'}:</strong> {mcpResult.message}
+              <strong>{mcpResult.success ? 'Succeeded' : 'Validation Error'}:</strong> {mcpResult.message}
             </div>
             <pre className="rt-code-block">{JSON.stringify(mcpResult.data, null, 2)}</pre>
           </div>
@@ -158,7 +158,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
 
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-          <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Activity &amp; Audit Log</h3>
+          <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Audit Trail</h3>
           <input
             className="rt-input"
             style={{ maxWidth: 240 }}
@@ -181,7 +181,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
               <tr key={evt.id}>
                 <td>{evt.created_at}</td>
                 <td><span className="rt-mono-chip">{evt.lot_id}</span></td>
-                <td><span className="rt-mono-chip">{formatAuditAction(evt.action_type)}</span></td>
+                <td style={{ fontWeight: 600, color: '#172b4d' }}>{formatAuditAction(evt.action_type)}</td>
                 <td>{evt.detail}</td>
               </tr>
             ))}
