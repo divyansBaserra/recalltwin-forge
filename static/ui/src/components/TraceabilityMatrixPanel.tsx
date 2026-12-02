@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { invoke } from '@forge/bridge';
 import { BlastRadiusInput } from '../types';
+import { formatStandard } from '../utils/editorialFormat';
 
 interface ScannedIssue {
   key: string;
@@ -51,9 +52,9 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
   return (
     <div style={{ display: 'grid', gap: 14 }}>
       <div className="rt-card">
-        <h3 style={{ margin: '0 0 4px', fontSize: 16 }}>Release Readiness &amp; Lot Traceability Matrix</h3>
+        <h3 style={{ margin: '0 0 4px', fontSize: 16, letterSpacing: '-0.02em' }}>Release Readiness Matrix</h3>
         <p className="rt-subtitle" style={{ marginBottom: 12 }}>
-          Live compliance status across all registered component lots, firmware revisions, assemblies, and Jira release gates.
+          Live compliance status across registered batches, firmware revisions, assemblies, and Jira release gates.
         </p>
         <table className="rt-table">
           <thead>
@@ -71,7 +72,7 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
               const supplier = dataset.suppliers.find((s) => s.id === lot.supplierId);
               const exposedAssemblies = dataset.assemblies.filter((a) => a.lotIds.includes(lot.id));
               const gateLabel =
-                lot.status === 'QUARANTINED' ? 'BLOCKED' : lot.status === 'AT_RISK' ? 'WATCH' : 'GO / CLEARED';
+                lot.status === 'QUARANTINED' ? 'Blocked' : lot.status === 'AT_RISK' ? 'Watch' : 'Cleared';
               return (
                 <tr key={lot.id}>
                   <td>
@@ -84,7 +85,11 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
                     </div>
                   </td>
                   <td>{supplier?.name ?? lot.supplierId}</td>
-                  <td>{exposedAssemblies.length > 0 ? exposedAssemblies.map((a) => a.name).join(', ') : 'None'}</td>
+                  <td>
+                    {exposedAssemblies.length > 0
+                      ? exposedAssemblies.map((a) => `${a.name} (${formatStandard(a.regulatedStandard)})`).join(', ')
+                      : 'None'}
+                  </td>
                   <td>
                     <span className={`rt-badge rt-badge-${lot.status}`}>{gateLabel}</span>
                   </td>

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { invoke } from '@forge/bridge';
 import { AuditEventRow, ComponentLot } from '../types';
+import { formatAuditAction } from '../utils/editorialFormat';
 
 type McpToolKey =
   | 'trace-lot-blast-radius'
@@ -30,6 +31,14 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
   const [mcpResult, setMcpResult] = useState<McpRunResult | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [auditFilter, setAuditFilter] = useState('');
+
+  useEffect(() => {
+    if (toolKey === 'check-lot-clearance') {
+      if (issueKey) setTargetInput(issueKey);
+    } else if (selectedLotId) {
+      setTargetInput(selectedLotId);
+    }
+  }, [selectedLotId, issueKey, toolKey]);
 
   async function executeMcpTool() {
     setRunning(true);
@@ -124,9 +133,9 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
               value={scenario}
               onChange={(e) => setScenario(e.target.value as typeof scenario)}
             >
-              <option value="REROUTE_BACKUP">REROUTE_BACKUP</option>
-              <option value="QUARANTINE_NOW">QUARANTINE_NOW</option>
-              <option value="DELAYED_RECALL">DELAYED_RECALL</option>
+              <option value="REROUTE_BACKUP">Backup Supplier Reroute</option>
+              <option value="QUARANTINE_NOW">Immediate Quarantine Hold</option>
+              <option value="DELAYED_RECALL">Delayed Containment</option>
             </select>
           )}
         </div>
@@ -135,7 +144,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
         {mcpResult && (
           <div style={{ marginTop: 10 }}>
             <div className="rt-banner" style={{ marginBottom: 8 }}>
-              <strong>{mcpResult.success ? 'SUCCESS' : 'REJECTED'}:</strong> {mcpResult.message}
+              <strong>{mcpResult.success ? 'Verified' : 'Rejected'}:</strong> {mcpResult.message}
             </div>
             <pre className="rt-code-block">{JSON.stringify(mcpResult.data, null, 2)}</pre>
           </div>
@@ -144,11 +153,11 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
 
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-          <h3 style={{ margin: 0 }}>Forge SQL Immutable Audit Log</h3>
+          <h3 style={{ margin: 0, letterSpacing: '-0.02em' }}>Immutable Audit Log</h3>
           <input
             className="rt-input"
             style={{ maxWidth: 240 }}
-            placeholder="Filter by lot, action, or detail..."
+            placeholder="Filter by lot, event, or detail..."
             value={auditFilter}
             onChange={(e) => setAuditFilter(e.target.value)}
           />
@@ -158,7 +167,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
             <tr>
               <th>Timestamp</th>
               <th>Lot</th>
-              <th>Action</th>
+              <th>Event</th>
               <th>Detail</th>
             </tr>
           </thead>
@@ -167,7 +176,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
               <tr key={evt.id}>
                 <td>{evt.created_at}</td>
                 <td><span className="rt-mono-chip">{evt.lot_id}</span></td>
-                <td><span className="rt-mono-chip">{evt.action_type}</span></td>
+                <td><span className="rt-mono-chip">{formatAuditAction(evt.action_type)}</span></td>
                 <td>{evt.detail}</td>
               </tr>
             ))}

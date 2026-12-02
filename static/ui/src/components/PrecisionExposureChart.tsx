@@ -40,11 +40,11 @@ export const PrecisionExposureChart: React.FC<Props> = ({
   if (points.length < 2) return null;
 
   const width = 640;
-  const height = 190;
+  const height = 156;
   const padL = 56;
   const padR = 20;
-  const padT = 18;
-  const padB = 28;
+  const padT = 14;
+  const padB = 24;
   const innerW = width - padL - padR;
   const innerH = height - padT - padB;
 

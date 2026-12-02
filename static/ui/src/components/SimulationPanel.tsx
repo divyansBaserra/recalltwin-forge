@@ -1,5 +1,6 @@
 import React from 'react';
 import { PrecisionRecallTelemetry, SimulationDelta } from '../types';
+import { formatDisposition } from '../utils/editorialFormat';
 import { PrecisionExposureChart } from './PrecisionExposureChart';
 
 interface Props {
@@ -40,10 +41,10 @@ export const SimulationPanel: React.FC<Props> = ({
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <h3 style={{ margin: 0 }}>What-If Containment &amp; Supplier Reroute Simulator</h3>
+            <h3 style={{ margin: 0, letterSpacing: '-0.02em' }}>Containment Economics Simulator</h3>
             <p className="rt-subtitle">
-              2-axis SLA compounding, inline SPC containment scope, and NCR disposition modeling for{' '}
-              <span className="rt-mono-chip">{targetLotId}</span> ($0 cloud compute).
+              Two-axis SLA compounding, inline SPC scope, and NCR disposition modeling for{' '}
+              <span className="rt-mono-chip">{targetLotId}</span> · zero cloud compute.
             </p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
@@ -112,7 +113,7 @@ export const SimulationPanel: React.FC<Props> = ({
               </div>
             </div>
             <div className="rt-banner" style={{ marginBottom: 0 }}>
-              <strong>Outcome ({simulation.recommendedDisposition} | {simulation.capacityCoveragePct}% capacity coverage):</strong>{' '}
+              <strong>Outcome ({formatDisposition(simulation.recommendedDisposition)} · {simulation.capacityCoveragePct}% capacity):</strong>{' '}
               {simulation.summary}
             </div>
           </>
@@ -178,7 +179,7 @@ export const SimulationPanel: React.FC<Props> = ({
                       {positive ? '+' : '-'}${Math.abs(row.savingsUsd).toLocaleString()} ({row.exposureReductionPct}%)
                     </td>
                     <td>{row.capacityCoveragePct}%</td>
-                    <td><span className="rt-badge rt-badge-AT_RISK">{row.recommendedDisposition}</span></td>
+                    <td><span className="rt-badge rt-badge-AT_RISK">{formatDisposition(row.recommendedDisposition)}</span></td>
                   </tr>
                 );
               })}
