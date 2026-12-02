@@ -547,7 +547,7 @@ export const App: React.FC = () => {
             <div className="rt-prop-val">{node.label}</div>
           </div>
           <div>
-            <div className="rt-prop-label">State</div>
+            <div className="rt-prop-label">Status</div>
             <div style={{ marginTop: 2 }}>
               <span className={`rt-badge rt-badge-${node.status === 'QUARANTINED' || node.status === 'CLEARED' ? node.status : 'AT_RISK'}`}>
                 {node.status === 'QUARANTINED' || node.status === 'CLEARED' || node.status === 'AT_RISK'
@@ -557,7 +557,7 @@ export const App: React.FC = () => {
             </div>
           </div>
           <div>
-            <div className="rt-prop-label">Telemetry</div>
+            <div className="rt-prop-label">Details</div>
             <div className="rt-prop-val">{nodeTelemetry}</div>
           </div>
         </div>
@@ -570,7 +570,7 @@ export const App: React.FC = () => {
                 setSimulation(null);
               }}
             >
-              Focus Blast Radius
+              Inspect Lot
             </button>
           )}
           {(sup || asm || isLotNode) && (
@@ -581,17 +581,17 @@ export const App: React.FC = () => {
                 setActiveTab('SIMULATOR');
               }}
             >
-              Open in Simulator
+              Cost Simulator
             </button>
           )}
           {isLotNode && (
             <button className="rt-btn" onClick={() => setActiveTab('AUDIT')}>
-              Run MCP Trace
+              Tools &amp; Audit
             </button>
           )}
           {art?.kind === 'JIRA_ISSUE' && (
             <button className="rt-btn" onClick={() => setActiveTab('TWG')}>
-              Route Lead
+              Assign Owner
             </button>
           )}
           {art && isSafeAtlassianPath(art.url) && (
@@ -919,7 +919,7 @@ export const App: React.FC = () => {
         <>
           <div className="rt-summary-strip" aria-label="Lot summary metrics">
             <div className="rt-summary-cell">
-              <div className="rt-kpi-label">Disposition</div>
+              <div className="rt-kpi-label">Batch Status</div>
               <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span className={`rt-badge rt-badge-${currentLot?.status ?? 'AT_RISK'}`}>
                   {formatLotStatus(currentLot?.status ?? 'AT_RISK')}
@@ -928,24 +928,24 @@ export const App: React.FC = () => {
               </div>
             </div>
             <div className="rt-summary-cell">
-              <div className="rt-kpi-label">Risk &amp; Priority</div>
+              <div className="rt-kpi-label">Severity Score</div>
               <div className="rt-kpi-value">{blast.containmentRiskScore} / 100</div>
               <div className="rt-kpi-sub">
                 {formatFdaClass(blast.fdaRecallClass)} · Priority {blast.actionPriority}
               </div>
             </div>
             <div className="rt-summary-cell">
-              <div className="rt-kpi-label">Units Exposed</div>
+              <div className="rt-kpi-label">Units Affected</div>
               <div className="rt-kpi-value">{blast.unitsAtRisk.toLocaleString()}</div>
               <div className="rt-kpi-sub">
-                {blast.affectedAssemblies.length} regulated {blast.affectedAssemblies.length === 1 ? 'assembly' : 'assemblies'}
+                {blast.affectedAssemblies.length} affected {blast.affectedAssemblies.length === 1 ? 'product' : 'products'}
               </div>
             </div>
             <div className="rt-summary-cell">
-              <div className="rt-kpi-label">Est. Liability</div>
+              <div className="rt-kpi-label">Estimated Risk Cost</div>
               <div className="rt-kpi-value">${blast.estimatedRecallCostUsd.toLocaleString()}</div>
               <div className="rt-kpi-sub">
-                ${blast.dailySlaExposureUsd.toLocaleString()}/day SLA impact
+                ${blast.dailySlaExposureUsd.toLocaleString()}/day downtime SLA
               </div>
             </div>
           </div>
@@ -959,11 +959,11 @@ export const App: React.FC = () => {
                 className={`rt-tab ${activeTab === tab ? 'rt-tab-active' : ''}`}
                 onClick={() => setActiveTab(tab)}
               >
-                {tab === 'GRAPH' && 'Blast-Radius Map'}
-                {tab === 'MATRIX' && 'Traceability Matrix'}
-                {tab === 'SIMULATOR' && 'Containment Simulator'}
-                {tab === 'TWG' && 'Teamwork Graph'}
-                {tab === 'AUDIT' && 'MCP & Audit Log'}
+                {tab === 'GRAPH' && 'Impact Map'}
+                {tab === 'MATRIX' && 'Lot Matrix'}
+                {tab === 'SIMULATOR' && 'Cost Simulator'}
+                {tab === 'TWG' && 'Team Workload'}
+                {tab === 'AUDIT' && 'Tools & Audit'}
               </button>
             ))}
           </div>
@@ -1043,8 +1043,8 @@ export const App: React.FC = () => {
                   <input
                     className="rt-input"
                     style={{ maxWidth: 340 }}
-                    placeholder="Containment / QA disposition reason (optional)"
-                    aria-label="Containment or QA disposition reason"
+                    placeholder="Reason for status change (optional)"
+                    aria-label="Reason for status change"
                     maxLength={200}
                     value={actionReason}
                     onChange={(e) => setActionReason(e.target.value)}
@@ -1236,6 +1236,7 @@ export const App: React.FC = () => {
           {activeTab === 'SIMULATOR' && (
             <SimulationPanel
               targetLotId={selectedLotId}
+              targetLotCode={currentLot?.lotCode ?? selectedLotId}
               delayDays={delayDays}
               onDelayDaysChange={(days) => {
                 setDelayDays(days);

@@ -12,8 +12,8 @@ Act as **RecallTwin CAPA Agent**, an engineering quality and recall containment 
 Present a concise engineering summary anchored directly to observed tool output:
 
 ### Example Response
-- **Lot:** `LOT-2026-402B` (`QUARANTINED`) | **AIAG-VDA AP:** `HIGH` | **FDA Class:** `CLASS_I`
-- **Blast Radius:** `1,490` units at risk across `CardioPulse ICU Monitor Gen4` (`$347,500` estimated exposure, Risk Score `100/100`)
-- **Best Mitigation:** `REROUTE_BACKUP` to `Nordic Precision AB` reduces exposure by `76%` (`-$539,144`)
-- **Recommended SME:** `Alex Rivera` (`0` active Jira issues, Suitability `94/100`)
-- **Next Gate:** Confirm if I should publish the 8D CAPA Dossier to Confluence (`publish-capa-dossier`).
+- **Lot:** `LOT-2026-402B` (`QUARANTINED`) | **Priority:** `HIGH` | **Classification:** `FDA Class I`
+- **Impact:** `420` Differential Pressure Sensors across `CardioPulse ICU Monitor Gen4` (`$116,400` estimated risk cost, Score `61/100`)
+- **Best Recovery:** `Switch to Backup Supplier` (`Nordic Circuit AB`, `1,200` units/wk capacity) saves `76%` vs delayed recall
+- **Recommended Owner:** `Priya Nair` (`2` open Jira issues, Match Score `96/100`)
+- **Next Step:** Confirm if I should publish the investigation report to Confluence (`publish-capa-dossier`).

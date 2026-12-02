@@ -91,9 +91,9 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Rovo Agent &amp; MCP Console</h3>
+            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Automation, MCP &amp; Audit Tools</h3>
             <p className="rt-subtitle">
-              Runs natively on Atlassian (Forge SQL + <code>recalltwin-mcp</code> · 4 tools · zero external egress).
+              Runs natively inside Atlassian Forge via <code>recalltwin-mcp</code> (4 tools · zero external calls).
             </p>
           </div>
           <div className="rt-actions">
@@ -101,7 +101,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
               {copiedPrompt === 'COPIED' ? 'Copied Rovo Prompt' : copiedPrompt === 'FAILED' ? 'Clipboard Blocked' : 'Copy Rovo Prompt'}
             </button>
             <button className="rt-btn rt-btn-primary" disabled={running} onClick={() => void executeMcpTool()}>
-              {running ? 'Running MCP Tool...' : 'Execute MCP Tool'}
+              {running ? 'Running Tool...' : 'Run Tool'}
             </button>
           </div>
         </div>
@@ -158,7 +158,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
 
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-          <h3 style={{ margin: 0, letterSpacing: '-0.02em' }}>Immutable Audit Log</h3>
+          <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Activity &amp; Audit Log</h3>
           <input
             className="rt-input"
             style={{ maxWidth: 240 }}

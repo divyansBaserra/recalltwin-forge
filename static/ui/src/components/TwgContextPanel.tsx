@@ -31,27 +31,27 @@ export const TwgContextPanel: React.FC<Props> = ({
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <div>
-            <h3 style={{ margin: 0 }}>Teamwork Graph Context &amp; Connector Sync</h3>
+            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Atlassian Teamwork Graph Sync</h3>
             <p className="rt-subtitle">
-              Context Source: <strong>{twg.source}</strong> | Goals Linked: {twg.userGoalsCount} | Active Work Items: {twg.assignedWorkItemsCount}
+              Source: <strong>{twg.source === 'TEAMWORK_GRAPH' ? 'Teamwork Graph' : 'Jira Project Directory'}</strong> · {twg.userGoalsCount} linked goals · {twg.assignedWorkItemsCount} active work items
             </p>
           </div>
           <button className="rt-btn rt-btn-primary" disabled={busy} onClick={onSyncConnector}>
             Sync Lots to Teamwork Graph
           </button>
         </div>
-        <div style={{ marginTop: 10, fontSize: 13 }}>
-          <strong>Connector State:</strong>{' '}
+        <div style={{ marginTop: 10, fontSize: 12.5, color: '#44546f' }}>
+          <strong>Connector Status:</strong>{' '}
           <span className={`rt-badge ${twg.connectorConnected ? 'rt-badge-CLEARED' : 'rt-badge-AT_RISK'}`}>
-            {twg.connectorConnected ? 'CONNECTED' : 'AWAITING ADMIN CONNECT'}
+            {twg.connectorConnected ? 'Connected' : 'Pending Setup'}
           </span>
           {twg.lastSyncSummary && (
-            <span style={{ marginLeft: 10, color: '#44546f' }}>{twg.lastSyncSummary}</span>
+            <span style={{ marginLeft: 10 }}>{twg.lastSyncSummary}</span>
           )}
         </div>
         {twg.diagnosticNote && (
-          <div style={{ marginTop: 8, fontSize: 12, color: '#44546f' }}>
-            Diagnostic: {twg.diagnosticNote}
+          <div style={{ marginTop: 8, fontSize: 12, color: '#626f86' }}>
+            Note: {twg.diagnosticNote}
           </div>
         )}
       </div>
@@ -59,13 +59,13 @@ export const TwgContextPanel: React.FC<Props> = ({
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
           <div>
-            <h3 style={{ margin: 0 }}>Workload-Aware SME Containment Routing</h3>
-            <p className="rt-subtitle">Assign a low-load engineer directly to the active Jira CAPA ticket.</p>
+            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Assign an Available Engineer</h3>
+            <p className="rt-subtitle">Ranked by active Jira workload and domain expertise.</p>
           </div>
           {linkedIssues.length > 0 && (
             <select
               className="rt-select"
-              aria-label="Target Jira CAPA Issue"
+              aria-label="Target Jira Issue"
               value={activeKey}
               onChange={(e) => setTargetIssueKey(e.target.value)}
             >
@@ -88,9 +88,9 @@ export const TwgContextPanel: React.FC<Props> = ({
               <tr>
                 <th>Engineer</th>
                 <th>Team</th>
-                <th>Active Load</th>
-                <th>Suitability</th>
-                <th>Jira Assignment</th>
+                <th>Open Issues</th>
+                <th>Match Score</th>
+                <th>Assignment</th>
               </tr>
             </thead>
             <tbody>

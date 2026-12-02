@@ -1,12 +1,12 @@
 const ACTION_LABELS: Record<string, string> = {
   IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Quarantine Lot & Start Investigation',
-  ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Engineering Hold & Supplier Review',
-  MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor & Track in Confluence',
+  ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Place Hold & Review Supplier',
+  MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor & Document in Confluence',
 };
 
 const DISPOSITION_LABELS: Record<string, string> = {
-  RETURN_TO_VENDOR_SCAR: 'Return to Supplier (SCAR)',
-  HOLD_PENDING_MRB: 'Hold Pending Quality Review',
+  RETURN_TO_VENDOR_SCAR: 'Switch to Backup Supplier',
+  HOLD_PENDING_MRB: 'Hold for Quality Review',
   REWORK: 'Authorized Rework',
   SCRAP: 'Quarantine & Scrap',
 };

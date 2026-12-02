@@ -5,6 +5,7 @@ import { PrecisionExposureChart } from './PrecisionExposureChart';
 
 interface Props {
   targetLotId: string;
+  targetLotCode?: string;
   delayDays: number;
   onDelayDaysChange: (days: number) => void;
   scopePct: number;
@@ -17,13 +18,14 @@ interface Props {
 }
 
 const SCENARIO_LABELS: Record<SimulationDelta['scenario'], string> = {
-  REROUTE_BACKUP: 'Backup Supplier Reroute',
-  QUARANTINE_NOW: 'Immediate Quarantine Hold',
-  DELAYED_RECALL: 'Delayed Containment Window',
+  REROUTE_BACKUP: 'Switch to Backup Supplier',
+  QUARANTINE_NOW: 'Quarantine Batch Now',
+  DELAYED_RECALL: 'Delay Action',
 };
 
 export const SimulationPanel: React.FC<Props> = ({
   targetLotId,
+  targetLotCode,
   delayDays,
   onDelayDaysChange,
   scopePct,
@@ -43,7 +45,7 @@ export const SimulationPanel: React.FC<Props> = ({
           <div>
             <h3 style={{ margin: 0, letterSpacing: '-0.015em', color: '#172b4d' }}>Recovery Cost Simulator</h3>
             <p className="rt-subtitle">
-              Compare response delay and batch coverage for <span className="rt-mono-chip">{targetLotId}</span> · runs locally in your browser.
+              Compare response delay and batch coverage for <span className="rt-mono-chip">{targetLotCode ?? targetLotId}</span> · runs locally in your browser.
             </p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
@@ -153,7 +155,7 @@ export const SimulationPanel: React.FC<Props> = ({
                       : 'linear-gradient(90deg, #ff9500, #ff3b30)';
                 const isOptimal = row.scenario === 'REROUTE_BACKUP' && positive;
                 const label =
-                  row.scenario === 'DELAYED_RECALL' ? `${delayDays}-Day Delayed Containment` : SCENARIO_LABELS[row.scenario];
+                  row.scenario === 'DELAYED_RECALL' ? `Delay Action (${delayDays} Days)` : SCENARIO_LABELS[row.scenario];
                 return (
                   <tr key={row.scenario}>
                     <td>

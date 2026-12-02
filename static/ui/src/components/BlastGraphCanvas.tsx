@@ -51,22 +51,22 @@ function formatNodeMeta(val: string): string {
 
 function statusStroke(status: string): string {
   if (status === 'QUARANTINED') {
-    return '#ff3b30';
+    return '#c9372c';
   }
   if (status === 'AT_RISK') {
-    return '#ff9500';
+    return '#cf9f02';
   }
   if (status === 'CLEARED' || status === 'APPROVED') {
-    return '#248a3d';
+    return '#1f845a';
   }
-  return '#007aff';
+  return '#0c66e4';
 }
 
 function hopHeading(hop: number): string {
-  if (hop === 0) return 'Hop 0 · Origin Lot';
-  if (hop === 1) return 'Hop 1 · Direct Impact';
-  if (hop === 2) return 'Hop 2 · Assemblies & SOPs';
-  return `Hop ${hop} · Governance`;
+  if (hop === 0) return 'Origin Lot';
+  if (hop === 1) return 'Direct Impact';
+  if (hop === 2) return 'SOPs & Goals';
+  return `Level ${hop} · Governance`;
 }
 
 export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId, onSelectNode }) => {

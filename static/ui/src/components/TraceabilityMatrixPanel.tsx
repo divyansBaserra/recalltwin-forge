@@ -52,9 +52,9 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
   return (
     <div style={{ display: 'grid', gap: 14 }}>
       <div className="rt-card">
-        <h3 style={{ margin: '0 0 4px', fontSize: 16, letterSpacing: '-0.02em' }}>Release Readiness Matrix</h3>
+        <h3 style={{ margin: '0 0 4px', fontSize: 15, letterSpacing: '-0.015em', color: '#172b4d' }}>Lot Traceability Matrix</h3>
         <p className="rt-subtitle" style={{ marginBottom: 12 }}>
-          Live compliance status across registered batches, firmware revisions, assemblies, and Jira release gates.
+          Hold status, supplier mapping, and impacted products for every registered component batch.
         </p>
         <table className="rt-table">
           <thead>
@@ -108,10 +108,10 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: 16 }}>Live Jira Project Scanner ({projectKey ?? 'Current Project'})</h3>
+            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Link Existing Jira Issues ({projectKey ?? 'Current Project'})</h3>
             <p className="rt-subtitle">
-              Discover existing Jira issues referencing lot codes or part numbers and link them to{' '}
-              <span className="rt-mono-chip">{selectedLotCode}</span> in 1 click.
+              Scan this project for issues mentioning lot codes or part numbers and link them to{' '}
+              <span className="rt-mono-chip">{selectedLotCode}</span>.
             </p>
           </div>
           <button
@@ -138,8 +138,8 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
                     <th>Summary</th>
                     <th>Status</th>
                     <th>Assignee</th>
-                    <th>Auto-Match</th>
-                    <th>Link Lot</th>
+                    <th>Match</th>
+                    <th>Action</th>
                   </tr>
                 </thead>
                 <tbody>
