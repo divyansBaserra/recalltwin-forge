@@ -36,8 +36,8 @@ function interpolateMetric(
 }
 
 function computeNiceAxis(rawMax: number): { axisMax: number; ticks: number[] } {
-  const safeMax = Math.max(10_000, rawMax * 1.08);
-  const roughStep = safeMax / 3;
+  const safeMax = Math.max(10_000, rawMax * 1.1);
+  const roughStep = safeMax / 4;
   const magnitude = Math.pow(10, Math.floor(Math.log10(roughStep)));
   const norm = roughStep / magnitude;
   const niceFactor = norm <= 1.2 ? 1 : norm <= 2.5 ? 2 : norm <= 5 ? 5 : 10;
@@ -52,7 +52,7 @@ function computeNiceAxis(rawMax: number): { axisMax: number; ticks: number[] } {
 }
 
 /**
- * Fritsch-Carlson monotone cubic Hermite spline so curves never kink or overshoot.
+ * Fritsch-Carlson monotone cubic spline for smooth non-overshooting curves.
  */
 function toMonotonePath(coords: Coord[]): string {
   if (coords.length === 0) return '';
@@ -63,13 +63,11 @@ function toMonotonePath(coords: Coord[]): string {
 
   const n = coords.length;
   const dx: number[] = [];
-  const dy: number[] = [];
   const secants: number[] = [];
   for (let i = 0; i < n - 1; i += 1) {
     const deltaX = Math.max(0.001, coords[i + 1].x - coords[i].x);
     const deltaY = coords[i + 1].y - coords[i].y;
     dx.push(deltaX);
-    dy.push(deltaY);
     secants.push(deltaY / deltaX);
   }
 
@@ -77,11 +75,7 @@ function toMonotonePath(coords: Coord[]): string {
   tangents[0] = secants[0];
   tangents[n - 1] = secants[n - 2];
   for (let i = 1; i < n - 1; i += 1) {
-    if (secants[i - 1] * secants[i] <= 0) {
-      tangents[i] = 0;
-    } else {
-      tangents[i] = (secants[i - 1] + secants[i]) / 2;
-    }
+    tangents[i] = secants[i - 1] * secants[i] <= 0 ? 0 : (secants[i - 1] + secants[i]) / 2;
   }
 
   for (let i = 0; i < n - 1; i += 1) {
@@ -114,7 +108,8 @@ function toMonotonePath(coords: Coord[]): string {
   return parts.join(' ');
 }
 
-function formatCompactUsd(usd: number): string {
+function formatAxisUsd(usd: number): string {
+  if (usd === 0) return '$0';
   if (usd >= 1_000_000) return `$${(usd / 1_000_000).toFixed(1)}M`;
   if (usd >= 1_000) return `$${Math.round(usd / 1_000)}k`;
   return `$${usd}`;
@@ -131,12 +126,12 @@ export const PrecisionExposureChart: React.FC<Props> = ({
   if (points.length < 2) return null;
 
   const activeDay = hoverDay ?? delayDays;
-  const width = 720;
-  const height = 224;
-  const padL = 52;
-  const padR = 20;
-  const padT = 18;
-  const padB = 30;
+  const width = 760;
+  const height = 248;
+  const padL = 54;
+  const padR = 18;
+  const padT = 14;
+  const padB = 34;
   const innerW = width - padL - padR;
   const innerH = height - padT - padB;
   const baseY = padT + innerH;
@@ -153,8 +148,6 @@ export const PrecisionExposureChart: React.FC<Props> = ({
   const delayedPath = toMonotonePath(delayedCoords);
   const quarantinePath = toMonotonePath(quarantineCoords);
   const reroutePath = toMonotonePath(rerouteCoords);
-
-  const delayedArea = `${delayedPath} L ${delayedCoords[delayedCoords.length - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${delayedCoords[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`;
   const rerouteArea = `${reroutePath} L ${rerouteCoords[rerouteCoords.length - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${rerouteCoords[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`;
 
   const cursorX = xForDay(activeDay);
@@ -171,8 +164,10 @@ export const PrecisionExposureChart: React.FC<Props> = ({
   const wipPct = Math.round((wipAtDay / compTotal) * 100);
   const fieldPct = Math.max(0, 100 - scrapPct - wipPct);
 
-  const pillWidth = 178;
-  const pillX = cursorX + pillWidth + 18 > width - padR ? cursorX - pillWidth - 10 : cursorX + 10;
+  const tipW = 166;
+  const tipH = 74;
+  const tipX = cursorX + tipW + 16 > width - padR ? cursorX - tipW - 10 : cursorX + 10;
+  const tipY = padT + 6;
 
   function handlePointerMove(evt: React.MouseEvent<SVGSVGElement>) {
     const rect = evt.currentTarget.getBoundingClientRect();
@@ -183,24 +178,26 @@ export const PrecisionExposureChart: React.FC<Props> = ({
   }
 
   return (
-    <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(9, 30, 66, 0.08)' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
+    <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid rgba(9, 30, 66, 0.08)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
         <div>
-          <div style={{ fontSize: 14, fontWeight: 700, color: '#172b4d', letterSpacing: '-0.015em' }}>
+          <div style={{ fontSize: 13.5, fontWeight: 700, color: '#172b4d', letterSpacing: '-0.01em' }}>
             Projected Cost Over Time (0–30 Days)
           </div>
           <div style={{ fontSize: 12, color: '#44546f', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
-            Day {activeDay} ({scopePct}% scope): Delay{' '}
-            <strong style={{ color: '#c9372c' }}>{formatCompactUsd(delayedAtDay)}</strong> · Hold{' '}
-            <strong style={{ color: '#0052cc' }}>{formatCompactUsd(quarantineAtDay)}</strong> · Backup{' '}
-            <strong style={{ color: '#1f845a' }}>{formatCompactUsd(rerouteAtDay)}</strong> · Break-even: Day {breakevenDelayDay}
+            Scope {scopePct}% · Break-even Day {breakevenDelayDay} · Net savings at Day {activeDay}:{' '}
+            <strong style={{ color: '#172b4d' }}>${netSavedAtDay.toLocaleString()}</strong>
           </div>
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 11.5 }}>
-          <span className="rt-mono-chip">Single-Supplier Risk: {fmea.spofRiskPct}%</span>
-          <span className="rt-mono-chip">Stock Buffer: {fmea.bufferHours} hrs</span>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 11.5, color: '#44546f', fontVariantNumeric: 'tabular-nums' }}>
+          <span>Single-Supplier Risk <strong style={{ color: '#172b4d' }}>{fmea.spofRiskPct}%</strong></span>
+          <span>·</span>
+          <span>Stock Buffer <strong style={{ color: '#172b4d' }}>{fmea.bufferHours}h</strong></span>
           {fmea.capacityShortfallUnits > 0 && (
-            <span className="rt-badge rt-badge-AT_RISK">Backup Shortfall: {fmea.capacityShortfallUnits} units/wk</span>
+            <>
+              <span>·</span>
+              <span style={{ color: '#ae2a19', fontWeight: 600 }}>Backup Shortfall {fmea.capacityShortfallUnits}/wk</span>
+            </>
           )}
         </div>
       </div>
@@ -215,23 +212,17 @@ export const PrecisionExposureChart: React.FC<Props> = ({
           width: '100%',
           height: 'auto',
           display: 'block',
-          background: '#ffffff',
-          borderRadius: 10,
-          border: '1px solid rgba(9, 30, 66, 0.08)',
           cursor: 'crosshair',
         }}
       >
         <defs>
-          <linearGradient id="rtDelayedFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#e34935" stopOpacity="0.12" />
-            <stop offset="100%" stopColor="#e34935" stopOpacity="0.00" />
-          </linearGradient>
-          <linearGradient id="rtRerouteFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#1f845a" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="#1f845a" stopOpacity="0.01" />
+          <linearGradient id="rtBackupArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#1f845a" stopOpacity="0.09" />
+            <stop offset="100%" stopColor="#1f845a" stopOpacity="0.00" />
           </linearGradient>
         </defs>
 
+        {/* Horizontal Gridlines & Y-Axis Ticks */}
         {ticks.map((tickVal) => {
           const y = yForUsd(tickVal);
           return (
@@ -241,7 +232,8 @@ export const PrecisionExposureChart: React.FC<Props> = ({
                 y1={y}
                 x2={width - padR}
                 y2={y}
-                stroke={tickVal === 0 ? 'rgba(9,30,66,0.12)' : 'rgba(9,30,66,0.06)'}
+                stroke={tickVal === 0 ? 'rgba(9, 30, 66, 0.18)' : 'rgba(9, 30, 66, 0.065)'}
+                strokeWidth="1"
               />
               <text
                 x={padL - 8}
@@ -251,95 +243,119 @@ export const PrecisionExposureChart: React.FC<Props> = ({
                 fill="#626f86"
                 style={{ fontVariantNumeric: 'tabular-nums' }}
               >
-                {formatCompactUsd(tickVal)}
+                {formatAxisUsd(tickVal)}
               </text>
             </g>
           );
         })}
 
+        {/* Left Y-Axis Spine */}
+        <line x1={padL} y1={padT} x2={padL} y2={baseY} stroke="rgba(9, 30, 66, 0.14)" strokeWidth="1" />
+
+        {/* X-Axis Horizon Ticks */}
+        {points.map((p) => {
+          const x = xForDay(p.day);
+          const isFocused = p.day === activeDay;
+          return (
+            <g key={p.day}>
+              <line x1={x} y1={baseY} x2={x} y2={baseY + 4} stroke="rgba(9, 30, 66, 0.22)" strokeWidth="1" />
+              <text
+                x={x}
+                y={height - 10}
+                textAnchor="middle"
+                fontSize="10.5"
+                fontWeight={isFocused ? '700' : '400'}
+                fill={isFocused ? '#172b4d' : '#626f86'}
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+              >
+                D{p.day}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Backup Savings Area + Series Curves */}
+        <path d={rerouteArea} fill="url(#rtBackupArea)" />
+        <path d={delayedPath} fill="none" stroke="#c9372c" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+        <path d={quarantinePath} fill="none" stroke="#0c66e4" strokeWidth="1.5" strokeDasharray="4 3" strokeLinecap="round" />
+        <path d={reroutePath} fill="none" stroke="#1f845a" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+
+        {/* Plotted Sample Markers */}
         {points.map((p) => (
-          <text
-            key={p.day}
-            x={xForDay(p.day)}
-            y={height - 10}
-            textAnchor="middle"
-            fontSize="10.5"
-            fontWeight={p.day === activeDay ? '700' : '500'}
-            fill={p.day === activeDay ? '#172b4d' : '#626f86'}
-            style={{ fontVariantNumeric: 'tabular-nums' }}
-          >
-            D{p.day}
-          </text>
+          <g key={`pts-${p.day}`}>
+            <circle cx={xForDay(p.day)} cy={yForUsd(p.delayedUsd)} r="2.2" fill="#c9372c" />
+            <circle cx={xForDay(p.day)} cy={yForUsd(p.quarantineUsd)} r="2" fill="#0c66e4" />
+            <circle cx={xForDay(p.day)} cy={yForUsd(p.rerouteUsd)} r="2.2" fill="#1f845a" />
+          </g>
         ))}
 
-        <path d={delayedArea} fill="url(#rtDelayedFill)" />
-        <path d={rerouteArea} fill="url(#rtRerouteFill)" />
+        {/* Vertical Crosshair Scrubber */}
+        <line x1={cursorX} y1={padT} x2={cursorX} y2={baseY} stroke="rgba(9, 30, 66, 0.24)" strokeWidth="1" />
+        <circle cx={cursorX} cy={yForUsd(delayedAtDay)} r="3.6" fill="#c9372c" stroke="#ffffff" strokeWidth="1.5" />
+        <circle cx={cursorX} cy={yForUsd(quarantineAtDay)} r="3.4" fill="#0c66e4" stroke="#ffffff" strokeWidth="1.5" />
+        <circle cx={cursorX} cy={yForUsd(rerouteAtDay)} r="3.6" fill="#1f845a" stroke="#ffffff" strokeWidth="1.5" />
 
-        <path d={delayedPath} fill="none" stroke="#e34935" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
-        <path d={quarantinePath} fill="none" stroke="#0c66e4" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-        <path d={reroutePath} fill="none" stroke="#1f845a" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-
-        <line x1={cursorX} y1={padT} x2={cursorX} y2={baseY} stroke="rgba(23, 43, 77, 0.22)" strokeWidth="1" />
-
-        <circle cx={cursorX} cy={yForUsd(delayedAtDay)} r="4.2" fill="#ffffff" stroke="#e34935" strokeWidth="2.4" />
-        <circle cx={cursorX} cy={yForUsd(quarantineAtDay)} r="3.8" fill="#ffffff" stroke="#0c66e4" strokeWidth="2.2" />
-        <circle cx={cursorX} cy={yForUsd(rerouteAtDay)} r="4.2" fill="#ffffff" stroke="#1f845a" strokeWidth="2.4" />
-
-        <g transform={`translate(${pillX.toFixed(1)}, ${(padT + 4).toFixed(1)})`}>
-          <rect
-            width={pillWidth}
-            height="24"
-            rx="12"
-            fill="#172b4d"
-            fillOpacity="0.92"
-          />
-          <text
-            x={pillWidth / 2}
-            y="15.5"
-            textAnchor="middle"
-            fontSize="10.5"
-            fontWeight="600"
-            fill="#ffffff"
-            style={{ fontVariantNumeric: 'tabular-nums' }}
-          >
-            Day {activeDay} · Save {formatCompactUsd(netSavedAtDay)}
-          </text>
-        </g>
+        {/* Clean Architectural White Paper Tooltip on Hover Only */}
+        {hoverDay !== null && (
+          <g transform={`translate(${tipX.toFixed(1)}, ${tipY.toFixed(1)})`}>
+            <rect
+              width={tipW}
+              height={tipH}
+              rx="6"
+              fill="#ffffff"
+              stroke="rgba(9, 30, 66, 0.16)"
+              strokeWidth="1"
+            />
+            <text x="10" y="16" fontSize="10.5" fontWeight="700" fill="#172b4d">
+              Day {activeDay} Exposure
+            </text>
+            <text x="10" y="33" fontSize="10.5" fill="#44546f" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              Delayed Action: ${delayedAtDay.toLocaleString()}
+            </text>
+            <text x="10" y="48" fontSize="10.5" fill="#44546f" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              Immediate Hold: ${quarantineAtDay.toLocaleString()}
+            </text>
+            <text x="10" y="63" fontSize="10.5" fontWeight="600" fill="#1f845a" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              Backup Supplier: ${rerouteAtDay.toLocaleString()}
+            </text>
+          </g>
+        )}
       </svg>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginTop: 10 }}>
-        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12, color: '#44546f' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center' }}>
-            <span className="rt-dot" style={{ background: '#e34935' }} />Delayed Action
-          </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center' }}>
-            <span className="rt-dot" style={{ background: '#0c66e4' }} />Immediate Hold
-          </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center' }}>
-            <span className="rt-dot" style={{ background: '#1f845a' }} />Backup Supplier
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 11.5, color: '#626f86', fontVariantNumeric: 'tabular-nums' }}>
-          <span>Day {activeDay} cost mix:</span>
-          <span>Scrap {scrapPct}%</span>
-          <span>Line Hold {wipPct}%</span>
-          <span>Field Recall {fieldPct}%</span>
-        </div>
-      </div>
-
+      {/* Series Legend + Clean Engineering Readout Strip */}
       <div
-        aria-hidden="true"
         style={{
           display: 'flex',
-          gap: 3,
-          height: 5,
-          marginTop: 7,
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 12,
+          marginTop: 8,
+          paddingTop: 10,
+          borderTop: '1px solid rgba(9, 30, 66, 0.06)',
+          fontSize: 12,
+          color: '#44546f',
+          fontVariantNumeric: 'tabular-nums',
         }}
       >
-        <div style={{ width: `${scrapPct}%`, borderRadius: 999, background: '#579dff' }} title={`Scrap ${scrapPct}%`} />
-        <div style={{ width: `${wipPct}%`, borderRadius: 999, background: '#f5cd47' }} title={`Line Hold ${wipPct}%`} />
-        <div style={{ width: `${fieldPct}%`, borderRadius: 999, background: '#f87168' }} title={`Field Recall ${fieldPct}%`} />
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ width: 12, height: 2, background: '#c9372c', display: 'inline-block' }} />
+            Delayed Action (${delayedAtDay.toLocaleString()})
+          </span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ width: 12, height: 0, borderTop: '2px dashed #0c66e4', display: 'inline-block' }} />
+            Immediate Hold (${quarantineAtDay.toLocaleString()})
+          </span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ width: 12, height: 2, background: '#1f845a', display: 'inline-block' }} />
+            Backup Supplier (${rerouteAtDay.toLocaleString()})
+          </span>
+        </div>
+
+        <div style={{ fontSize: 11.5, color: '#626f86' }}>
+          Day {activeDay} mix: Scrap ${scrapAtDay.toLocaleString()} ({scrapPct}%) · Line Hold ${wipAtDay.toLocaleString()} ({wipPct}%) · Field ${fieldAtDay.toLocaleString()} ({fieldPct}%)
+        </div>
       </div>
     </div>
   );
