@@ -240,11 +240,11 @@ export async function publishConfluenceDossier(
   fallbackMarkdown: string;
 }> {
   const fallbackMarkdown = [
-    `# 8D CAPA Containment Dossier: ${lot.lotCode}`,
-    `- Regulatory Basis: FDA 21 CFR 820.100 (${blast.fdaRecallClass}) | AIAG-VDA AP: ${blast.actionPriority} | Ripple Index: ${blast.rippleIndex}`,
-    `- D2 Problem: ${lot.partNumber} (${lot.partName}) | Status: ${lot.status}`,
-    `- D3 Containment: ${blast.recommendedAction} | Risk Score: ${blast.containmentRiskScore}/100`,
-    `- Units at Risk: ${blast.unitsAtRisk} | Daily SLA Exposure: $${blast.dailySlaExposureUsd}`,
+    `# 8D CAPA Containment Report: ${lot.lotCode}`,
+    `- Regulatory Basis: FDA 21 CFR 820.100 (${formatConfluenceEnum(blast.fdaRecallClass)}) | AIAG-VDA AP: ${blast.actionPriority} | Exposure Index: ${blast.rippleIndex}`,
+    `- D2 Problem: ${lot.partNumber} (${lot.partName}) | Disposition: ${formatConfluenceEnum(lot.status)}`,
+    `- D3 Containment: ${formatConfluenceEnum(blast.recommendedAction)} | Severity Score: ${blast.containmentRiskScore}/100`,
+    `- Units at Risk: ${blast.unitsAtRisk} | Daily Downtime SLA: $${blast.dailySlaExposureUsd}`,
     ...(telemetry
       ? [
           `- AIAG-VDA FMEA: RPN ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore}/O${telemetry.fmea.occurrenceScore}/D${telemetry.fmea.detectionScore}) | Single-Supplier Risk ${telemetry.fmea.spofRiskPct}% | Buffer ${telemetry.fmea.bufferHours}h | Readiness ${telemetry.readinessPct}%`,

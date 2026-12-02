@@ -389,3 +389,18 @@ export async function upsertEdge(e: LotEdge): Promise<void> {
       .execute(),
   );
 }
+
+export async function clearWorkspaceRecords(): Promise<void> {
+  const tables = [
+    'rt_audit_events',
+    'rt_linked_artifacts',
+    'rt_lot_edges',
+    'rt_assemblies',
+    'rt_component_lots',
+    'rt_suppliers',
+  ] as const;
+
+  for (const table of tables) {
+    await withSchemaRetry(() => sql.prepare(`DELETE FROM ${table}`).execute());
+  }
+}

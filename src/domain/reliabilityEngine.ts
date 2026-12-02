@@ -175,7 +175,7 @@ export function correlateSiblingContamination(
     }
     if (sameSupplier) {
       prob += 22;
-      signals.push('Same Foundry');
+      signals.push('Same Supplier');
     }
     if (sharedAsm) {
       prob += 14;

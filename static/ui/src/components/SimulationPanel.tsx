@@ -66,7 +66,7 @@ export const SimulationPanel: React.FC<Props> = ({
             </div>
             <div style={{ minWidth: 210, background: '#f7f8f9', border: '1px solid rgba(9, 30, 66, 0.08)', padding: '9px 13px', borderRadius: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 600 }}>
-                <span>Containment Scope</span>
+                <span>Batch Coverage</span>
                 <span className="rt-mono-chip">{scopePct}% batch</span>
               </div>
               <input

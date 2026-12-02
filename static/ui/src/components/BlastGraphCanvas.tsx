@@ -65,9 +65,9 @@ function statusStroke(status: string): string {
 }
 
 function hopHeading(hop: number): string {
-  if (hop === 0) return 'Origin Lot';
-  if (hop === 1) return 'Direct Impact';
-  if (hop === 2) return 'SOPs & Goals';
+  if (hop === 0) return 'Level 0 · Source Lot';
+  if (hop === 1) return 'Level 1 · Affected Products';
+  if (hop === 2) return 'Level 2 · SOPs & Goals';
   return `Level ${hop} · Governance`;
 }
 
@@ -187,7 +187,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
 
   return (
     <div className="rt-canvas-wrap">
-      <svg width={svgWidth} height={svgHeight} role="img" aria-label="Blast Radius Dependency Graph">
+      <svg width={svgWidth} height={svgHeight} role="img" aria-label="Component Lot Traceability Graph">
         <defs>
           <filter id="rt-node-shadow" x="-6%" y="-10%" width="112%" height="128%">
             <feDropShadow dx="0" dy="1.5" stdDeviation="2.5" floodColor="#000000" floodOpacity="0.06" />

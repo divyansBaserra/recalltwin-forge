@@ -78,8 +78,8 @@ export async function traceLotBlastRadiusAction(payload: ActionPayload): Promise
     return {
       success: true,
       message: telemetry
-        ? `Blast radius for ${targetText}: risk ${blast.containmentRiskScore}/100, AIAG-VDA RPN ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore}/O${telemetry.fmea.occurrenceScore}/D${telemetry.fmea.detectionScore}), buffer ${telemetry.fmea.bufferHours}h, ${blast.unitsAtRisk} units across ${blast.affectedAssemblies.length} assemblies.`
-        : `Blast radius for ${targetText}: risk score ${blast.containmentRiskScore}/100, ${blast.unitsAtRisk} units at risk across ${blast.affectedAssemblies.length} assemblies.`,
+        ? `Where-used impact for ${targetText}: severity ${blast.containmentRiskScore}/100, AIAG-VDA RPN ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore}/O${telemetry.fmea.occurrenceScore}/D${telemetry.fmea.detectionScore}), supply buffer ${telemetry.fmea.bufferHours}h, ${blast.unitsAtRisk} units across ${blast.affectedAssemblies.length} assemblies.`
+        : `Where-used impact for ${targetText}: severity ${blast.containmentRiskScore}/100, ${blast.unitsAtRisk} units affected across ${blast.affectedAssemblies.length} assemblies.`,
       data: telemetry ? { ...blast, telemetry } : blast,
     };
   } catch (err) {
@@ -268,8 +268,8 @@ export async function publishCapaDossierAction(payload: ActionPayload): Promise<
     return {
       success: true,
       message: result.published
-        ? `Published Confluence 8D CAPA Dossier: ${result.page?.title}`
-        : `Confluence publish unavailable${result.errorReason ? ` (${result.errorReason})` : ''}; generated structured 8D CAPA markdown dossier.`,
+        ? `Published Confluence 8D CAPA Report: ${result.page?.title}`
+        : `Confluence publish unavailable${result.errorReason ? ` (${result.errorReason})` : ''}; generated structured 8D CAPA markdown report.`,
       data: result,
     };
   } catch (err) {

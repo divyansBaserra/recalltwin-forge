@@ -36,7 +36,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
 
   async function copyRovoPrompt() {
     const selectedCode = lots.find((l) => l.id === selectedLotId)?.lotCode ?? selectedLotId;
-    const promptText = `Trace blast radius for ${selectedCode}, compare backup reroute savings, and recommend an unloaded SME.`;
+    const promptText = `Trace where-used impact for ${selectedCode}, compare backup supplier cost, and recommend an available owner.`;
     try {
       await navigator.clipboard.writeText(promptText);
       setCopiedPrompt('COPIED');
@@ -130,10 +130,10 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
           <select className="rt-select" aria-label="Select MCP tool" value={toolKey} onChange={(e) => setToolKey(e.target.value as McpToolKey)}>
-            <option value="trace-lot-blast-radius">Trace Lot Blast Radius (trace-lot-blast-radius)</option>
-            <option value="simulate-quarantine-hold">Simulate Containment Strategy (simulate-quarantine-hold)</option>
-            <option value="check-lot-clearance">Check Release Clearance Gate (check-lot-clearance)</option>
-            <option value="recommend-unloaded-sme">Recommend Available Engineer (recommend-unloaded-sme)</option>
+            <option value="trace-lot-blast-radius">Trace Lot Where-Used Impact (trace-lot-blast-radius)</option>
+            <option value="simulate-quarantine-hold">Simulate Containment Cost (simulate-quarantine-hold)</option>
+            <option value="check-lot-clearance">Check Release Gate Status (check-lot-clearance)</option>
+            <option value="recommend-unloaded-sme">Recommend Available Owner (recommend-unloaded-sme)</option>
           </select>
 
           {toolKey !== 'recommend-unloaded-sme' && (

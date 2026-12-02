@@ -327,13 +327,13 @@ export const App: React.FC = () => {
         assigneeAccountId: topSme?.accountId,
       })) as { lotCode: string; createdKeys: string[] };
       setNotice({
-        text: `Spawned ${res.createdKeys.length} Jira 8D containment tasks (${res.createdKeys.join(', ')}) for ${res.lotCode}.`,
+        text: `Created ${res.createdKeys.length} Jira 8D containment tasks (${res.createdKeys.join(', ')}) for ${res.lotCode}.`,
         linkUrl: res.createdKeys[0] ? `/browse/${res.createdKeys[0]}` : undefined,
         linkLabel: res.createdKeys[0] ? `Open ${res.createdKeys[0]}` : undefined,
       });
       await refreshDashboard(selectedLotId);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to spawn 8D action plan.');
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to create 8D follow-up tasks.');
       setBusy(false);
     }
   }
@@ -419,7 +419,7 @@ export const App: React.FC = () => {
     if (gate === 'D2') {
       return state?.projectKey ? (
         <button className="rt-link-btn" type="button" disabled={busy} onClick={() => void handleSpawnEightDPlan()}>
-          Spawn 8D Tasks ({state.projectKey})
+          Create 8D Tasks ({state.projectKey})
         </button>
       ) : (
         <button className="rt-link-btn" type="button" onClick={() => setActiveTab('MATRIX')}>
@@ -437,7 +437,7 @@ export const App: React.FC = () => {
     if (gate === 'D4-D8') {
       return (
         <button className="rt-link-btn" type="button" disabled={busy} onClick={() => void handlePublishDossier()}>
-          Publish 8D Dossier
+          Publish 8D Report
         </button>
       );
     }
@@ -467,17 +467,17 @@ export const App: React.FC = () => {
       setNotice(
         res.published && res.page
           ? {
-              text: `Published Confluence 8D CAPA Dossier: ${res.page.title}`,
+              text: `Published Confluence 8D Report: ${res.page.title}`,
               linkUrl: res.page.id ? `content:${res.page.id}` : res.page.url,
-              linkLabel: 'Open Confluence Dossier',
+              linkLabel: 'Open 8D Report',
             }
           : {
-              text: `Confluence publish unavailable${res.errorReason ? ` (${res.errorReason})` : ''}; 8D markdown generated for Rovo/local export.`,
+              text: `Confluence publish unavailable${res.errorReason ? ` (${res.errorReason})` : ''}; 8D markdown generated for local export.`,
             },
       );
       await refreshDashboard(selectedLotId);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to publish dossier.');
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to publish 8D report.');
       setBusy(false);
     }
   }
@@ -545,7 +545,7 @@ export const App: React.FC = () => {
       <div className="rt-inspector">
         <div className="rt-inspector-grid">
           <div>
-            <div className="rt-prop-label">{formatNodeCategory(node.category)} · Hop {node.hop}</div>
+            <div className="rt-prop-label">{formatNodeCategory(node.category)} · Level {node.hop}</div>
             <div className="rt-prop-val">{node.label}</div>
           </div>
           <div>
@@ -680,7 +680,7 @@ export const App: React.FC = () => {
               <select className="rt-select" aria-label="Select component lot to link" value={linkLotId || lots[0].id} onChange={(e) => setLinkLotId(e.target.value)}>
                 {lots.map((l) => (
                   <option key={l.id} value={l.id}>
-                    {l.lotCode} - {l.partName} ({formatLotStatus(l.status)})
+                    {l.lotCode} — {l.partName} [{formatLotStatus(l.status)}]
                   </option>
                 ))}
               </select>
@@ -739,7 +739,7 @@ export const App: React.FC = () => {
                 Release Hold
               </button>
               <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handlePublishDossier()}>
-                Publish 8D Dossier
+                Publish 8D Report
               </button>
               {topSme && state.issueKey && (
                 <button
@@ -783,9 +783,9 @@ export const App: React.FC = () => {
           <span className="rt-eyebrow">
             RecallTwin{state.projectKey ? ` · Project ${state.projectKey}` : ''}
           </span>
-          <h1 className="rt-title">Component Recall &amp; Blast Radius</h1>
+          <h1 className="rt-title">Component Traceability &amp; Release Control</h1>
           <p className="rt-subtitle">
-            Trace faulty supplier lots across products, Jira issues, and Confluence safety records.
+            Trace supplier batch dependencies across regulated assemblies, Jira issues, and Confluence quality records.
           </p>
         </div>
         <div className="rt-actions">
@@ -823,7 +823,7 @@ export const App: React.FC = () => {
               >
                 {(filteredLots.length > 0 ? filteredLots : lots).map((l) => (
                   <option key={l.id} value={l.id}>
-                    {l.lotCode} · {l.partName} ({formatLotStatus(l.status)})
+                    {l.lotCode} — {l.partName} [{formatLotStatus(l.status)}]
                   </option>
                 ))}
               </select>
@@ -961,7 +961,7 @@ export const App: React.FC = () => {
                 className={`rt-tab ${activeTab === tab ? 'rt-tab-active' : ''}`}
                 onClick={() => setActiveTab(tab)}
               >
-                {tab === 'GRAPH' && 'Impact Map'}
+                {tab === 'GRAPH' && 'Traceability Map'}
                 {tab === 'MATRIX' && 'Lot Matrix'}
                 {tab === 'SIMULATOR' && 'Cost Simulator'}
                 {tab === 'TWG' && 'Team Workload'}
@@ -976,7 +976,7 @@ export const App: React.FC = () => {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 10 }}>
                   <div>
                     <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: '-0.015em', color: '#172b4d' }}>
-                      Dependency &amp; Impact Map
+                      Where-Used &amp; Assembly Traceability
                     </div>
                     <div style={{ fontSize: 12.5, color: '#44546f', marginTop: 2 }}>
                       Recommended: <strong style={{ color: '#172b4d' }}>{formatRecommendedAction(blast.recommendedAction)}</strong>
@@ -985,12 +985,12 @@ export const App: React.FC = () => {
                   <div className="rt-actions">
                     <select
                       className="rt-select"
-                      aria-label="Blast traversal depth"
+                      aria-label="Traceability traversal depth"
                       value={maxHops}
                       onChange={(e) => setMaxHops(Number(e.target.value))}
                     >
                       {[1, 2, 3, 4, 5, 6].map((h) => (
-                        <option key={h} value={h}>Depth: {h} {h === 1 ? 'Hop' : 'Hops'}</option>
+                        <option key={h} value={h}>Depth: {h} {h === 1 ? 'Level' : 'Levels'}</option>
                       ))}
                     </select>
                     <button
@@ -1158,14 +1158,14 @@ export const App: React.FC = () => {
                             {state.twg.rankedSmes[0] ? `Ready (${state.twg.rankedSmes[0].displayName})` : 'Pending Assignment'}
                           </div>
                           <div className="rt-capa-step">
-                            <strong>D2 Blast Traced:</strong> {blast.affectedAssemblies.length} assemblies, {blast.unitsAtRisk} units
+                            <strong>D2 Traceability Mapped:</strong> {blast.affectedAssemblies.length} assemblies, {blast.unitsAtRisk} units
                           </div>
                           <div className="rt-capa-step">
                             <strong>D3 Quarantine Gate:</strong>{' '}
                             {currentLot?.status === 'QUARANTINED' ? 'Quarantine Hold Active' : formatLotStatus(currentLot?.status ?? 'AT_RISK')}
                           </div>
                           <div className="rt-capa-step">
-                            <strong>D4-D8 Confluence Dossier:</strong> {hasDossierEvent ? 'Published' : 'Ready to Publish'}
+                            <strong>D4-D8 Confluence 8D Report:</strong> {hasDossierEvent ? 'Published' : 'Ready to Publish'}
                           </div>
                         </>
                       )}

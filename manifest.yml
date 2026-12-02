@@ -11,7 +11,7 @@ app:
       required: false
   rovo:
     tag: recalltn
-    description: RecallTwin maps component lot lineage to Jira, Confluence, and Goals for recall containment.
+    description: RecallTwin maps component lot traceability across regulated assemblies, Jira, Confluence, and Goals.
     keywords:
       - recall
       - capa
@@ -42,7 +42,7 @@ modules:
   jira:workflowValidator:
     - key: recalltwin-release-gate
       name: RecallTwin Release Gate Validator
-      description: Blocks Jira workflow transitions when a linked component lot or its blast radius contains a quarantined batch.
+      description: Blocks Jira workflow transitions when linked component batches or affected assemblies are on quarantine hold.
       function: fn-workflow-validator
 
   trigger:
@@ -55,14 +55,14 @@ modules:
     - key: recalltwin-capa-agent
       name: RecallTwin CAPA Agent
       description: >
-        Analyzes component lot recall blast radius, simulates quarantine and
-        backup supplier rerouting, selects low-load SMEs via Teamwork Graph, and
-        drafts 8D Confluence CAPA dossiers.
+        Analyzes component lot where-used impact, models quarantine hold and
+        backup supplier rerouting, selects low-load owners via Teamwork Graph,
+        and drafts 8D CAPA reports in Confluence.
       prompt: prompts/capa-agent.md
       conversationStarters:
-        - Trace blast radius for lot LOT-2026-402B
+        - Trace where-used impact for lot LOT-2026-402B
         - Simulate backup supplier reroute for LOT-2026-402B
-        - Recommend an unloaded SME for containment
+        - Recommend an available owner for containment
       actions:
         - trace-lot-blast-radius
         - simulate-quarantine-hold
@@ -78,7 +78,7 @@ modules:
       name: CAPA Containment Protocol
       description: >
         Step-by-step triage and containment protocol for regulated component lot
-        failures, blast-radius simulation, and 8D CAPA dossier generation.
+        non-conformances, financial impact modeling, and 8D CAPA report generation.
       source:
         dir: src/skills/capa-containment
 
@@ -109,7 +109,7 @@ modules:
 
   action:
     - key: trace-lot-blast-radius
-      name: Trace Lot Blast Radius
+      name: Trace Lot Where-Used Impact
       description: >
         Traces upstream supplier and downstream assembly, Jira CAPA, Confluence
         SOP, and Goal impact for a component lot ID or Jira issue key.
@@ -194,7 +194,7 @@ modules:
           description: Engineering justification for the status change
 
     - key: publish-capa-dossier
-      name: Publish 8D CAPA Dossier
+      name: Publish 8D CAPA Report
       description: >
         Publishes a structured 8D CAPA containment report for a lot to
         Confluence when Confluence is available on the site.

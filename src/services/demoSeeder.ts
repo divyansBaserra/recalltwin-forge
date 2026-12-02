@@ -1,5 +1,6 @@
 import { Assembly, ComponentLot, LinkedArtifact, LotEdge, Supplier } from '../domain/types';
 import {
+  clearWorkspaceRecords,
   recordAuditEvent,
   upsertArtifact,
   upsertAssembly,
@@ -22,7 +23,7 @@ const DEMO_LOTS: ComponentLot[] = [
     id: 'lot-402',
     lotCode: 'LOT-2026-402B',
     partNumber: 'PRS-410',
-    partName: 'MEMS Pressure Transducer (0-10 kPa)',
+    partName: 'MEMS Differential Pressure Transducer',
     supplierId: 'sup-apex',
     firmwareVersion: 'fw-4.2.1',
     status: 'QUARANTINED',
@@ -44,7 +45,7 @@ const DEMO_LOTS: ComponentLot[] = [
     id: 'lot-511',
     lotCode: 'B26-511C',
     partNumber: 'PSU-24V-15',
-    partName: '24V 15W Medical Isolation DC-DC Supply',
+    partName: 'Medical 24V Isolation Power Supply',
     supplierId: 'sup-kanto',
     firmwareVersion: 'rev-2.4',
     status: 'CLEARED',
@@ -118,6 +119,7 @@ export async function seedRecallScenario(params: {
   twgSyncMessage: string;
 }> {
   await ensureSchema();
+  await clearWorkspaceRecords();
 
   for (const s of DEMO_SUPPLIERS) {
     await upsertSupplier(s);
