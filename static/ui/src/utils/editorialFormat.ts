@@ -1,26 +1,26 @@
 const ACTION_LABELS: Record<string, string> = {
-  IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Immediate Quarantine & 8D CAPA',
-  ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Engineering Hold & Supplier Audit',
-  MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor with Confluence Trace',
+  IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Quarantine Lot & Start Investigation',
+  ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Engineering Hold & Supplier Review',
+  MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor & Track in Confluence',
 };
 
 const DISPOSITION_LABELS: Record<string, string> = {
-  RETURN_TO_VENDOR_SCAR: 'Return to Vendor (SCAR)',
-  HOLD_PENDING_MRB: 'Hold Pending MRB',
+  RETURN_TO_VENDOR_SCAR: 'Return to Supplier (SCAR)',
+  HOLD_PENDING_MRB: 'Hold Pending Quality Review',
   REWORK: 'Authorized Rework',
   SCRAP: 'Quarantine & Scrap',
 };
 
 const STANDARD_LABELS: Record<string, string> = {
-  FDA_21_CFR_820: 'FDA 21 CFR 820',
-  ISO_26262: 'ISO 26262',
-  AS9100: 'AS9100',
+  FDA_21_CFR_820: 'FDA 21 CFR 820 (MedTech)',
+  ISO_26262: 'ISO 26262 (Automotive)',
+  AS9100: 'AS9100 (Aerospace)',
 };
 
 const FDA_CLASS_LABELS: Record<string, string> = {
-  CLASS_I: 'FDA Class I',
-  CLASS_II: 'FDA Class II',
-  CLASS_III: 'FDA Class III',
+  CLASS_I: 'Class I (High)',
+  CLASS_II: 'Class II (Medium)',
+  CLASS_III: 'Class III (Low)',
 };
 
 const STATUS_LABELS: Record<string, string> = {
@@ -31,15 +31,15 @@ const STATUS_LABELS: Record<string, string> = {
 
 const AUDIT_LABELS: Record<string, string> = {
   LOT_REGISTERED: 'Lot Registered',
-  STATUS_QUARANTINED: 'Quarantined Hold',
+  STATUS_QUARANTINED: 'Quarantine Applied',
   STATUS_AT_RISK: 'Flagged At Risk',
   STATUS_CLEARED: 'Cleared for Release',
-  DOSSIER_PUBLISHED: '8D Dossier Published',
-  SME_ASSIGNED: 'Containment Lead Assigned',
-  JIRA_LINKED: 'Jira Gate Linked',
-  CAPA_PLAN_SPAWNED: '8D Tasks Created',
-  QUARANTINE_HOLD_INITIATED: 'Quarantine Initiated',
-  IQC_WATCH_ALERT: 'IQC Watch Flagged',
+  DOSSIER_PUBLISHED: 'Report Published',
+  SME_ASSIGNED: 'Owner Assigned',
+  JIRA_LINKED: 'Jira Ticket Linked',
+  CAPA_PLAN_SPAWNED: 'Follow-Up Tasks Created',
+  QUARANTINE_HOLD_INITIATED: 'Quarantine Started',
+  IQC_WATCH_ALERT: 'Related Lot Flagged',
 };
 
 function titleFallback(raw: string): string {

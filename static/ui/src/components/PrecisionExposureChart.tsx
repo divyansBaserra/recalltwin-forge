@@ -70,16 +70,16 @@ export const PrecisionExposureChart: React.FC<Props> = ({
     <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(60, 60, 67, 0.1)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 8 }}>
         <div>
-          <strong style={{ fontSize: 13.5 }}>Weibull Field-Escape Trajectory (0-30 Days)</strong>
-          <div style={{ fontSize: 11.5, color: '#6e6e73' }}>
-            At Day {delayDays} ({scopePct}% scope): Delay exposure ${delayedAtDay.toLocaleString()} vs. Backup Reroute ${rerouteAtDay.toLocaleString()} · Escalation Crossover: Day {breakevenDelayDay}
+          <strong style={{ fontSize: 13.5, color: '#172b4d' }}>Projected Cost Over Time (0–30 Days)</strong>
+          <div style={{ fontSize: 11.5, color: '#44546f' }}>
+            At Day {delayDays} ({scopePct}% scope): Delay ${delayedAtDay.toLocaleString()} vs. Backup Supplier ${rerouteAtDay.toLocaleString()} · Break-even: Day {breakevenDelayDay}
           </div>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 11.5 }}>
-          <span className="rt-mono-chip">SPOF Risk: {fmea.spofRiskPct}%</span>
-          <span className="rt-mono-chip">Line Buffer: {fmea.bufferHours} hrs</span>
+          <span className="rt-mono-chip">Single-Supplier Risk: {fmea.spofRiskPct}%</span>
+          <span className="rt-mono-chip">Stock Buffer: {fmea.bufferHours} hrs</span>
           {fmea.capacityShortfallUnits > 0 && (
-            <span className="rt-badge rt-badge-AT_RISK">Backup Gap: {fmea.capacityShortfallUnits} units/wk</span>
+            <span className="rt-badge rt-badge-AT_RISK">Backup Shortfall: {fmea.capacityShortfallUnits} units/wk</span>
           )}
         </div>
       </div>
@@ -128,19 +128,19 @@ export const PrecisionExposureChart: React.FC<Props> = ({
 
       <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginTop: 8, fontSize: 11.5, color: '#6e6e73' }}>
         <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-          <span><strong style={{ color: '#ff3b30' }}>— Delayed Recall</strong></span>
-          <span><strong style={{ color: '#0071e3' }}>-- Immediate Hold</strong></span>
-          <span><strong style={{ color: '#248a3d' }}>— Backup Reroute</strong></span>
+          <span><strong style={{ color: '#c9372c' }}>— Delayed Action</strong></span>
+          <span><strong style={{ color: '#0052cc' }}>-- Immediate Hold</strong></span>
+          <span><strong style={{ color: '#1f845a' }}>— Backup Supplier</strong></span>
         </div>
         <div>
-          Day {delayDays} Split: Scrap {Math.round((scrapAtDay / compTotal) * 100)}% · WIP SLA {Math.round((wipAtDay / compTotal) * 100)}% · Field Escape {Math.round((fieldAtDay / compTotal) * 100)}%
+          Day {delayDays} Breakdown: Scrap {Math.round((scrapAtDay / compTotal) * 100)}% · Line Hold SLA {Math.round((wipAtDay / compTotal) * 100)}% · Field Recall {Math.round((fieldAtDay / compTotal) * 100)}%
         </div>
       </div>
 
       <div style={{ display: 'flex', height: 8, borderRadius: 999, overflow: 'hidden', marginTop: 6, background: '#ececef' }}>
         <div style={{ width: `${(scrapAtDay / compTotal) * 100}%`, background: '#5ac8fa' }} title="Component Value" />
-        <div style={{ width: `${(wipAtDay / compTotal) * 100}%`, background: '#ff9500' }} title="WIP Line Hold SLA" />
-        <div style={{ width: `${(fieldAtDay / compTotal) * 100}%`, background: '#ff3b30' }} title="Field Escape Liability" />
+        <div style={{ width: `${(wipAtDay / compTotal) * 100}%`, background: '#ff9500' }} title="Line Hold SLA" />
+        <div style={{ width: `${(fieldAtDay / compTotal) * 100}%`, background: '#c9372c' }} title="Field Recall Cost" />
       </div>
     </div>
   );

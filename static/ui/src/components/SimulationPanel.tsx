@@ -41,10 +41,9 @@ export const SimulationPanel: React.FC<Props> = ({
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <h3 style={{ margin: 0, letterSpacing: '-0.02em' }}>Containment Economics Simulator</h3>
+            <h3 style={{ margin: 0, letterSpacing: '-0.015em', color: '#172b4d' }}>Recovery Cost Simulator</h3>
             <p className="rt-subtitle">
-              Two-axis SLA compounding, inline SPC scope, and NCR disposition modeling for{' '}
-              <span className="rt-mono-chip">{targetLotId}</span> · zero cloud compute.
+              Compare response delay and batch coverage for <span className="rt-mono-chip">{targetLotId}</span> · runs locally in your browser.
             </p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
@@ -84,13 +83,13 @@ export const SimulationPanel: React.FC<Props> = ({
 
         <div className="rt-actions" style={{ marginTop: 14, marginBottom: 14 }}>
           <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => onSimulate('REROUTE_BACKUP')}>
-            Focus: Backup Supplier Reroute
+            Compare: Backup Supplier
           </button>
           <button className="rt-btn" disabled={busy} onClick={() => onSimulate('QUARANTINE_NOW')}>
-            Focus: Immediate Quarantine
+            Compare: Quarantine Now
           </button>
           <button className="rt-btn rt-btn-danger" disabled={busy} onClick={() => onSimulate('DELAYED_RECALL')}>
-            Focus: {delayDays}-Day Delayed Action
+            Compare: Wait {delayDays} Days
           </button>
         </div>
 
@@ -131,15 +130,15 @@ export const SimulationPanel: React.FC<Props> = ({
 
       {comparisons.length > 0 && (
         <div className="rt-card">
-          <h3 style={{ marginTop: 0 }}>Side-by-Side Mitigation Tradeoff Matrix</h3>
+          <h3 style={{ marginTop: 0, color: '#172b4d' }}>Strategy Comparison</h3>
           <table className="rt-table">
             <thead>
               <tr>
-                <th>Scenario</th>
-                <th>Simulated Exposure</th>
-                <th>Net Delta</th>
-                <th>Capacity</th>
-                <th>NCR Disposition</th>
+                <th>Strategy</th>
+                <th>Estimated Cost</th>
+                <th>Savings / Loss</th>
+                <th>Backup Capacity</th>
+                <th>Recommended Action</th>
               </tr>
             </thead>
             <tbody>

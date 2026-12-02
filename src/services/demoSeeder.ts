@@ -12,17 +12,17 @@ import { createCapaJiraIssue, scanProjectJiraIssues } from './atlassianSync';
 import { syncLotsToTeamworkGraph } from './twgService';
 
 const DEMO_SUPPLIERS: Supplier[] = [
-  { id: 'sup-apex', name: 'Apex MicroFab GmbH', tier: 'TIER_1', region: 'Munich, DE', riskRating: 82, backupSupplierId: 'sup-nordic', maxWeeklyCapacityUnits: 450 },
-  { id: 'sup-nordic', name: 'Nordic Precision AB', tier: 'TIER_1', region: 'Gothenburg, SE', riskRating: 18, maxWeeklyCapacityUnits: 1200 },
-  { id: 'sup-kanto', name: 'Kanto SolidCell KK', tier: 'TIER_2', region: 'Osaka, JP', riskRating: 54, backupSupplierId: 'sup-nordic', maxWeeklyCapacityUnits: 700 },
+  { id: 'sup-apex', name: 'MedFab Precision GmbH', tier: 'TIER_1', region: 'Munich, DE', riskRating: 82, backupSupplierId: 'sup-nordic', maxWeeklyCapacityUnits: 450 },
+  { id: 'sup-nordic', name: 'Nordic Circuit AB', tier: 'TIER_1', region: 'Gothenburg, SE', riskRating: 18, maxWeeklyCapacityUnits: 1200 },
+  { id: 'sup-kanto', name: 'Kanto MicroPower KK', tier: 'TIER_2', region: 'Osaka, JP', riskRating: 54, backupSupplierId: 'sup-nordic', maxWeeklyCapacityUnits: 700 },
 ];
 
 const DEMO_LOTS: ComponentLot[] = [
   {
     id: 'lot-402',
     lotCode: 'LOT-2026-402B',
-    partNumber: 'SNS-880',
-    partName: 'Optical Flow Sensor Rev-C',
+    partNumber: 'PRS-410',
+    partName: 'Differential Pressure Sensor Rev-C',
     supplierId: 'sup-apex',
     firmwareVersion: 'fw-4.2.1',
     status: 'QUARANTINED',
@@ -32,8 +32,8 @@ const DEMO_LOTS: ComponentLot[] = [
   {
     id: 'lot-409',
     lotCode: 'LOT-2026-409A',
-    partNumber: 'SNS-881',
-    partName: 'Optical Flow Sensor Rev-D',
+    partNumber: 'PRS-412',
+    partName: 'Differential Pressure Sensor Rev-D',
     supplierId: 'sup-apex',
     firmwareVersion: 'fw-4.2.2',
     status: 'AT_RISK',
@@ -43,10 +43,10 @@ const DEMO_LOTS: ComponentLot[] = [
   {
     id: 'lot-511',
     lotCode: 'LOT-2026-511C',
-    partNumber: 'BAT-220',
-    partName: 'Medical LiFePO4 Cell Pack',
+    partNumber: 'PWR-220',
+    partName: 'Isolated Medical Power Module',
     supplierId: 'sup-kanto',
-    firmwareVersion: 'bms-2.0.4',
+    firmwareVersion: 'pwr-2.0.4',
     status: 'CLEARED',
     unitCount: 600,
     unitCostUsd: 85,
@@ -54,10 +54,10 @@ const DEMO_LOTS: ComponentLot[] = [
   {
     id: 'lot-604',
     lotCode: 'LOT-2026-604D',
-    partNumber: 'IGBT-900',
-    partName: 'SiC Traction Gate Driver',
+    partNumber: 'AFE-305',
+    partName: '24-Bit Analog Front-End IC',
     supplierId: 'sup-kanto',
-    firmwareVersion: 'drv-1.9.0',
+    firmwareVersion: 'afe-1.9.0',
     status: 'AT_RISK',
     unitCount: 190,
     unitCostUsd: 210,
@@ -68,24 +68,24 @@ const DEMO_ASSEMBLIES: Assembly[] = [
   {
     id: 'asm-cardio',
     name: 'CardioPulse ICU Monitor Gen4',
-    productLine: 'MedTech Critical Care',
+    productLine: 'Critical Care Monitoring',
     regulatedStandard: 'FDA_21_CFR_820',
     slaPenaltyPerDayUsd: 18500,
     lotIds: ['lot-402', 'lot-511'],
   },
   {
     id: 'asm-telemetry',
-    name: 'PulseDock Telemetry Gateway',
-    productLine: 'MedTech Connected Ops',
+    name: 'PulseDock Bedside Telemetry Hub',
+    productLine: 'Clinical Connectivity',
     regulatedStandard: 'FDA_21_CFR_820',
     slaPenaltyPerDayUsd: 9200,
     lotIds: ['lot-409', 'lot-511'],
   },
   {
     id: 'asm-ecu',
-    name: 'DriveCore 800V Inverter ECU',
-    productLine: 'Automotive EV Powertrain',
-    regulatedStandard: 'ISO_26262',
+    name: 'AeroVent ICU Ventilator Gen3',
+    productLine: 'Respiratory Care',
+    regulatedStandard: 'FDA_21_CFR_820',
     slaPenaltyPerDayUsd: 24000,
     lotIds: ['lot-409', 'lot-604'],
   },
@@ -133,29 +133,29 @@ export async function seedRecallScenario(params: {
     {
       id: 'art-sop-8d',
       kind: 'CONFLUENCE_SOP',
-      externalKey: 'SOP-8D-MED',
-      title: 'FDA 21 CFR 820 Immediate Lot Containment SOP',
+      externalKey: 'SOP-QA-104',
+      title: 'Incoming Inspection & Lot Quarantine SOP (FDA 21 CFR 820)',
       status: 'APPROVED',
     },
     {
       id: 'art-sop-iso',
       kind: 'CONFLUENCE_SOP',
-      externalKey: 'FMEA-ISO-262',
-      title: 'ISO 26262 Inverter Gate Driver FMEA Matrix',
+      externalKey: 'QA-VENT-201',
+      title: 'Respiratory Pressure Sensor Calibration & Field Release Spec',
       status: 'APPROVED',
     },
     {
       id: 'art-goal-q4',
       kind: 'ATLASSIAN_GOAL',
       externalKey: 'GOAL-ICU-01',
-      title: 'Zero Uncontained Field Recalls - MedTech ICU Q4',
+      title: 'Zero Uncontained Field Shipments - Critical Care Q4',
       status: 'AT_RISK',
     },
     {
       id: 'art-goal-ev',
       kind: 'ATLASSIAN_GOAL',
-      externalKey: 'GOAL-EV-03',
-      title: 'EV Powertrain SOP Readiness Gate',
+      externalKey: 'GOAL-VENT-02',
+      title: 'AeroVent Q4 Field Reliability Gate',
       status: 'AT_RISK',
     },
   ];
@@ -176,8 +176,8 @@ export async function seedRecallScenario(params: {
     } else {
       const created = await createCapaJiraIssue(
         params.projectKey,
-        '[CAPA-8D] LOT-2026-402B Optical Flow Zero-Offset Drift in ICU Monitors',
-        'IQC & burn-in test flagged 14/125 optical flow sensors (Apex MicroFab GmbH, batch 2026-W41, fw-4.2.1) exceeding +3.4% drift at 37C (AQL 0.65% breach). Lot LOT-2026-402B placed under QUARANTINED hold pending MRB disposition and Nordic Precision AB qualification.',
+        '[Recall Hold] LOT-2026-402B Differential Pressure Sensor Calibration Drift',
+        'Incoming test flagged 14/125 pressure sensors (MedFab Precision GmbH, batch 2026-W41, fw-4.2.1) exceeding +3.4% zero-offset drift at 37C. Lot LOT-2026-402B placed on quarantine hold while qualifying backup supply from Nordic Circuit AB.',
         params.actorAccountId,
       );
       if (created) {
@@ -192,7 +192,7 @@ export async function seedRecallScenario(params: {
     id: artJiraId,
     kind: 'JIRA_ISSUE',
     externalKey: jiraKey,
-    title: 'CAPA-8D: LOT-2026-402B Sensor Drift Containment',
+    title: 'Recall Hold: LOT-2026-402B Sensor Calibration Drift',
     ownerAccountId: params.actorAccountId,
     status: 'IN_PROGRESS',
     url: createdIssueKey ? `/browse/${createdIssueKey}` : undefined,
@@ -207,13 +207,13 @@ export async function seedRecallScenario(params: {
     'lot-409',
     params.actorAccountId,
     'IQC_WATCH_ALERT',
-    'Same wafer foundry line as lot-402; 280 units held for 48h thermal drift verification',
+    'Shared sensor production line with lot-402; 280 units held for 48h calibration verification',
   );
   await recordAuditEvent(
     'lot-402',
     params.actorAccountId,
     'QUARANTINE_HOLD_INITIATED',
-    `14/125 failed burn-in @ 37C (+3.4% offset); containment CAPA linked to ${jiraKey}`,
+    `14/125 failed incoming calibration @ 37C (+3.4% drift); linked to ${jiraKey}`,
   );
 
   const syncResult = await syncLotsToTeamworkGraph(DEMO_LOTS);

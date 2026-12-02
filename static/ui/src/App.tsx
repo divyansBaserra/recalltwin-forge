@@ -974,7 +974,7 @@ export const App: React.FC = () => {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 10 }}>
                   <div>
                     <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: '-0.015em', color: '#172b4d' }}>
-                      Multi-Hop Blast Lineage
+                      Dependency &amp; Impact Map
                     </div>
                     <div style={{ fontSize: 12.5, color: '#44546f', marginTop: 2 }}>
                       Recommended: <strong style={{ color: '#172b4d' }}>{formatRecommendedAction(blast.recommendedAction)}</strong>
@@ -999,7 +999,7 @@ export const App: React.FC = () => {
                       {showExportMenu ? 'Close Export' : 'Export'}
                     </button>
                     <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handlePublishDossier()}>
-                      Publish 8D Dossier to Confluence
+                      Publish Report to Confluence
                     </button>
                   </div>
                 </div>
@@ -1063,7 +1063,7 @@ export const App: React.FC = () => {
               {siblingExposed.length > 0 && (
                 <div className="rt-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 0 }}>
                   <span>
-                    <strong>Cross-Lot Ripple Watch:</strong>{' '}
+                    <strong>Related Batches at Risk:</strong>{' '}
                     {siblingExposed
                       .map((s) => `${s.lotCode} (${s.contaminationProbabilityPct}% match · ${s.sharedSignals.join(' + ')})`)
                       .join(' | ')}
@@ -1098,7 +1098,7 @@ export const App: React.FC = () => {
                 <div className="rt-accordion-bar">
                   <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                     <h3 style={{ margin: 0, fontSize: 14.5, color: '#172b4d' }}>
-                      8D Compliance &amp; Linked Records
+                      Readiness Checklist &amp; Linked Records
                     </h3>
                     {telemetry && (
                       <span className={`rt-badge ${telemetry.readinessPct >= 80 ? 'rt-badge-CLEARED' : 'rt-badge-AT_RISK'}`}>
@@ -1107,7 +1107,7 @@ export const App: React.FC = () => {
                     )}
                     {telemetry && (
                       <span className="rt-quiet-chip">
-                        FMEA RPN {telemetry.fmea.rpn} · SPOF {telemetry.fmea.spofRiskPct}% · Buffer {telemetry.fmea.bufferHours}h
+                        Stock Buffer {telemetry.fmea.bufferHours}h · Single-Supplier Risk {telemetry.fmea.spofRiskPct}%
                       </span>
                     )}
                     <span className="rt-quiet-chip">
@@ -1117,7 +1117,7 @@ export const App: React.FC = () => {
                   <div className="rt-actions">
                     {state.projectKey && (
                       <button className="rt-btn" type="button" disabled={busy} onClick={() => void handleSpawnEightDPlan()}>
-                        Spawn 8D Jira Tasks ({state.projectKey})
+                        Create Follow-Up Tasks ({state.projectKey})
                       </button>
                     )}
                     <button

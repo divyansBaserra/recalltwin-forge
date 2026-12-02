@@ -40,8 +40,8 @@ export const LotManagerModal: React.FC<Props> = ({
   onSubmit,
 }) => {
   const [lotCode, setLotCode] = useState('LOT-2026-W44-B');
-  const [partNumber, setPartNumber] = useState('OFM-3120-C');
-  const [partName, setPartName] = useState('Piezo Differential Flow Manifold');
+  const [partNumber, setPartNumber] = useState('PRS-415');
+  const [partName, setPartName] = useState('Differential Pressure Sensor Rev-E');
   const [firmwareVersion, setFirmwareVersion] = useState('');
   const [status, setStatus] = useState<'AT_RISK' | 'QUARANTINED' | 'CLEARED'>('AT_RISK');
   const [unitCount, setUnitCount] = useState('350');
@@ -54,12 +54,12 @@ export const LotManagerModal: React.FC<Props> = ({
 
   const [useNewAssembly, setUseNewAssembly] = useState(assemblies.length === 0);
   const [assemblyId, setAssemblyId] = useState(assemblies[0]?.id ?? '');
-  const [newAssemblyName, setNewAssemblyName] = useState('AeroVent ICU Ventilator X2');
+  const [newAssemblyName, setNewAssemblyName] = useState('AeroVent ICU Ventilator Gen4');
   const [newAssemblyStandard, setNewAssemblyStandard] = useState<'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100'>('FDA_21_CFR_820');
   const [newAssemblySlaPerDay, setNewAssemblySlaPerDay] = useState('14500');
   const [issueKey, setIssueKey] = useState('');
   const [autoCreateCapa, setAutoCreateCapa] = useState(true);
-  const [qaNote, setQaNote] = useState('IQC lot inspection flagged for thermal offset check @ 37C');
+  const [qaNote, setQaNote] = useState('Incoming test flagged pressure drift at 37C');
   const [localError, setLocalError] = useState<string | null>(null);
   const firstInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -251,19 +251,19 @@ export const LotManagerModal: React.FC<Props> = ({
           </div>
 
           <label className="rt-field" style={{ gridColumn: '1 / -1' }}>
-            <span>IQC / QA Lab Observation Note (Optional)</span>
-            <input className="rt-input" placeholder="e.g. 9/100 samples drifted >2.5% after burn-in" value={qaNote} onChange={(e) => setQaNote(e.target.value)} maxLength={200} />
+            <span>Inspection Note (Optional)</span>
+            <input className="rt-input" placeholder="e.g. 9/100 samples drifted >2.5% during incoming check" value={qaNote} onChange={(e) => setQaNote(e.target.value)} maxLength={200} />
           </label>
 
           <label className="rt-field" style={{ gridColumn: '1 / -1' }}>
-            <span>Link Existing Jira CAPA Issue (Optional, e.g. KAN-1)</span>
-            <input className="rt-input" placeholder="Leave blank to auto-create CAPA issue below" value={issueKey} onChange={(e) => setIssueKey(e.target.value)} maxLength={24} />
+            <span>Link Existing Jira Issue (Optional, e.g. KAN-1)</span>
+            <input className="rt-input" placeholder="Leave blank to create a Jira issue automatically" value={issueKey} onChange={(e) => setIssueKey(e.target.value)} maxLength={24} />
           </label>
 
           {!issueKey.trim() && (
             <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#42526e' }}>
               <input type="checkbox" checked={autoCreateCapa} onChange={(e) => setAutoCreateCapa(e.target.checked)} />
-              <span>Automatically create and link a new Jira CAPA issue in this project</span>
+              <span>Automatically create and link a tracking Jira issue in this project</span>
             </label>
           )}
 

@@ -128,33 +128,33 @@ export function computeAuditReadiness(
   const items: AuditReadinessItem[] = [
     {
       gate: 'D1',
-      label: 'Containment Owner Assigned',
+      label: 'Owner Assigned',
       passed: hasAssignedSme,
-      remediation: 'Assign lowest-load SME via Teamwork Graph.',
+      remediation: 'Assign the least-busy engineer under Teamwork Graph.',
     },
     {
       gate: 'D2',
-      label: 'Jira CAPA Release Gate Linked',
+      label: 'Jira Gate Linked',
       passed: hasJira,
-      remediation: 'Link or spawn 8D Jira tasks to lock release clearance.',
+      remediation: 'Link or create follow-up Jira tasks to block unsafe release.',
     },
     {
       gate: 'D3',
-      label: 'Lot Containment Disposition Set',
+      label: 'Hold Status Decided',
       passed: contained,
-      remediation: 'Set explicit QUARANTINED hold or CLEARED sign-off.',
+      remediation: 'Set lot status to Quarantined or Cleared.',
     },
     {
       gate: 'D4-D8',
-      label: 'Confluence 8D Dossier Published',
+      label: 'Confluence Report Published',
       passed: hasSop,
-      remediation: 'Publish signed 8D Containment Dossier to Confluence.',
+      remediation: 'Publish the signed recall report to Confluence.',
     },
     {
       gate: 'SCAR',
-      label: 'Qualified Backup Coverage',
+      label: 'Backup Supply Verified',
       passed: fmea.hasQualifiedBackup && fmea.capacityShortfallUnits === 0,
-      remediation: 'Qualify secondary supplier capacity or reduce batch exposure.',
+      remediation: 'Verify secondary supplier capacity covers affected units.',
     },
   ];
 
