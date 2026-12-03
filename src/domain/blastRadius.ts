@@ -95,10 +95,10 @@ function toNodeView(id: string, hop: number, idx: NodeIndex): GraphNodeView | nu
 }
 
 function standardMultiplier(std: RegulatedStandard): number {
-  if (std === 'FDA_21_CFR_820') {
+  if (std === 'PCI_DSS_4_0' || std === 'FDA_21_CFR_820') {
     return 1.35;
   }
-  if (std === 'AS9100') {
+  if (std === 'ISO_27001' || std === 'AS9100') {
     return 1.3;
   }
   return 1.2;

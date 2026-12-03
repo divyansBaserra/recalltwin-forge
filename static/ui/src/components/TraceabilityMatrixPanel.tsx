@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { invoke } from '@forge/bridge';
 import { BlastRadiusInput } from '../types';
 import { formatStandard } from '../utils/editorialFormat';
@@ -18,6 +18,7 @@ interface Props {
   projectKey?: string;
   busy: boolean;
   onFocusLot: (lotId: string) => void;
+  onQuickStatusChange: (lotId: string, status: 'QUARANTINED' | 'CLEARED') => Promise<void>;
   onLinkIssue: (lotId: string, issueKey: string) => Promise<void>;
 }
 
@@ -28,11 +29,28 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
   projectKey,
   busy,
   onFocusLot,
+  onQuickStatusChange,
   onLinkIssue,
 }) => {
+  const [searchQuery, setSearchQuery] = useState('');
   const [scanning, setScanning] = useState(false);
   const [scanned, setScanned] = useState<ScannedIssue[] | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
+
+  const visibleLots = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return dataset.lots;
+    return dataset.lots.filter((lot) => {
+      const sup = dataset.suppliers.find((s) => s.id === lot.supplierId)?.name ?? '';
+      const services = dataset.assemblies
+        .filter((a) => a.lotIds.includes(lot.id))
+        .map((a) => a.name)
+        .join(' ');
+      return `${lot.lotCode} ${lot.partNumber} ${lot.partName} ${lot.firmwareVersion ?? ''} ${sup} ${services}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [dataset, searchQuery]);
 
   async function handleScanIssues() {
     setScanning(true);
@@ -52,27 +70,42 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
   return (
     <div style={{ display: 'grid', gap: 14 }}>
       <div className="rt-card">
-        <h3 style={{ margin: '0 0 4px', fontSize: 15, letterSpacing: '-0.015em', color: '#172b4d' }}>Lot Traceability Matrix</h3>
-        <p className="rt-subtitle" style={{ marginBottom: 12 }}>
-          Hold status, supplier mapping, and impacted products for every registered component batch.
-        </p>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+          <div>
+            <h3 style={{ margin: '0 0 4px', fontSize: 15, letterSpacing: '-0.015em', color: '#172b4d' }}>
+              Package &amp; Release Dependency Matrix
+            </h3>
+            <p className="rt-subtitle" style={{ margin: 0 }}>
+              Real-time release gate state, upstream registry mapping, and affected production services.
+            </p>
+          </div>
+          <input
+            className="rt-input"
+            style={{ maxWidth: 260 }}
+            placeholder="Search release, package, registry..."
+            aria-label="Search package releases"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
         <table className="rt-table">
           <thead>
             <tr>
-              <th>Component Lot</th>
-              <th>Part / Firmware</th>
-              <th>Supplier</th>
-              <th>Assemblies</th>
-              <th>Release Gate</th>
-              <th>Action</th>
+              <th>Release ID</th>
+              <th>Package / Version</th>
+              <th>Registry</th>
+              <th>Affected Services</th>
+              <th>Gate State</th>
+              <th>Quick Actions</th>
             </tr>
           </thead>
           <tbody>
-            {dataset.lots.map((lot) => {
+            {visibleLots.map((lot) => {
               const supplier = dataset.suppliers.find((s) => s.id === lot.supplierId);
               const exposedAssemblies = dataset.assemblies.filter((a) => a.lotIds.includes(lot.id));
               const gateLabel =
                 lot.status === 'QUARANTINED' ? 'Blocked' : lot.status === 'AT_RISK' ? 'Watch' : 'Cleared';
+              const nextStatus = lot.status === 'QUARANTINED' ? 'CLEARED' : 'QUARANTINED';
               return (
                 <tr key={lot.id}>
                   <td>
@@ -80,7 +113,7 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
                   </td>
                   <td>
                     <strong>{lot.partName}</strong>
-                    <div style={{ fontSize: 11.5, color: '#6e6e73' }}>
+                    <div style={{ fontSize: 11.5, color: '#626f86' }}>
                       {lot.partNumber} {lot.firmwareVersion ? `· ${lot.firmwareVersion}` : ''}
                     </div>
                   </td>
@@ -94,9 +127,19 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
                     <span className={`rt-badge rt-badge-${lot.status}`}>{gateLabel}</span>
                   </td>
                   <td>
-                    <button className="rt-btn" type="button" onClick={() => onFocusLot(lot.id)}>
-                      {lot.id === selectedLotId ? 'Focused' : 'Inspect'}
-                    </button>
+                    <div className="rt-actions" style={{ gap: 6 }}>
+                      <button className="rt-btn" type="button" onClick={() => onFocusLot(lot.id)}>
+                        {lot.id === selectedLotId ? 'Focused' : 'Inspect'}
+                      </button>
+                      <button
+                        className={`rt-btn ${nextStatus === 'QUARANTINED' ? 'rt-btn-danger' : 'rt-btn-success'}`}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void onQuickStatusChange(lot.id, nextStatus)}
+                      >
+                        {nextStatus === 'QUARANTINED' ? 'Hold' : 'Clear'}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               );
@@ -110,7 +153,7 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
           <div>
             <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Link Existing Jira Issues ({projectKey ?? 'Current Project'})</h3>
             <p className="rt-subtitle">
-              Scan this project for issues mentioning lot codes or part numbers and link them to{' '}
+              Scan this project for issues mentioning release IDs or package names and link them to{' '}
               <span className="rt-mono-chip">{selectedLotCode}</span>.
             </p>
           </div>
@@ -129,7 +172,7 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
         {scanned && (
           <div style={{ marginTop: 12 }}>
             {scanned.length === 0 ? (
-              <p style={{ fontSize: 13, color: '#6e6e73' }}>No issues returned in this Jira project yet.</p>
+              <p style={{ fontSize: 13, color: '#626f86' }}>No issues returned in this Jira project yet.</p>
             ) : (
               <table className="rt-table">
                 <thead>
@@ -153,7 +196,7 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
                         {iss.matchedLotCode ? (
                           <span className="rt-badge rt-badge-CLEARED">Matches {iss.matchedLotCode}</span>
                         ) : (
-                          <span style={{ fontSize: 12, color: '#6e6e73' }}>Manual</span>
+                          <span style={{ fontSize: 12, color: '#626f86' }}>Manual</span>
                         )}
                       </td>
                       <td>

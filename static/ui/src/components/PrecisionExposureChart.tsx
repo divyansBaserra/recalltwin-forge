@@ -190,13 +190,13 @@ export const PrecisionExposureChart: React.FC<Props> = ({
           </div>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 11.5, color: '#44546f', fontVariantNumeric: 'tabular-nums' }}>
-          <span>Single-Supplier Risk <strong style={{ color: '#172b4d' }}>{fmea.spofRiskPct}%</strong></span>
+          <span>Single-Registry Risk <strong style={{ color: '#172b4d' }}>{fmea.spofRiskPct}%</strong></span>
           <span>·</span>
-          <span>Stock Buffer <strong style={{ color: '#172b4d' }}>{fmea.bufferHours}h</strong></span>
+          <span>Mirror Buffer <strong style={{ color: '#172b4d' }}>{fmea.bufferHours}h</strong></span>
           {fmea.capacityShortfallUnits > 0 && (
             <>
               <span>·</span>
-              <span style={{ color: '#ae2a19', fontWeight: 600 }}>Backup Shortfall {fmea.capacityShortfallUnits}/wk</span>
+              <span style={{ color: '#ae2a19', fontWeight: 600 }}>Mirror Shortfall {fmea.capacityShortfallUnits}/wk</span>
             </>
           )}
         </div>
@@ -310,13 +310,13 @@ export const PrecisionExposureChart: React.FC<Props> = ({
               Day {activeDay} Exposure
             </text>
             <text x="10" y="33" fontSize="10.5" fill="#44546f" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              Delayed Action: ${delayedAtDay.toLocaleString()}
+              Delay Patch: ${delayedAtDay.toLocaleString()}
             </text>
             <text x="10" y="48" fontSize="10.5" fill="#44546f" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              Immediate Hold: ${quarantineAtDay.toLocaleString()}
+              Freeze Deploys: ${quarantineAtDay.toLocaleString()}
             </text>
             <text x="10" y="63" fontSize="10.5" fontWeight="600" fill="#1f845a" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              Backup Supplier: ${rerouteAtDay.toLocaleString()}
+              Verified Mirror: ${rerouteAtDay.toLocaleString()}
             </text>
           </g>
         )}
@@ -341,20 +341,20 @@ export const PrecisionExposureChart: React.FC<Props> = ({
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 12, height: 2, background: '#c9372c', display: 'inline-block' }} />
-            Delayed Action (${delayedAtDay.toLocaleString()})
+            Delay Patch (${delayedAtDay.toLocaleString()})
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 12, height: 0, borderTop: '2px dashed #0c66e4', display: 'inline-block' }} />
-            Immediate Hold (${quarantineAtDay.toLocaleString()})
+            Freeze Deploys (${quarantineAtDay.toLocaleString()})
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 12, height: 2, background: '#1f845a', display: 'inline-block' }} />
-            Backup Supplier (${rerouteAtDay.toLocaleString()})
+            Verified Mirror (${rerouteAtDay.toLocaleString()})
           </span>
         </div>
 
         <div style={{ fontSize: 11.5, color: '#626f86' }}>
-          Day {activeDay} mix: Scrap ${scrapAtDay.toLocaleString()} ({scrapPct}%) · Line Hold ${wipAtDay.toLocaleString()} ({wipPct}%) · Field ${fieldAtDay.toLocaleString()} ({fieldPct}%)
+          Day {activeDay} mix: Rollback ${scrapAtDay.toLocaleString()} ({scrapPct}%) · Freeze ${wipAtDay.toLocaleString()} ({wipPct}%) · SLA ${fieldAtDay.toLocaleString()} ({fieldPct}%)
         </div>
       </div>
     </div>

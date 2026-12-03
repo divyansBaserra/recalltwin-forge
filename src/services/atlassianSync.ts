@@ -178,18 +178,21 @@ function escapeHtml(text: string): string {
 
 function formatConfluenceEnum(val: string): string {
   const LABELS: Record<string, string> = {
+    PCI_DSS_4_0: 'PCI-DSS 4.0',
+    SOC2_TYPE_II: 'SOC 2 Type II',
+    ISO_27001: 'ISO 27001',
     FDA_21_CFR_820: 'FDA 21 CFR 820 (MedTech)',
     ISO_26262: 'ISO 26262 (Automotive)',
     AS9100: 'AS9100 (Aerospace)',
-    CLASS_I: 'Class I (High)',
-    CLASS_II: 'Class II (Medium)',
-    CLASS_III: 'Class III (Low)',
-    QUARANTINED: 'Quarantined',
+    CLASS_I: 'SEV-1 (Critical)',
+    CLASS_II: 'SEV-2 (High)',
+    CLASS_III: 'SEV-3 (Moderate)',
+    QUARANTINED: 'On Hold',
     AT_RISK: 'At Risk',
     CLEARED: 'Cleared',
-    IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Place Batch on Hold and Open 8D CAPA',
-    ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Place Engineering Hold and Review Supplier',
-    MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor and Document in Confluence',
+    IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Block Release and Start Rollback',
+    ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Place Hold and Audit Dependency',
+    MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor and Log in Confluence',
   };
   return LABELS[val] ?? val.replace(/_/g, ' ');
 }
@@ -208,23 +211,23 @@ export function buildDossierStorageHtml(
 
   const fmeaSection = telemetry
     ? [
-        `<h2>AIAG-VDA FMEA &amp; Supply Continuity Telemetry</h2>`,
-        `<table><thead><tr><th>Severity (S)</th><th>Occurrence (O)</th><th>Detection (D)</th><th>RPN</th><th>Single-Supplier Risk</th><th>Line Buffer</th><th>8D Readiness</th></tr></thead>` +
+        `<h2>Risk Priority &amp; Rollback Readiness</h2>`,
+        `<table><thead><tr><th>Severity (S)</th><th>Occurrence (O)</th><th>Detection (D)</th><th>RPN</th><th>Single-Registry Risk</th><th>Rollback Buffer</th><th>Checklist Readiness</th></tr></thead>` +
           `<tbody><tr><td>${telemetry.fmea.severityScore}/10</td><td>${telemetry.fmea.occurrenceScore}/10</td><td>${telemetry.fmea.detectionScore}/10</td>` +
           `<td><strong>${telemetry.fmea.rpn}</strong></td><td>${telemetry.fmea.spofRiskPct}%</td><td>${telemetry.fmea.bufferHours} hrs</td><td>${telemetry.readinessPct}%</td></tr></tbody></table>`,
       ].join('')
     : '';
 
   return [
-    `<h1>8D CAPA Containment Report: ${escapeHtml(lot.lotCode)}</h1>`,
-    `<p><strong>Regulatory Basis:</strong> FDA 21 CFR 820.100 &amp; 7.3(m) (${escapeHtml(formatConfluenceEnum(blast.fdaRecallClass))}) | <strong>AIAG-VDA Action Priority:</strong> ${escapeHtml(blast.actionPriority)} | <strong>Exposure Index:</strong> ${blast.rippleIndex}</p>`,
-    `<p><strong>D2 Problem Definition:</strong> ${escapeHtml(lot.partNumber)} - ${escapeHtml(lot.partName)} | <strong>Disposition:</strong> ${escapeHtml(formatConfluenceEnum(lot.status))} | <strong>Units at Risk:</strong> ${blast.unitsAtRisk.toLocaleString()}</p>`,
-    `<p><strong>D3 Interim Containment Action (ICA):</strong> ${escapeHtml(formatConfluenceEnum(blast.recommendedAction))} | <strong>Severity Score:</strong> ${blast.containmentRiskScore}/100 | <strong>Est. Recall Cost:</strong> $${blast.estimatedRecallCostUsd.toLocaleString()}</p>`,
+    `<h1>8D Incident &amp; Dependency Containment Report: ${escapeHtml(lot.lotCode)}</h1>`,
+    `<p><strong>Severity Classification:</strong> ${escapeHtml(formatConfluenceEnum(blast.fdaRecallClass))} | <strong>Action Priority:</strong> ${escapeHtml(blast.actionPriority)} | <strong>Exposure Index:</strong> ${blast.rippleIndex}</p>`,
+    `<p><strong>D2 Issue Definition:</strong> ${escapeHtml(lot.partNumber)} - ${escapeHtml(lot.partName)} | <strong>Release State:</strong> ${escapeHtml(formatConfluenceEnum(lot.status))} | <strong>Deployments Affected:</strong> ${blast.unitsAtRisk.toLocaleString()}</p>`,
+    `<p><strong>D3 Immediate Containment:</strong> ${escapeHtml(formatConfluenceEnum(blast.recommendedAction))} | <strong>Severity Score:</strong> ${blast.containmentRiskScore}/100 | <strong>Est. SLA Exposure:</strong> $${blast.estimatedRecallCostUsd.toLocaleString()}</p>`,
     fmeaSection,
-    `<p><strong>D4-D5 Root Cause &amp; Corrective Plan:</strong> Trace upstream supplier batch, validate backup supplier qualification, and implement incoming lot screening thresholds.</p>`,
-    `<p><strong>D6-D7 Verification &amp; Recurrence Prevention:</strong> Verify containment hold effectiveness in Jira Release Gate and update FMEA and Confluence SOP controls.</p>`,
-    `<h2>D8 Affected Regulated Assemblies</h2>`,
-    `<table><thead><tr><th>Assembly</th><th>Standard</th><th>Daily Downtime SLA</th></tr></thead><tbody>${asmRows}</tbody></table>`,
+    `<p><strong>D4-D5 Root Cause &amp; Rollback Plan:</strong> Pin verified fallback artifacts from the internal mirror, revoke compromised package tags, and enforce release hold checks in CI/CD.</p>`,
+    `<p><strong>D6-D7 Verification &amp; Prevention:</strong> Confirm workflow release gate blocks in Jira and update dependency scanning rules and service runbooks in Confluence.</p>`,
+    `<h2>D8 Affected Production Services</h2>`,
+    `<table><thead><tr><th>Service</th><th>Compliance Standard</th><th>Daily SLA Penalty</th></tr></thead><tbody>${asmRows}</tbody></table>`,
   ].join('');
 }
 

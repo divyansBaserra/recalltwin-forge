@@ -21,7 +21,14 @@ import {
 import { fetchJiraIssueSummary, createCapaJiraIssue, postClearanceComment } from './atlassianSync';
 import { syncLotsToTeamworkGraph } from './twgService';
 
-const VALID_STANDARDS = new Set<RegulatedStandard>(['FDA_21_CFR_820', 'ISO_26262', 'AS9100']);
+const VALID_STANDARDS = new Set<RegulatedStandard>([
+  'PCI_DSS_4_0',
+  'SOC2_TYPE_II',
+  'ISO_27001',
+  'FDA_21_CFR_820',
+  'ISO_26262',
+  'AS9100',
+]);
 
 export interface CreateLotInput {
   actorAccountId: string;
@@ -103,7 +110,7 @@ async function resolveOrCreateAssembly(
     return null;
   }
   const name = assertNonEmptyText(input.newAssemblyName, 'newAssemblyName', 120);
-  const std = assertStandard(input.newAssemblyStandard ?? 'FDA_21_CFR_820');
+  const std = assertStandard(input.newAssemblyStandard ?? 'PCI_DSS_4_0');
   const sla = assertPositiveNumber(input.newAssemblySlaPerDay ?? 12000, 'newAssemblySlaPerDay', 500000);
   const id = slugId('asm', name);
   if (!knownAssemblyIds.has(id)) {

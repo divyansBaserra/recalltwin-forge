@@ -1,6 +1,12 @@
 export type LotStatus = 'CLEARED' | 'AT_RISK' | 'QUARANTINED';
 
-export type RegulatedStandard = 'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100';
+export type RegulatedStandard =
+  | 'PCI_DSS_4_0'
+  | 'SOC2_TYPE_II'
+  | 'ISO_27001'
+  | 'FDA_21_CFR_820'
+  | 'ISO_26262'
+  | 'AS9100';
 
 export type ActionPriority = 'HIGH' | 'MEDIUM' | 'LOW';
 

@@ -15,7 +15,7 @@ export interface CreateLotFormPayload {
   newSupplierRegion?: string;
   assemblyId?: string;
   newAssemblyName?: string;
-  newAssemblyStandard?: 'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100';
+  newAssemblyStandard?: 'PCI_DSS_4_0' | 'SOC2_TYPE_II' | 'ISO_27001' | 'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100';
   newAssemblySlaPerDay?: number;
   issueKey?: string;
   autoCreateCapa?: boolean;
@@ -39,27 +39,27 @@ export const LotManagerModal: React.FC<Props> = ({
   onClose,
   onSubmit,
 }) => {
-  const [lotCode, setLotCode] = useState('B26-118A');
-  const [partNumber, setPartNumber] = useState('FLT-302');
-  const [partName, setPartName] = useState('Inline Airway Flow Calibration Sensor');
-  const [firmwareVersion, setFirmwareVersion] = useState('');
+  const [lotCode, setLotCode] = useState('REL-2611-118A');
+  const [partNumber, setPartNumber] = useState('@core/rate-limiter');
+  const [partName, setPartName] = useState('Redis Sliding-Window Rate Limiter');
+  const [firmwareVersion, setFirmwareVersion] = useState('v2.1.0');
   const [status, setStatus] = useState<'AT_RISK' | 'QUARANTINED' | 'CLEARED'>('AT_RISK');
   const [unitCount, setUnitCount] = useState('350');
   const [unitCostUsd, setUnitCostUsd] = useState('160');
 
   const [useNewSupplier, setUseNewSupplier] = useState(suppliers.length === 0);
   const [supplierId, setSupplierId] = useState(suppliers[0]?.id ?? '');
-  const [newSupplierName, setNewSupplierName] = useState('Meier Precision AG');
-  const [newSupplierRegion, setNewSupplierRegion] = useState('Basel, CH');
+  const [newSupplierName, setNewSupplierName] = useState('Docker Hub Upstream');
+  const [newSupplierRegion, setNewSupplierRegion] = useState('us-west-2');
 
   const [useNewAssembly, setUseNewAssembly] = useState(assemblies.length === 0);
   const [assemblyId, setAssemblyId] = useState(assemblies[0]?.id ?? '');
-  const [newAssemblyName, setNewAssemblyName] = useState('Infusion Controller IC-310');
-  const [newAssemblyStandard, setNewAssemblyStandard] = useState<'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100'>('FDA_21_CFR_820');
+  const [newAssemblyName, setNewAssemblyName] = useState('Webhook Dispatch Service');
+  const [newAssemblyStandard, setNewAssemblyStandard] = useState<'PCI_DSS_4_0' | 'SOC2_TYPE_II' | 'ISO_27001'>('PCI_DSS_4_0');
   const [newAssemblySlaPerDay, setNewAssemblySlaPerDay] = useState('14500');
   const [issueKey, setIssueKey] = useState('');
   const [autoCreateCapa, setAutoCreateCapa] = useState(true);
-  const [qaNote, setQaNote] = useState('Incoming QA inspection recorded +2.8% pressure offset at 37C');
+  const [qaNote, setQaNote] = useState('SCA pipeline flagged unauthenticated cache bypass on /v2/webhooks');
   const [localError, setLocalError] = useState<string | null>(null);
   const firstInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -138,38 +138,38 @@ export const LotManagerModal: React.FC<Props> = ({
     >
       <div className="rt-modal">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <h2 style={{ margin: 0, fontSize: 17 }}>Register Component Lot</h2>
+          <h2 style={{ margin: 0, fontSize: 17 }}>Register Package Release</h2>
           <button className="rt-btn" type="button" disabled={busy} onClick={onClose}>Close</button>
         </div>
         {displayedError && <div className="rt-banner rt-banner-error" role="alert">{displayedError}</div>}
 
         <form onSubmit={(e) => void handleFormSubmit(e)} className="rt-form-grid">
           <label className="rt-field">
-            <span>Lot Code *</span>
+            <span>Release Code *</span>
             <input ref={firstInputRef} className="rt-input" value={lotCode} onChange={(e) => setLotCode(e.target.value)} maxLength={48} />
           </label>
           <label className="rt-field">
-            <span>Part Number *</span>
+            <span>Package ID *</span>
             <input className="rt-input" value={partNumber} onChange={(e) => setPartNumber(e.target.value)} maxLength={48} />
           </label>
           <label className="rt-field">
-            <span>Component Name *</span>
+            <span>Service / SDK Name *</span>
             <input className="rt-input" value={partName} onChange={(e) => setPartName(e.target.value)} maxLength={120} />
           </label>
           <label className="rt-field">
-            <span>Firmware / Batch Rev</span>
-            <input className="rt-input" placeholder="e.g. fw-4.2.1" value={firmwareVersion} onChange={(e) => setFirmwareVersion(e.target.value)} maxLength={48} />
+            <span>Version Tag</span>
+            <input className="rt-input" placeholder="e.g. v4.2.1" value={firmwareVersion} onChange={(e) => setFirmwareVersion(e.target.value)} maxLength={48} />
           </label>
           <label className="rt-field">
-            <span>Initial Disposition</span>
+            <span>Initial Release Gate</span>
             <select className="rt-select" value={status} onChange={(e) => setStatus(e.target.value as CreateLotFormPayload['status'])}>
               <option value="AT_RISK">At Risk</option>
-              <option value="QUARANTINED">Quarantined</option>
+              <option value="QUARANTINED">On Hold</option>
               <option value="CLEARED">Cleared</option>
             </select>
           </label>
           <div className="rt-field">
-            <span>Unit Count / Cost (USD)</span>
+            <span>Active Nodes / Rollback Cost (USD)</span>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
                 className="rt-input"
@@ -194,20 +194,20 @@ export const LotManagerModal: React.FC<Props> = ({
 
           <div className="rt-field" style={{ gridColumn: '1 / -1' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Upstream Supplier</span>
+              <span>Upstream Registry / Source</span>
               {suppliers.length > 0 && (
                 <button type="button" className="rt-link-btn" onClick={() => setUseNewSupplier(!useNewSupplier)}>
-                  {useNewSupplier ? 'Choose Existing Supplier' : '+ Create New Supplier'}
+                  {useNewSupplier ? 'Choose Existing Registry' : '+ Add New Registry'}
                 </button>
               )}
             </div>
             {useNewSupplier ? (
               <div style={{ display: 'flex', gap: 8 }}>
-                <input className="rt-input" aria-label="New Supplier Name" placeholder="Supplier Name" value={newSupplierName} onChange={(e) => setNewSupplierName(e.target.value)} />
-                <input className="rt-input" aria-label="New Supplier Region" placeholder="Region (e.g. Munich, DE)" value={newSupplierRegion} onChange={(e) => setNewSupplierRegion(e.target.value)} />
+                <input className="rt-input" aria-label="New Registry Name" placeholder="Registry / Vendor Name" value={newSupplierName} onChange={(e) => setNewSupplierName(e.target.value)} />
+                <input className="rt-input" aria-label="New Registry Region" placeholder="Region (e.g. us-east-1)" value={newSupplierRegion} onChange={(e) => setNewSupplierRegion(e.target.value)} />
               </div>
             ) : (
-              <select className="rt-select" aria-label="Existing Upstream Supplier" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+              <select className="rt-select" aria-label="Existing Upstream Registry" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
                 {suppliers.map((s) => (
                   <option key={s.id} value={s.id}>{s.name} ({s.region})</option>
                 ))}
@@ -217,32 +217,32 @@ export const LotManagerModal: React.FC<Props> = ({
 
           <div className="rt-field" style={{ gridColumn: '1 / -1' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Downstream Regulated Assembly</span>
+              <span>Downstream Production Service</span>
               {assemblies.length > 0 && (
                 <button type="button" className="rt-link-btn" onClick={() => setUseNewAssembly(!useNewAssembly)}>
-                  {useNewAssembly ? 'Choose Existing Assembly' : '+ Create New Assembly'}
+                  {useNewAssembly ? 'Choose Existing Service' : '+ Add New Service'}
                 </button>
               )}
             </div>
             {useNewAssembly ? (
               <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 8 }}>
-                <input className="rt-input" aria-label="New Assembly Name" placeholder="Assembly Name" value={newAssemblyName} onChange={(e) => setNewAssemblyName(e.target.value)} />
+                <input className="rt-input" aria-label="New Service Name" placeholder="Service Name" value={newAssemblyName} onChange={(e) => setNewAssemblyName(e.target.value)} />
                 <select
                   className="rt-select"
-                  aria-label="Regulatory Standard"
+                  aria-label="Compliance Framework"
                   value={newAssemblyStandard}
                   onChange={(e) =>
-                    setNewAssemblyStandard(e.target.value as 'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100')
+                    setNewAssemblyStandard(e.target.value as 'PCI_DSS_4_0' | 'SOC2_TYPE_II' | 'ISO_27001')
                   }
                 >
-                  <option value="FDA_21_CFR_820">FDA 21 CFR 820</option>
-                  <option value="ISO_26262">ISO 26262</option>
-                  <option value="AS9100">AS9100</option>
+                  <option value="PCI_DSS_4_0">PCI-DSS 4.0</option>
+                  <option value="SOC2_TYPE_II">SOC 2 Type II</option>
+                  <option value="ISO_27001">ISO 27001</option>
                 </select>
                 <input className="rt-input" type="number" min={1} max={500000} aria-label="Daily SLA Penalty USD" placeholder="SLA $/day" value={newAssemblySlaPerDay} onChange={(e) => setNewAssemblySlaPerDay(e.target.value)} />
               </div>
             ) : (
-              <select className="rt-select" aria-label="Existing Downstream Assembly" value={assemblyId} onChange={(e) => setAssemblyId(e.target.value)}>
+              <select className="rt-select" aria-label="Existing Downstream Service" value={assemblyId} onChange={(e) => setAssemblyId(e.target.value)}>
                 {assemblies.map((a) => (
                   <option key={a.id} value={a.id}>{a.name} ({formatStandard(a.regulatedStandard)})</option>
                 ))}
@@ -251,8 +251,8 @@ export const LotManagerModal: React.FC<Props> = ({
           </div>
 
           <label className="rt-field" style={{ gridColumn: '1 / -1' }}>
-            <span>Inspection Note (Optional)</span>
-            <input className="rt-input" placeholder="e.g. 9/100 samples drifted >2.5% during incoming check" value={qaNote} onChange={(e) => setQaNote(e.target.value)} maxLength={200} />
+            <span>Security / CI Finding Note (Optional)</span>
+            <input className="rt-input" placeholder="e.g. SCA scan flagged CVE vulnerability on token parser" value={qaNote} onChange={(e) => setQaNote(e.target.value)} maxLength={200} />
           </label>
 
           <label className="rt-field" style={{ gridColumn: '1 / -1' }}>

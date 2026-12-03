@@ -37,7 +37,7 @@ export const TwgContextPanel: React.FC<Props> = ({
             </p>
           </div>
           <button className="rt-btn rt-btn-primary" disabled={busy} onClick={onSyncConnector}>
-            Sync Lots to Teamwork Graph
+            Sync Packages to Teamwork Graph
           </button>
         </div>
         <div style={{ marginTop: 10, fontSize: 12.5, color: '#44546f' }}>

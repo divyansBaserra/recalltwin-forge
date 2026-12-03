@@ -1,45 +1,48 @@
 const ACTION_LABELS: Record<string, string> = {
-  IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Place Batch on Hold & Open 8D CAPA',
-  ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Place Engineering Hold & Review Supplier',
-  MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor & Document in Confluence',
+  IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Hold Release & Start 8D Postmortem',
+  ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Place Hold & Audit Upstream Dependency',
+  MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor & Log in Confluence',
 };
 
 const DISPOSITION_LABELS: Record<string, string> = {
-  RETURN_TO_VENDOR_SCAR: 'Switch to Backup Supplier',
-  HOLD_PENDING_MRB: 'Hold for Quality Review',
-  REWORK: 'Authorized Rework',
-  SCRAP: 'Quarantine & Scrap',
+  RETURN_TO_VENDOR_SCAR: 'Switch to Verified Mirror',
+  HOLD_PENDING_MRB: 'Freeze Deployments (Review)',
+  REWORK: 'Pin Verified Version',
+  SCRAP: 'Revoke Package Tag',
 };
 
 const STANDARD_LABELS: Record<string, string> = {
-  FDA_21_CFR_820: 'FDA 21 CFR 820 (MedTech)',
-  ISO_26262: 'ISO 26262 (Automotive)',
-  AS9100: 'AS9100 (Aerospace)',
+  PCI_DSS_4_0: 'PCI-DSS 4.0',
+  SOC2_TYPE_II: 'SOC 2 Type II',
+  ISO_27001: 'ISO 27001',
+  FDA_21_CFR_820: 'FDA 21 CFR 820',
+  ISO_26262: 'ISO 26262',
+  AS9100: 'AS9100',
 };
 
 const FDA_CLASS_LABELS: Record<string, string> = {
-  CLASS_I: 'Class I (High)',
-  CLASS_II: 'Class II (Medium)',
-  CLASS_III: 'Class III (Low)',
+  CLASS_I: 'SEV-1 (Critical)',
+  CLASS_II: 'SEV-2 (High)',
+  CLASS_III: 'SEV-3 (Moderate)',
 };
 
 const STATUS_LABELS: Record<string, string> = {
-  QUARANTINED: 'Quarantined',
+  QUARANTINED: 'On Hold',
   AT_RISK: 'At Risk',
   CLEARED: 'Cleared',
 };
 
 const AUDIT_LABELS: Record<string, string> = {
-  LOT_REGISTERED: 'Lot Registered',
-  STATUS_QUARANTINED: 'Quarantine Applied',
+  LOT_REGISTERED: 'Package Registered',
+  STATUS_QUARANTINED: 'Release Hold Applied',
   STATUS_AT_RISK: 'Flagged At Risk',
-  STATUS_CLEARED: 'Cleared for Release',
-  DOSSIER_PUBLISHED: 'Report Published',
-  SME_ASSIGNED: 'Owner Assigned',
+  STATUS_CLEARED: 'Release Cleared',
+  DOSSIER_PUBLISHED: '8D Postmortem Published',
+  SME_ASSIGNED: 'Incident Owner Assigned',
   JIRA_LINKED: 'Jira Ticket Linked',
-  CAPA_PLAN_SPAWNED: 'Follow-Up Tasks Created',
-  QUARANTINE_HOLD_INITIATED: 'Quarantine Started',
-  IQC_WATCH_ALERT: 'Related Lot Flagged',
+  CAPA_PLAN_SPAWNED: '8D Follow-Ups Created',
+  QUARANTINE_HOLD_INITIATED: 'Hold Initiated',
+  IQC_WATCH_ALERT: 'Correlated Package Flagged',
 };
 
 function titleFallback(raw: string): string {

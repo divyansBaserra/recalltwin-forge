@@ -83,7 +83,7 @@ test('buildDossierStorageHtml escapes HTML/XSS payloads in Confluence storage ou
   assert.equal(html.includes('<script>'), false);
   assert.equal(html.includes('<img'), false);
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
-  assert.ok(html.includes('Class I (High)'));
+  assert.ok(html.includes('SEV-1 (Critical)'));
   assert.ok(html.includes('FDA 21 CFR 820 (MedTech)'));
   assert.ok(html.includes('HIGH'));
 
@@ -106,7 +106,7 @@ test('buildDossierStorageHtml escapes HTML/XSS payloads in Confluence storage ou
     readinessItems: [],
     siblingCorrelations: [],
   });
-  assert.ok(htmlWithTelemetry.includes('AIAG-VDA FMEA'));
+  assert.ok(htmlWithTelemetry.includes('Risk Priority'));
   assert.ok(htmlWithTelemetry.includes('280'));
   assert.ok(htmlWithTelemetry.includes('48 hrs'));
 });

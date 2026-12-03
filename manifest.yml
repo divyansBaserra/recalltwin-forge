@@ -11,13 +11,13 @@ app:
       required: false
   rovo:
     tag: recalltn
-    description: RecallTwin maps component lot traceability across regulated assemblies, Jira, Confluence, and Goals.
+    description: RecallTwin maps software package and release dependencies across Jira, Confluence, and Goals.
     keywords:
-      - recall
-      - capa
-      - manufacturing
-      - medtech
-      - quality
+      - devsecops
+      - dependencies
+      - release
+      - incident
+      - soc2
 
 modules:
   sql:
@@ -53,16 +53,16 @@ modules:
 
   rovo:agent:
     - key: recalltwin-capa-agent
-      name: RecallTwin CAPA Agent
+      name: RecallTwin Release Agent
       description: >
-        Analyzes component lot where-used impact, models quarantine hold and
-        backup supplier rerouting, selects low-load owners via Teamwork Graph,
-        and drafts 8D CAPA reports in Confluence.
+        Traces vulnerable package and SDK dependencies across production services,
+        simulates rollback vs outage SLA costs, routes incidents to available engineers
+        via Teamwork Graph, and drafts 8D postmortems in Confluence.
       prompt: prompts/capa-agent.md
       conversationStarters:
-        - Trace where-used impact for lot LOT-2026-402B
-        - Simulate backup supplier reroute for LOT-2026-402B
-        - Recommend an available owner for containment
+        - Trace downstream service impact for release REL-2610-402B
+        - Simulate fallback mirror reroute for REL-2610-402B
+        - Recommend an available engineer for incident containment
       actions:
         - trace-lot-blast-radius
         - simulate-quarantine-hold

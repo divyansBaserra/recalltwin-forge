@@ -36,7 +36,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
 
   async function copyRovoPrompt() {
     const selectedCode = lots.find((l) => l.id === selectedLotId)?.lotCode ?? selectedLotId;
-    const promptText = `Trace where-used impact for ${selectedCode}, compare backup supplier cost, and recommend an available owner.`;
+    const promptText = `Trace service dependency impact for ${selectedCode}, compare verified mirror rollback cost, and recommend an available engineer.`;
     try {
       await navigator.clipboard.writeText(promptText);
       setCopiedPrompt('COPIED');
@@ -130,18 +130,18 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
           <select className="rt-select" aria-label="Select MCP tool" value={toolKey} onChange={(e) => setToolKey(e.target.value as McpToolKey)}>
-            <option value="trace-lot-blast-radius">Trace Lot Where-Used Impact (trace-lot-blast-radius)</option>
-            <option value="simulate-quarantine-hold">Simulate Containment Cost (simulate-quarantine-hold)</option>
+            <option value="trace-lot-blast-radius">Trace Dependency Impact (trace-lot-blast-radius)</option>
+            <option value="simulate-quarantine-hold">Simulate Rollback Cost (simulate-quarantine-hold)</option>
             <option value="check-lot-clearance">Check Release Gate Status (check-lot-clearance)</option>
-            <option value="recommend-unloaded-sme">Recommend Available Owner (recommend-unloaded-sme)</option>
+            <option value="recommend-unloaded-sme">Recommend On-Call Owner (recommend-unloaded-sme)</option>
           </select>
 
           {toolKey !== 'recommend-unloaded-sme' && (
             <input
               className="rt-input"
-              aria-label="MCP target ID or issue key"
+              aria-label="MCP target release ID or Jira key"
               style={{ maxWidth: 220 }}
-              placeholder={toolKey === 'check-lot-clearance' ? 'Issue Key (e.g. KAN-1)' : 'Lot ID or Lot Code'}
+              placeholder={toolKey === 'check-lot-clearance' ? 'Issue Key (e.g. KAN-1)' : 'Release Code or Package ID'}
               value={targetInput}
               list="rt-lot-suggestions"
               onChange={(e) => setTargetInput(e.target.value)}
@@ -160,9 +160,9 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
               value={scenario}
               onChange={(e) => setScenario(e.target.value as typeof scenario)}
             >
-              <option value="REROUTE_BACKUP">Backup Supplier Reroute</option>
-              <option value="QUARANTINE_NOW">Immediate Quarantine Hold</option>
-              <option value="DELAYED_RECALL">Delayed Containment</option>
+              <option value="REROUTE_BACKUP">Switch to Verified Mirror</option>
+              <option value="QUARANTINE_NOW">Freeze Deployments Now</option>
+              <option value="DELAYED_RECALL">Delay Patch</option>
             </select>
           )}
         </div>

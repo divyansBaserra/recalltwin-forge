@@ -36,9 +36,15 @@ export function computeFmeaTelemetry(
   suppliers: Supplier[],
 ): FmeaTelemetry {
   const hasCriticalStd = blast.affectedAssemblies.some(
-    (a) => a.regulatedStandard === 'FDA_21_CFR_820' || a.regulatedStandard === 'AS9100',
+    (a) =>
+      a.regulatedStandard === 'PCI_DSS_4_0' ||
+      a.regulatedStandard === 'ISO_27001' ||
+      a.regulatedStandard === 'FDA_21_CFR_820' ||
+      a.regulatedStandard === 'AS9100',
   );
-  const hasAutoStd = blast.affectedAssemblies.some((a) => a.regulatedStandard === 'ISO_26262');
+  const hasAutoStd = blast.affectedAssemblies.some(
+    (a) => a.regulatedStandard === 'SOC2_TYPE_II' || a.regulatedStandard === 'ISO_26262',
+  );
 
   const severityBase = hasCriticalStd ? 9 : hasAutoStd ? 8 : 5;
   const severityScore = clampInt(severityBase + (lot.status === 'QUARANTINED' ? 1 : 0), 1, 10);
@@ -175,11 +181,11 @@ export function correlateSiblingContamination(
     }
     if (sameSupplier) {
       prob += 22;
-      signals.push('Same Supplier');
+      signals.push('Same Registry');
     }
     if (sharedAsm) {
       prob += 14;
-      signals.push('Shared Assembly');
+      signals.push('Shared Service');
     }
     if (targetLot.status === 'QUARANTINED') {
       prob += 6;

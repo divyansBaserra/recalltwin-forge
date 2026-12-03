@@ -18,9 +18,9 @@ interface Props {
 }
 
 const SCENARIO_LABELS: Record<SimulationDelta['scenario'], string> = {
-  REROUTE_BACKUP: 'Switch to Backup Supplier',
-  QUARANTINE_NOW: 'Quarantine Batch Now',
-  DELAYED_RECALL: 'Delay Action',
+  REROUTE_BACKUP: 'Switch to Verified Mirror',
+  QUARANTINE_NOW: 'Freeze Deployments Now',
+  DELAYED_RECALL: 'Delay Patch',
 };
 
 export const SimulationPanel: React.FC<Props> = ({
@@ -43,9 +43,9 @@ export const SimulationPanel: React.FC<Props> = ({
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <h3 style={{ margin: 0, letterSpacing: '-0.015em', color: '#172b4d' }}>Recovery Cost Simulator</h3>
+            <h3 style={{ margin: 0, letterSpacing: '-0.015em', color: '#172b4d' }}>Outage &amp; Rollback Cost Simulator</h3>
             <p className="rt-subtitle">
-              Model containment timing, batch coverage, and backup supplier capacity for <span className="rt-mono-chip">{targetLotCode ?? targetLotId}</span>.
+              Model patch delay, deployment scope, and verified mirror fallback capacity for <span className="rt-mono-chip">{targetLotCode ?? targetLotId}</span>.
             </p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
@@ -66,8 +66,8 @@ export const SimulationPanel: React.FC<Props> = ({
             </div>
             <div style={{ minWidth: 210, background: '#f7f8f9', border: '1px solid rgba(9, 30, 66, 0.08)', padding: '9px 13px', borderRadius: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 600 }}>
-                <span>Batch Coverage</span>
-                <span className="rt-mono-chip">{scopePct}% batch</span>
+                <span>Deployment Coverage</span>
+                <span className="rt-mono-chip">{scopePct}% services</span>
               </div>
               <input
                 type="range"
@@ -85,10 +85,10 @@ export const SimulationPanel: React.FC<Props> = ({
 
         <div className="rt-actions" style={{ marginTop: 14, marginBottom: 14 }}>
           <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => onSimulate('REROUTE_BACKUP')}>
-            Backup Supplier
+            Verified Mirror
           </button>
           <button className="rt-btn" disabled={busy} onClick={() => onSimulate('QUARANTINE_NOW')}>
-            Immediate Hold
+            Freeze Deploys
           </button>
           <button className="rt-btn rt-btn-danger" disabled={busy} onClick={() => onSimulate('DELAYED_RECALL')}>
             {delayDays}-Day Delay
@@ -138,8 +138,8 @@ export const SimulationPanel: React.FC<Props> = ({
               <tr>
                 <th>Strategy</th>
                 <th>Estimated Cost</th>
-                <th>vs. Unmitigated Baseline</th>
-                <th>Backup Capacity</th>
+                <th>vs. Unmitigated SLA Risk</th>
+                <th>Mirror Capacity</th>
                 <th>Recommended Action</th>
               </tr>
             </thead>
