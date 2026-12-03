@@ -18,9 +18,14 @@ interface Props {
   projectKey?: string;
   busy: boolean;
   onFocusLot: (lotId: string) => void;
+  onSimulateLot?: (lotId: string) => void;
   onQuickStatusChange: (lotId: string, status: 'QUARANTINED' | 'CLEARED') => Promise<void>;
+  onBulkHold?: (lotIds: string[]) => Promise<void>;
   onLinkIssue: (lotId: string, issueKey: string) => Promise<void>;
 }
+
+type MatrixStatusFilter = 'ALL' | 'QUARANTINED' | 'AT_RISK' | 'CLEARED';
+type SortField = 'LOT_CODE' | 'DEPLOYMENTS' | 'STATUS';
 
 export const TraceabilityMatrixPanel: React.FC<Props> = ({
   dataset,
@@ -29,18 +34,36 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
   projectKey,
   busy,
   onFocusLot,
+  onSimulateLot,
   onQuickStatusChange,
+  onBulkHold,
   onLinkIssue,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<MatrixStatusFilter>('ALL');
+  const [sortField, setSortField] = useState<SortField>('STATUS');
+  const [sortAsc, setSortAsc] = useState<boolean>(true);
+  const [expandedLotId, setExpandedLotId] = useState<string | null>(null);
+  const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanned, setScanned] = useState<ScannedIssue[] | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
 
+  const statusCounts = useMemo(
+    () => ({
+      ALL: dataset.lots.length,
+      QUARANTINED: dataset.lots.filter((l) => l.status === 'QUARANTINED').length,
+      AT_RISK: dataset.lots.filter((l) => l.status === 'AT_RISK').length,
+      CLEARED: dataset.lots.filter((l) => l.status === 'CLEARED').length,
+    }),
+    [dataset.lots],
+  );
+
   const visibleLots = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return dataset.lots;
-    return dataset.lots.filter((lot) => {
+    const filtered = dataset.lots.filter((lot) => {
+      if (statusFilter !== 'ALL' && lot.status !== statusFilter) return false;
+      if (!q) return true;
       const sup = dataset.suppliers.find((s) => s.id === lot.supplierId)?.name ?? '';
       const services = dataset.assemblies
         .filter((a) => a.lotIds.includes(lot.id))
@@ -50,7 +73,32 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
         .toLowerCase()
         .includes(q);
     });
-  }, [dataset, searchQuery]);
+    const statusRank: Record<string, number> = { QUARANTINED: 0, AT_RISK: 1, CLEARED: 2 };
+    return [...filtered].sort((a, b) => {
+      let cmp = 0;
+      if (sortField === 'DEPLOYMENTS') {
+        cmp = a.unitCount - b.unitCount;
+      } else if (sortField === 'STATUS') {
+        cmp = (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9);
+      } else {
+        cmp = a.lotCode.localeCompare(b.lotCode);
+      }
+      return sortAsc ? cmp : -cmp;
+    });
+  }, [dataset, searchQuery, statusFilter, sortField, sortAsc]);
+
+  function toggleSort(field: SortField) {
+    if (sortField === field) {
+      setSortAsc((prev) => !prev);
+    } else {
+      setSortField(field);
+      setSortAsc(field === 'LOT_CODE' || field === 'STATUS');
+    }
+  }
+
+  function toggleCheck(lotId: string) {
+    setCheckedIds((prev) => (prev.includes(lotId) ? prev.filter((id) => id !== lotId) : [...prev, lotId]));
+  }
 
   async function handleScanIssues() {
     setScanning(true);
@@ -79,23 +127,84 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
               Real-time release gate state, upstream registry mapping, and affected production services.
             </p>
           </div>
-          <input
-            className="rt-input"
-            style={{ maxWidth: 260 }}
-            placeholder="Search release, package, registry..."
-            aria-label="Search package releases"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
+          <div className="rt-actions" style={{ gap: 8 }}>
+            <div className="rt-actions" style={{ gap: 4 }}>
+              {(['ALL', 'QUARANTINED', 'AT_RISK', 'CLEARED'] as MatrixStatusFilter[]).map((sf) => (
+                <button
+                  key={sf}
+                  type="button"
+                  className={`rt-pill-btn ${statusFilter === sf ? 'rt-pill-btn-active' : ''}`}
+                  onClick={() => setStatusFilter(sf)}
+                >
+                  {sf === 'ALL' && `All (${statusCounts.ALL})`}
+                  {sf === 'QUARANTINED' && `Blocked (${statusCounts.QUARANTINED})`}
+                  {sf === 'AT_RISK' && `Watch (${statusCounts.AT_RISK})`}
+                  {sf === 'CLEARED' && `Cleared (${statusCounts.CLEARED})`}
+                </button>
+              ))}
+            </div>
+            <input
+              className="rt-input"
+              style={{ maxWidth: 240 }}
+              placeholder="Search release, package, registry..."
+              aria-label="Search package releases"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
         </div>
+        {checkedIds.length > 0 && onBulkHold && (
+          <div className="rt-bulk-bar">
+            <span>
+              <strong>{checkedIds.length}</strong> release(s) selected for batch containment
+            </span>
+            <div className="rt-actions" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className="rt-btn rt-btn-danger"
+                disabled={busy}
+                onClick={() => {
+                  const targets = [...checkedIds];
+                  setCheckedIds([]);
+                  void onBulkHold(targets);
+                }}
+              >
+                Hold Selected ({checkedIds.length})
+              </button>
+              <button type="button" className="rt-btn" onClick={() => setCheckedIds([])}>
+                Clear Selection
+              </button>
+            </div>
+          </div>
+        )}
         <table className="rt-table">
           <thead>
             <tr>
-              <th>Release ID</th>
+              <th style={{ width: 28 }}>
+                <input
+                  type="checkbox"
+                  aria-label="Select all visible releases"
+                  checked={visibleLots.length > 0 && visibleLots.every((l) => checkedIds.includes(l.id))}
+                  onChange={(e) => setCheckedIds(e.target.checked ? visibleLots.map((l) => l.id) : [])}
+                />
+              </th>
+              <th>
+                <button type="button" className="rt-sort-btn" onClick={() => toggleSort('LOT_CODE')}>
+                  Release ID {sortField === 'LOT_CODE' ? (sortAsc ? '▲' : '▼') : ''}
+                </button>
+              </th>
               <th>Package / Version</th>
               <th>Registry</th>
-              <th>Affected Services</th>
-              <th>Gate State</th>
+              <th>
+                <button type="button" className="rt-sort-btn" onClick={() => toggleSort('DEPLOYMENTS')}>
+                  Affected Services {sortField === 'DEPLOYMENTS' ? (sortAsc ? '▲' : '▼') : ''}
+                </button>
+              </th>
+              <th>
+                <button type="button" className="rt-sort-btn" onClick={() => toggleSort('STATUS')}>
+                  Gate State {sortField === 'STATUS' ? (sortAsc ? '▲' : '▼') : ''}
+                </button>
+              </th>
               <th>Quick Actions</th>
             </tr>
           </thead>
@@ -103,45 +212,87 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
             {visibleLots.map((lot) => {
               const supplier = dataset.suppliers.find((s) => s.id === lot.supplierId);
               const exposedAssemblies = dataset.assemblies.filter((a) => a.lotIds.includes(lot.id));
+              const isExpanded = expandedLotId === lot.id;
               const gateLabel =
                 lot.status === 'QUARANTINED' ? 'Blocked' : lot.status === 'AT_RISK' ? 'Watch' : 'Cleared';
               const nextStatus = lot.status === 'QUARANTINED' ? 'CLEARED' : 'QUARANTINED';
               return (
-                <tr key={lot.id}>
-                  <td>
-                    <span className="rt-mono-chip">{lot.lotCode}</span>
-                  </td>
-                  <td>
-                    <strong>{lot.partName}</strong>
-                    <div style={{ fontSize: 11.5, color: '#626f86' }}>
-                      {lot.partNumber} {lot.firmwareVersion ? `· ${lot.firmwareVersion}` : ''}
-                    </div>
-                  </td>
-                  <td>{supplier?.name ?? lot.supplierId}</td>
-                  <td>
-                    {exposedAssemblies.length > 0
-                      ? exposedAssemblies.map((a) => `${a.name} (${formatStandard(a.regulatedStandard)})`).join(', ')
-                      : 'None'}
-                  </td>
-                  <td>
-                    <span className={`rt-badge rt-badge-${lot.status}`}>{gateLabel}</span>
-                  </td>
-                  <td>
-                    <div className="rt-actions" style={{ gap: 6 }}>
-                      <button className="rt-btn" type="button" onClick={() => onFocusLot(lot.id)}>
-                        {lot.id === selectedLotId ? 'Focused' : 'Inspect'}
-                      </button>
+                <React.Fragment key={lot.id}>
+                  <tr>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${lot.lotCode}`}
+                        checked={checkedIds.includes(lot.id)}
+                        onChange={() => toggleCheck(lot.id)}
+                      />
+                    </td>
+                    <td>
                       <button
-                        className={`rt-btn ${nextStatus === 'QUARANTINED' ? 'rt-btn-subtle-danger' : 'rt-btn-subtle-success'}`}
                         type="button"
-                        disabled={busy}
-                        onClick={() => void onQuickStatusChange(lot.id, nextStatus)}
+                        className="rt-link-btn"
+                        onClick={() => setExpandedLotId(isExpanded ? null : lot.id)}
+                        title="Expand release telemetry"
                       >
-                        {nextStatus === 'QUARANTINED' ? 'Hold' : 'Clear'}
+                        <span className="rt-mono-chip">{lot.lotCode}</span>
                       </button>
-                    </div>
-                  </td>
-                </tr>
+                    </td>
+                    <td>
+                      <strong>{lot.partName}</strong>
+                      <div style={{ fontSize: 11.5, color: '#626f86' }}>
+                        {lot.partNumber} {lot.firmwareVersion ? `· ${lot.firmwareVersion}` : ''} · {lot.unitCount.toLocaleString()} nodes
+                      </div>
+                    </td>
+                    <td>{supplier?.name ?? lot.supplierId}</td>
+                    <td>
+                      {exposedAssemblies.length > 0
+                        ? exposedAssemblies.map((a) => `${a.name} (${formatStandard(a.regulatedStandard)})`).join(', ')
+                        : 'None'}
+                    </td>
+                    <td>
+                      <span className={`rt-badge rt-badge-${lot.status}`}>{gateLabel}</span>
+                    </td>
+                    <td>
+                      <div className="rt-actions" style={{ gap: 6 }}>
+                        <button className="rt-btn" type="button" onClick={() => onFocusLot(lot.id)}>
+                          {lot.id === selectedLotId ? 'Focused' : 'Inspect'}
+                        </button>
+                        <button
+                          className={`rt-btn ${nextStatus === 'QUARANTINED' ? 'rt-btn-subtle-danger' : 'rt-btn-subtle-success'}`}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void onQuickStatusChange(lot.id, nextStatus)}
+                        >
+                          {nextStatus === 'QUARANTINED' ? 'Hold' : 'Clear'}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                  {isExpanded && (
+                    <tr className="rt-detail-row">
+                      <td colSpan={7}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                          <div style={{ fontSize: 12.5, color: '#44546f' }}>
+                            <strong style={{ color: '#172b4d' }}>{lot.partNumber} {lot.firmwareVersion ?? ''}</strong>
+                            {' · '}Deployments: <strong>{lot.unitCount.toLocaleString()}</strong> @ ${lot.unitCostUsd}/node
+                            {' · '}Registry Risk: <strong>{supplier?.riskRating ?? 50}/100</strong>
+                            {' · '}Mirror Capacity: <strong>{supplier?.maxWeeklyCapacityUnits?.toLocaleString() ?? 'N/A'} nodes/wk</strong>
+                          </div>
+                          <div className="rt-actions" style={{ gap: 6 }}>
+                            <button className="rt-btn" type="button" onClick={() => onFocusLot(lot.id)}>
+                              Open Dependency Map
+                            </button>
+                            {onSimulateLot && (
+                              <button className="rt-btn rt-btn-primary" type="button" onClick={() => onSimulateLot(lot.id)}>
+                                Simulate Cost
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
               );
             })}
           </tbody>

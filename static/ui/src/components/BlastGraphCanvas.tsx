@@ -6,6 +6,8 @@ interface Props {
   edges: LotEdge[];
   selectedNodeId: string;
   onSelectNode: (nodeId: string) => void;
+  onPivotLot?: (lotId: string) => void;
+  onOpenNode?: (nodeId: string) => void;
 }
 
 interface PositionedNode extends GraphNodeView {
@@ -77,11 +79,19 @@ function matchesCategoryFilter(node: GraphNodeView, filter: CategoryFilter): boo
   return node.category === 'JIRA_ISSUE' || node.category === 'CONFLUENCE_SOP' || node.category === 'ATLASSIAN_GOAL';
 }
 
-export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId, onSelectNode }) => {
+export const BlastGraphCanvas: React.FC<Props> = ({
+  nodes,
+  edges,
+  selectedNodeId,
+  onSelectNode,
+  onPivotLot,
+  onOpenNode,
+}) => {
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('ALL');
   const [zoom, setZoom] = useState<number>(1);
+  const [traceSelectedOnly, setTraceSelectedOnly] = useState<boolean>(false);
 
   const focusNodeId = hoveredNodeId ?? selectedNodeId;
 
@@ -242,6 +252,14 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
         <div className="rt-actions" style={{ gap: 4 }}>
           <button
             type="button"
+            className={`rt-pill-btn ${traceSelectedOnly ? 'rt-pill-btn-active' : ''}`}
+            title="Dim unrelated branches to isolate the active node's dependencies"
+            onClick={() => setTraceSelectedOnly((prev) => !prev)}
+          >
+            {traceSelectedOnly ? 'Showing Active Path' : 'Isolate Path'}
+          </button>
+          <button
+            type="button"
             className="rt-icon-btn"
             aria-label="Zoom out dependency map"
             onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(2))))}
@@ -266,6 +284,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
               setZoom(1);
               setSearchQuery('');
               setCategoryFilter('ALL');
+              setTraceSelectedOnly(false);
             }}
           >
             Reset
@@ -323,9 +342,34 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
               node.status.toLowerCase().includes(queryLower);
             const matchesCat = matchesCategoryFilter(node, categoryFilter);
             const inConnectedPath = connectedIds.has(node.id);
-            const dimmed = (!matchesQuery || !matchesCat) || (hoveredNodeId !== null && !inConnectedPath);
+            const pathIsolated = (hoveredNodeId !== null || traceSelectedOnly) && !inConnectedPath;
+            const dimmed = (!matchesQuery || !matchesCat) || pathIsolated;
             const accent = statusStroke(node.status);
             const isQuarantinedOrigin = node.hop === 0 && node.status === 'QUARANTINED';
+
+            const handleArrowNav = (e: React.KeyboardEvent<SVGGElement>) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelectNode(node.id);
+                return;
+              }
+              if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                e.preventDefault();
+                const delta = e.key === 'ArrowRight' ? 1 : -1;
+                const next = nodes.find((candidate) => candidate.hop === node.hop + delta);
+                if (next) onSelectNode(next.id);
+                return;
+              }
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const sameHop = nodes.filter((candidate) => candidate.hop === node.hop);
+                const idx = sameHop.findIndex((candidate) => candidate.id === node.id);
+                if (idx >= 0 && sameHop.length > 1) {
+                  const nextIdx = (idx + (e.key === 'ArrowDown' ? 1 : sameHop.length - 1)) % sameHop.length;
+                  onSelectNode(sameHop[nextIdx].id);
+                }
+              }
+            };
 
             return (
               <g
@@ -335,14 +379,16 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
                 tabIndex={0}
                 aria-label={`${CATEGORY_LABELS[node.category] ?? node.category}: ${node.label} (${formatNodeMeta(node.status)})`}
                 onClick={() => onSelectNode(node.id)}
-                onMouseEnter={() => setHoveredNodeId(node.id)}
-                onMouseLeave={() => setHoveredNodeId(null)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectNode(node.id);
+                onDoubleClick={() => {
+                  if (node.category === 'LOT' && onPivotLot) {
+                    onPivotLot(node.id);
+                  } else if ((node.category === 'JIRA_ISSUE' || node.category === 'CONFLUENCE_SOP') && onOpenNode) {
+                    onOpenNode(node.id);
                   }
                 }}
+                onMouseEnter={() => setHoveredNodeId(node.id)}
+                onMouseLeave={() => setHoveredNodeId(null)}
+                onKeyDown={handleArrowNav}
                 style={{
                   cursor: 'pointer',
                   outline: 'none',

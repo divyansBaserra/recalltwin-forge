@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { invoke, NavigationTarget, router, view } from '@forge/bridge';
+import { events, invoke, NavigationTarget, router, rovo, showFlag, view } from '@forge/bridge';
 import { computeBlastRadius, simulateMitigation } from '../../../src/domain/blastRadius';
 import { computePrecisionRecallTelemetry } from '../../../src/domain/reliabilityEngine';
 import { BlastGraphCanvas } from './components/BlastGraphCanvas';
@@ -52,7 +52,35 @@ export const App: React.FC = () => {
   const [busy, setBusy] = useState<boolean>(false);
   const [notice, setNotice] = useState<{ text: string; linkUrl?: string; linkLabel?: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
+  const [rovoAvailable, setRovoAvailable] = useState<boolean>(false);
   const refreshSeqRef = useRef<number>(0);
+  const lastRefreshMsRef = useRef<number>(0);
+  const selectedLotIdRef = useRef<string>('lot-402');
+
+  selectedLotIdRef.current = selectedLotId;
+
+  function emitLiveUpdate(action: string, title: string, type: 'info' | 'success' | 'warning' | 'error' = 'info') {
+    try {
+      showFlag({ id: `rt-${Date.now()}`, title, type, isAutoDismiss: true });
+    } catch {
+      // Ignore outside Forge host
+    }
+    try {
+      void events.emit('recalltwin:state-updated', { action, at: Date.now() });
+    } catch {
+      // Ignore outside Forge host
+    }
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('recalltwin-live-sync');
+        ch.postMessage({ action, at: Date.now() });
+        ch.close();
+      }
+    } catch {
+      // Ignore unsupported environments
+    }
+  }
 
   async function refreshDashboard(lotId?: string, hopsOverride?: number) {
     const seq = ++refreshSeqRef.current;
@@ -104,6 +132,8 @@ export const App: React.FC = () => {
       }
     } finally {
       if (seq === refreshSeqRef.current) {
+        lastRefreshMsRef.current = Date.now();
+        setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
         setBusy(false);
       }
     }
@@ -111,6 +141,57 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void refreshDashboard();
+    void rovo
+      .isEnabled()
+      .then((enabled) => setRovoAvailable(Boolean(enabled)))
+      .catch(() => setRovoAvailable(false));
+
+    let unsubJira: (() => void) | undefined;
+    let unsubLocal: (() => void) | undefined;
+
+    void events
+      .on('JIRA_ISSUE_CHANGED', () => {
+        void refreshDashboard(selectedLotIdRef.current);
+      })
+      .then((sub) => {
+        unsubJira = sub?.unsubscribe;
+      })
+      .catch(() => {});
+
+    void events
+      .on('recalltwin:state-updated', () => {
+        void refreshDashboard(selectedLotIdRef.current);
+      })
+      .then((sub) => {
+        unsubLocal = sub?.unsubscribe;
+      })
+      .catch(() => {});
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel('recalltwin-live-sync');
+        bc.onmessage = () => {
+          void refreshDashboard(selectedLotIdRef.current);
+        };
+      }
+    } catch {
+      bc = null;
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastRefreshMsRef.current > 12_000) {
+        void refreshDashboard(selectedLotIdRef.current);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (bc) bc.close();
+      if (unsubJira) void unsubJira();
+      if (unsubLocal) void unsubLocal();
+    };
   }, []);
 
   async function openSafeUrl(url?: string) {
@@ -153,6 +234,7 @@ export const App: React.FC = () => {
         linkUrl: res.createdIssueKey ? `/browse/${res.createdIssueKey}` : undefined,
         linkLabel: res.createdIssueKey ? `Open ${res.createdIssueKey}` : undefined,
       });
+      emitLiveUpdate('DEMO_SEEDED', `Seeded ${res.seededLots} package releases`, 'success');
       await refreshDashboard('lot-402');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Demo seeding failed.');
@@ -178,6 +260,7 @@ export const App: React.FC = () => {
         linkUrl: res.linkedIssueKey ? `/browse/${res.linkedIssueKey}` : undefined,
         linkLabel: res.linkedIssueKey ? `Open ${res.linkedIssueKey}` : undefined,
       });
+      emitLiveUpdate('LOT_CREATED', `Registered release ${res.lot.lotCode}`, 'success');
       await refreshDashboard(res.lot.id);
     } catch (err) {
       setCreateModalError(err instanceof Error ? err.message : 'Failed to register lot.');
@@ -219,7 +302,9 @@ export const App: React.FC = () => {
       });
       setActionReason('');
       setSimulation(null);
-      setNotice({ text: `Release ${lotCode} updated to ${formatLotStatus(status)} (${reasonText}).` });
+      const label = formatLotStatus(status);
+      setNotice({ text: `Release ${lotCode} updated to ${label} (${reasonText}).` });
+      emitLiveUpdate('STATUS_UPDATED', `${lotCode} marked ${label}`, status === 'QUARANTINED' ? 'warning' : 'success');
       await refreshDashboard(lotId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Status update failed.');
@@ -279,6 +364,27 @@ export const App: React.FC = () => {
     .filter((s) => s.status !== 'QUARANTINED')
     .map((s) => s.lotId);
 
+  async function handleBulkHold(targetIds: string[]) {
+    if (targetIds.length === 0) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = (await invoke('cascadeHoldLotsAction', {
+        lotIds: targetIds,
+        reason: 'Batch containment hold triggered from Release Matrix',
+      })) as { quarantinedCount: number; lotCodes: string[] };
+      setSimulation(null);
+      setNotice({
+        text: `Placed ${res.quarantinedCount} release(s) on hold: ${res.lotCodes.join(', ')}.`,
+      });
+      emitLiveUpdate('BULK_HOLD', `Release hold placed on ${res.lotCodes.join(', ')}`, 'warning');
+      await refreshDashboard(selectedLotId);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Batch release hold failed.');
+      setBusy(false);
+    }
+  }
+
   async function handleCascadeHold() {
     if (unquarantinedSiblingIds.length === 0) return;
     setBusy(true);
@@ -292,6 +398,7 @@ export const App: React.FC = () => {
       setNotice({
         text: `Cascade hold applied to ${res.quarantinedCount} correlated sibling lot(s): ${res.lotCodes.join(', ')}.`,
       });
+      emitLiveUpdate('CASCADE_HOLD', `Cascade hold applied: ${res.lotCodes.join(', ')}`, 'warning');
       await refreshDashboard(selectedLotId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Cascade containment hold failed.');
@@ -477,6 +584,9 @@ export const App: React.FC = () => {
               text: `Confluence publish unavailable${res.errorReason ? ` (${res.errorReason})` : ''}; 8D markdown generated for local export.`,
             },
       );
+      if (res.published) {
+        emitLiveUpdate('DOSSIER_PUBLISHED', 'Published 8D Report to Confluence', 'success');
+      }
       await refreshDashboard(selectedLotId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to publish 8D report.');
@@ -518,6 +628,7 @@ export const App: React.FC = () => {
         linkUrl: `/browse/${res.issueKey}`,
         linkLabel: `Open ${res.issueKey}`,
       });
+      emitLiveUpdate('SME_ASSIGNED', `Assigned ${res.assigneeName} to ${res.issueKey}`, 'info');
       await refreshDashboard(selectedLotId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to assign SME.');
@@ -543,7 +654,15 @@ export const App: React.FC = () => {
             ? `${art.externalKey} · ${art.status ?? 'Linked'}`
             : `Level ${node.hop}`;
 
-    return (
+      const connectedNodes = (localBlast?.graphNodes ?? []).filter((candidate) =>
+        (localBlast?.graphEdges ?? []).some(
+          (edge) =>
+            (edge.sourceId === node.id && edge.targetId === candidate.id) ||
+            (edge.targetId === node.id && edge.sourceId === candidate.id),
+        ),
+      );
+
+      return (
       <div className="rt-card" style={{ padding: 16 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
           <div className="rt-prop-label">{formatNodeCategory(node.category)} · Level {node.hop}</div>
@@ -556,9 +675,27 @@ export const App: React.FC = () => {
         <div style={{ fontSize: 15, fontWeight: 700, color: '#172b4d', lineHeight: 1.3, marginBottom: 6 }}>
           {node.label}
         </div>
-        <div style={{ fontSize: 12.5, color: '#44546f', marginBottom: 12 }}>
+        <div style={{ fontSize: 12.5, color: '#44546f', marginBottom: 10 }}>
           {nodeTelemetry}
         </div>
+
+        {connectedNodes.length > 0 && (
+          <div style={{ marginBottom: 12 }}>
+            <div className="rt-prop-label" style={{ marginBottom: 5 }}>Connected Nodes ({connectedNodes.length})</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+              {connectedNodes.slice(0, 6).map((cn) => (
+                <button
+                  key={cn.id}
+                  type="button"
+                  className="rt-chip-btn"
+                  onClick={() => setSelectedNodeId(cn.id)}
+                >
+                  {cn.label.length > 22 ? `${cn.label.slice(0, 21)}...` : cn.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="rt-actions" style={{ gap: 6 }}>
           {isLotNode && node.id !== selectedLotId && (
@@ -788,6 +925,10 @@ export const App: React.FC = () => {
           </p>
         </div>
         <div className="rt-actions">
+          <span className="rt-live-chip" title="Subscribed to Jira issue and panel sync events">
+            <span className="rt-live-dot" />
+            Live Sync{lastSyncedAt ? ` · ${lastSyncedAt}` : ''}
+          </span>
           {lots.length > 0 && (
             <>
               <select
@@ -827,6 +968,31 @@ export const App: React.FC = () => {
                 ))}
               </select>
             </>
+          )}
+          <button
+            className="rt-btn"
+            type="button"
+            disabled={busy}
+            onClick={() => void refreshDashboard(selectedLotId)}
+            title="Sync latest Jira, Confluence, and SQL state"
+          >
+            Sync
+          </button>
+          {rovoAvailable && (
+            <button
+              className="rt-btn"
+              type="button"
+              onClick={() =>
+                void rovo.open({
+                  type: 'forge',
+                  agentName: 'RecallTwin Release Agent',
+                  agentKey: 'recalltwin-capa-agent',
+                  prompt: `Trace dependency risk and recommend containment steps for ${currentLot?.lotCode ?? selectedLotId} (${currentLot?.partNumber ?? ''}).`,
+                })
+              }
+            >
+              Ask Rovo
+            </button>
           )}
           <button
             className="rt-btn"
@@ -1038,6 +1204,17 @@ export const App: React.FC = () => {
                     edges={blast.graphEdges}
                     selectedNodeId={selectedNodeId}
                     onSelectNode={(id) => setSelectedNodeId(id)}
+                    onPivotLot={(lotId) => {
+                      setSelectedLotId(lotId);
+                      setSelectedNodeId(lotId);
+                      setSimulation(null);
+                    }}
+                    onOpenNode={(nodeId) => {
+                      const target = state.dataset.artifacts.find((a) => a.id === nodeId);
+                      if (target && isSafeAtlassianPath(target.url)) {
+                        void openSafeUrl(target.url);
+                      }
+                    }}
                   />
                 </div>
 
@@ -1232,6 +1409,77 @@ export const App: React.FC = () => {
                     </button>
                   </div>
                 </div>
+
+                {scenarioComparisons.length > 0 && (
+                  <div className="rt-card" style={{ padding: 16 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                      <div className="rt-prop-label">Live What-If Sandbox</div>
+                      <span className="rt-quiet-chip">{scopePct}% scope · {delayDays}d delay</span>
+                    </div>
+                    <div style={{ display: 'grid', gap: 10, marginBottom: 10 }}>
+                      <label style={{ display: 'grid', gap: 4, fontSize: 12, color: '#44546f' }}>
+                        <span style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span>Deployment Scope</span>
+                          <strong style={{ color: '#172b4d' }}>{scopePct}%</strong>
+                        </span>
+                        <input
+                          type="range"
+                          min={10}
+                          max={100}
+                          step={5}
+                          aria-label="Live deployment scope percentage"
+                          value={scopePct}
+                          onChange={(e) => setScopePct(Number(e.target.value))}
+                        />
+                      </label>
+                      <label style={{ display: 'grid', gap: 4, fontSize: 12, color: '#44546f' }}>
+                        <span style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span>Patch Delay Window</span>
+                          <strong style={{ color: '#172b4d' }}>{delayDays} days</strong>
+                        </span>
+                        <input
+                          type="range"
+                          min={1}
+                          max={30}
+                          step={1}
+                          aria-label="Live patch delay days"
+                          value={delayDays}
+                          onChange={(e) => setDelayDays(Number(e.target.value))}
+                        />
+                      </label>
+                    </div>
+                    {(() => {
+                      const mirror = scenarioComparisons.find((c) => c.scenario === 'REROUTE_BACKUP');
+                      const delay = scenarioComparisons.find((c) => c.scenario === 'DELAYED_RECALL');
+                      if (!mirror || !delay) return null;
+                      return (
+                        <div style={{ fontSize: 12, background: '#f7f8f9', border: '1px solid rgba(9,30,66,0.1)', borderRadius: 4, padding: '8px 10px', marginBottom: 10 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                            <span style={{ color: '#44546f' }}>Verified Mirror Cost</span>
+                            <strong style={{ color: '#216e4e' }}>
+                              ${mirror.simulatedExposureUsd.toLocaleString()} ({mirror.savingsUsd >= 0 ? '+' : '-'}${Math.abs(mirror.savingsUsd).toLocaleString()} saved)
+                            </strong>
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <span style={{ color: '#44546f' }}>Delay {delayDays}d Risk</span>
+                            <strong style={{ color: '#ae2a19' }}>${delay.simulatedExposureUsd.toLocaleString()}</strong>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                    <button
+                      type="button"
+                      className="rt-btn"
+                      style={{ width: '100%' }}
+                      onClick={() => {
+                        handleSimulate('REROUTE_BACKUP');
+                        setActiveTab('SIMULATOR');
+                      }}
+                    >
+                      Open Full Cost Simulator
+                    </button>
+                  </div>
+                )}
               </aside>
             </div>
           )}
@@ -1249,7 +1497,14 @@ export const App: React.FC = () => {
                 setSimulation(null);
                 setActiveTab('GRAPH');
               }}
+              onSimulateLot={(lotId) => {
+                setSelectedLotId(lotId);
+                setSelectedNodeId(lotId);
+                handleSimulate('REROUTE_BACKUP');
+                setActiveTab('SIMULATOR');
+              }}
               onQuickStatusChange={(lotId, status) => handleStatusChange(status, lotId)}
+              onBulkHold={handleBulkHold}
               onLinkIssue={handleLinkIssueFromScanner}
             />
           )}
