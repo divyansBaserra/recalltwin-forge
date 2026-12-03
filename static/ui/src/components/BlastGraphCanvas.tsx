@@ -17,9 +17,9 @@ interface PositionedNode extends GraphNodeView {
 
 type CategoryFilter = 'ALL' | 'PACKAGE' | 'SERVICE' | 'GOVERNANCE';
 
-const NODE_W = 204;
+const NODE_W = 194;
 const NODE_H = 66;
-const COL_GAP = 258;
+const COL_GAP = 264;
 const ROW_GAP = 100;
 const TOP_PAD = 44;
 
@@ -128,7 +128,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({
     return {
       positioned: posMap,
       hops: sortedHops,
-      svgWidth: Math.max(540, sortedHops.length * COL_GAP - 28),
+      svgWidth: Math.max(540, sortedHops.length * COL_GAP - 36),
       svgHeight: Math.max(280, TOP_PAD + maxRows * ROW_GAP + 26),
       connectedIds: conn,
     };
@@ -137,7 +137,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({
   const queryLower = searchQuery.trim().toLowerCase();
 
   const edgeItems = edges
-    .map((edge) => {
+    .map((edge, idx) => {
       const src = positioned.get(edge.sourceId);
       const dst = positioned.get(edge.targetId);
       if (!src || !dst) return null;
@@ -149,12 +149,12 @@ export const BlastGraphCanvas: React.FC<Props> = ({
       const y1 = src.y + NODE_H / 2;
       const x2 = forward ? dst.x : dst.x + NODE_W;
       const y2 = dst.y + NODE_H / 2;
-      const handle = Math.max(48, Math.abs(x2 - x1) * 0.54);
+      const handle = Math.max(46, Math.abs(x2 - x1) * 0.54);
       const c1x = x1 + (forward ? handle : -handle);
       const c2x = x2 - (forward ? handle : -handle);
       const d = `M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}`;
 
-      const t = 0.7;
+      const t = forward ? (idx % 2 === 0 ? 0.52 : 0.68) : 0.44;
       const omt = 1 - t;
       const lx = omt ** 3 * x1 + 3 * omt ** 2 * t * c1x + 3 * omt * t ** 2 * c2x + t ** 3 * x2;
       const ly = omt ** 3 * y1 + 3 * omt ** 2 * t * y1 + 3 * omt * t ** 2 * y2 + t ** 3 * y2;
@@ -202,17 +202,17 @@ export const BlastGraphCanvas: React.FC<Props> = ({
       .map((item, idx) => (
         <g key={`lbl-${item.edge.sourceId}-${item.edge.targetId}-${idx}`} transform={`translate(${item.lx.toFixed(1)}, ${item.ly.toFixed(1)})`}>
           <rect
-            x={-42}
-            y={-10}
-            width={84}
-            height={20}
-            rx={10}
+            x={-37}
+            y={-9}
+            width={74}
+            height={18}
+            rx={9}
             fill="#ffffff"
             stroke={item.isDanger ? 'rgba(201, 55, 44, 0.35)' : 'rgba(0, 82, 204, 0.3)'}
           />
           <text
-            y={3.5}
-            fontSize="9.5"
+            y={3}
+            fontSize="9"
             fontWeight="600"
             fill={item.isDanger ? '#ae2a19' : '#0052cc'}
             textAnchor="middle"

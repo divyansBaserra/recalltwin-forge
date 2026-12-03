@@ -180,7 +180,19 @@ export const SimulationPanel: React.FC<Props> = ({
                       {positive ? '+' : '-'}${Math.abs(row.savingsUsd).toLocaleString()} ({row.exposureReductionPct}%)
                     </td>
                     <td>{row.capacityCoveragePct}%</td>
-                    <td><span className="rt-badge rt-badge-AT_RISK">{formatDisposition(row.recommendedDisposition)}</span></td>
+                    <td>
+                      <span
+                        className={`rt-badge ${
+                          row.scenario === 'REROUTE_BACKUP'
+                            ? 'rt-badge-CLEARED'
+                            : row.scenario === 'QUARANTINE_NOW'
+                              ? 'rt-badge-AT_RISK'
+                              : 'rt-badge-QUARANTINED'
+                        }`}
+                      >
+                        {formatDisposition(row.recommendedDisposition)}
+                      </span>
+                    </td>
                   </tr>
                 );
               })}

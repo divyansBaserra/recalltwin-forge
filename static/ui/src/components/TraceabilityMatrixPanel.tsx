@@ -118,7 +118,7 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
   return (
     <div style={{ display: 'grid', gap: 14 }}>
       <div className="rt-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
           <div>
             <h3 style={{ margin: '0 0 4px', fontSize: 15, letterSpacing: '-0.015em', color: '#172b4d' }}>
               Package &amp; Release Dependency Matrix
@@ -127,31 +127,29 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
               Real-time release gate state, upstream registry mapping, and affected production services.
             </p>
           </div>
-          <div className="rt-actions" style={{ gap: 8 }}>
-            <div className="rt-actions" style={{ gap: 4 }}>
-              {(['ALL', 'QUARANTINED', 'AT_RISK', 'CLEARED'] as MatrixStatusFilter[]).map((sf) => (
-                <button
-                  key={sf}
-                  type="button"
-                  className={`rt-pill-btn ${statusFilter === sf ? 'rt-pill-btn-active' : ''}`}
-                  onClick={() => setStatusFilter(sf)}
-                >
-                  {sf === 'ALL' && `All (${statusCounts.ALL})`}
-                  {sf === 'QUARANTINED' && `Blocked (${statusCounts.QUARANTINED})`}
-                  {sf === 'AT_RISK' && `Watch (${statusCounts.AT_RISK})`}
-                  {sf === 'CLEARED' && `Cleared (${statusCounts.CLEARED})`}
-                </button>
-              ))}
-            </div>
-            <input
-              className="rt-input"
-              style={{ maxWidth: 240 }}
-              placeholder="Search release, package, registry..."
-              aria-label="Search package releases"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </div>
+          <input
+            className="rt-input"
+            style={{ maxWidth: 250 }}
+            placeholder="Search release, package, registry..."
+            aria-label="Search package releases"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
+        <div className="rt-actions" style={{ gap: 6, marginBottom: 12 }}>
+          {(['ALL', 'QUARANTINED', 'AT_RISK', 'CLEARED'] as MatrixStatusFilter[]).map((sf) => (
+            <button
+              key={sf}
+              type="button"
+              className={`rt-pill-btn ${statusFilter === sf ? 'rt-pill-btn-active' : ''}`}
+              onClick={() => setStatusFilter(sf)}
+            >
+              {sf === 'ALL' && `All (${statusCounts.ALL})`}
+              {sf === 'QUARANTINED' && `Blocked (${statusCounts.QUARANTINED})`}
+              {sf === 'AT_RISK' && `Watch (${statusCounts.AT_RISK})`}
+              {sf === 'CLEARED' && `Cleared (${statusCounts.CLEARED})`}
+            </button>
+          ))}
         </div>
         {checkedIds.length > 0 && onBulkHold && (
           <div className="rt-bulk-bar">
@@ -252,13 +250,14 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
                     <td>
                       <span className={`rt-badge rt-badge-${lot.status}`}>{gateLabel}</span>
                     </td>
-                    <td>
-                      <div className="rt-actions" style={{ gap: 6 }}>
-                        <button className="rt-btn" type="button" onClick={() => onFocusLot(lot.id)}>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <div className="rt-actions" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                        <button className="rt-btn" style={{ padding: '4px 10px', fontSize: 12 }} type="button" onClick={() => onFocusLot(lot.id)}>
                           {lot.id === selectedLotId ? 'Focused' : 'Inspect'}
                         </button>
                         <button
                           className={`rt-btn ${nextStatus === 'QUARANTINED' ? 'rt-btn-subtle-danger' : 'rt-btn-subtle-success'}`}
+                          style={{ padding: '4px 10px', fontSize: 12 }}
                           type="button"
                           disabled={busy}
                           onClick={() => void onQuickStatusChange(lot.id, nextStatus)}
