@@ -155,7 +155,7 @@ export const SimulationPanel: React.FC<Props> = ({
                       : '#c9372c';
                 const isOptimal = row.scenario === 'REROUTE_BACKUP' && positive;
                 const label =
-                  row.scenario === 'DELAYED_RECALL' ? `Delay Action (${delayDays} Days)` : SCENARIO_LABELS[row.scenario];
+                  row.scenario === 'DELAYED_RECALL' ? `Delay Patch (${delayDays} Days)` : SCENARIO_LABELS[row.scenario];
                 return (
                   <tr key={row.scenario}>
                     <td>

@@ -15,9 +15,9 @@ interface PositionedNode extends GraphNodeView {
 
 type CategoryFilter = 'ALL' | 'PACKAGE' | 'SERVICE' | 'GOVERNANCE';
 
-const NODE_W = 224;
+const NODE_W = 204;
 const NODE_H = 66;
-const COL_GAP = 312;
+const COL_GAP = 258;
 const ROW_GAP = 100;
 const TOP_PAD = 44;
 
@@ -118,7 +118,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
     return {
       positioned: posMap,
       hops: sortedHops,
-      svgWidth: Math.max(660, sortedHops.length * COL_GAP + 20),
+      svgWidth: Math.max(540, sortedHops.length * COL_GAP - 28),
       svgHeight: Math.max(280, TOP_PAD + maxRows * ROW_GAP + 26),
       connectedIds: conn,
     };
@@ -353,24 +353,24 @@ export const BlastGraphCanvas: React.FC<Props> = ({ nodes, edges, selectedNodeId
                 <rect
                   width={NODE_W}
                   height={NODE_H}
-                  rx={10}
-                  fill={isSelected ? '#f4f8ff' : isQuarantinedOrigin ? '#fff9f8' : '#ffffff'}
+                  rx={6}
+                  fill={isSelected ? '#e9f2ff' : isQuarantinedOrigin ? '#fff9f8' : '#ffffff'}
                   stroke={
                     isSelected || isHovered
                       ? '#0052cc'
                       : isQuarantinedOrigin
-                        ? 'rgba(201, 55, 44, 0.38)'
-                        : '#dfe1e6'
+                        ? 'rgba(201, 55, 44, 0.35)'
+                        : 'rgba(9, 30, 66, 0.14)'
                   }
                   strokeWidth={isSelected ? 2 : isHovered ? 1.5 : 1}
                   filter="url(#rt-node-shadow)"
                 />
-                <rect x={7} y={11} width={4} height={NODE_H - 22} rx={2} fill={accent} />
-                <text x={19} y={22} fontSize="9.5" fontWeight="600" letterSpacing="0.03em" fill="#626f86">
-                  {CATEGORY_LABELS[node.category] ?? node.category} · {formatNodeMeta(node.status)}
+                <rect x={0} y={0} width={4} height={NODE_H} rx={2} fill={accent} />
+                <text x={14} y={22} fontSize="10" fontWeight="700" letterSpacing="0.04em" fill="#44546f">
+                  {(CATEGORY_LABELS[node.category] ?? node.category).toUpperCase()} · {formatNodeMeta(node.status).toUpperCase()}
                 </text>
-                <text x={19} y={44} fontSize="12.5" fontWeight="600" fill="#172b4d">
-                  {node.label.length > 25 ? `${node.label.slice(0, 24)}...` : node.label}
+                <text x={14} y={44} fontSize="13" fontWeight="600" fill="#172b4d">
+                  {node.label.length > 22 ? `${node.label.slice(0, 21)}...` : node.label}
                 </text>
               </g>
             );

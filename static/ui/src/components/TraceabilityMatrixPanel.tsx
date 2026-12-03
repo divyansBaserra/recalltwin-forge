@@ -132,7 +132,7 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
                         {lot.id === selectedLotId ? 'Focused' : 'Inspect'}
                       </button>
                       <button
-                        className={`rt-btn ${nextStatus === 'QUARANTINED' ? 'rt-btn-danger' : 'rt-btn-success'}`}
+                        className={`rt-btn ${nextStatus === 'QUARANTINED' ? 'rt-btn-subtle-danger' : 'rt-btn-subtle-success'}`}
                         type="button"
                         disabled={busy}
                         onClick={() => void onQuickStatusChange(lot.id, nextStatus)}

@@ -74,17 +74,17 @@ export function formatLotStatus(code: string): string {
 }
 
 const ARTIFACT_KIND_LABELS: Record<string, string> = {
-  JIRA_ISSUE: 'Jira Issue',
-  CONFLUENCE_SOP: 'Confluence SOP',
+  JIRA_ISSUE: 'Jira Incident',
+  CONFLUENCE_SOP: 'Confluence Runbook',
   ATLASSIAN_GOAL: 'Atlassian Goal',
 };
 
 const NODE_CATEGORY_LABELS: Record<string, string> = {
-  SUPPLIER: 'Supplier',
-  LOT: 'Component Lot',
-  ASSEMBLY: 'Product Assembly',
-  JIRA_ISSUE: 'Jira Issue',
-  CONFLUENCE_SOP: 'Confluence SOP',
+  SUPPLIER: 'Registry',
+  LOT: 'Package Release',
+  ASSEMBLY: 'Service',
+  JIRA_ISSUE: 'Jira Incident',
+  CONFLUENCE_SOP: 'Confluence Runbook',
   ATLASSIAN_GOAL: 'Atlassian Goal',
 };
 
