@@ -412,10 +412,46 @@ export const BlastGraphCanvas: React.FC<Props> = ({
                   filter="url(#rt-node-shadow)"
                 />
                 <rect x={0} y={0} width={4} height={NODE_H} rx={2} fill={accent} />
-                <text x={14} y={22} fontSize="10" fontWeight="700" letterSpacing="0.04em" fill="#44546f">
+                <g transform="translate(13, 12)" fill="none" stroke={accent} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+                  {node.category === 'SUPPLIER' && (
+                    <>
+                      <rect x={1} y={1} width={10} height={4} rx={1} />
+                      <rect x={1} y={7} width={10} height={4} rx={1} />
+                    </>
+                  )}
+                  {node.category === 'LOT' && (
+                    <polygon points="6,1 11,3.5 11,8.5 6,11 1,8.5 1,3.5" />
+                  )}
+                  {node.category === 'ASSEMBLY' && (
+                    <>
+                      <polyline points="1,4 6,1.5 11,4 6,6.5 1,4" />
+                      <polyline points="1,8 6,10.5 11,8" />
+                    </>
+                  )}
+                  {node.category === 'JIRA_ISSUE' && (
+                    <>
+                      <rect x={1.5} y={1.5} width={9} height={9} rx={1.5} />
+                      <polyline points="3.5,6 5.3,7.8 8.7,4.2" />
+                    </>
+                  )}
+                  {node.category === 'CONFLUENCE_SOP' && (
+                    <>
+                      <rect x={2} y={1} width={8} height={10} rx={1} />
+                      <line x1={4} y1={4.5} x2={8} y2={4.5} />
+                      <line x1={4} y1={7.5} x2={7} y2={7.5} />
+                    </>
+                  )}
+                  {node.category === 'ATLASSIAN_GOAL' && (
+                    <>
+                      <circle cx={6} cy={6} r={4.5} />
+                      <circle cx={6} cy={6} r={1.6} fill={accent} />
+                    </>
+                  )}
+                </g>
+                <text x={30} y={22} fontSize="10" fontWeight="700" letterSpacing="0.04em" fill="#44546f">
                   {(CATEGORY_LABELS[node.category] ?? node.category).toUpperCase()} · {formatNodeMeta(node.status).toUpperCase()}
                 </text>
-                <text x={14} y={44} fontSize="13" fontWeight="600" fill="#172b4d">
+                <text x={14} y={45} fontSize="13" fontWeight="600" fill="#172b4d">
                   {node.label.length > 22 ? `${node.label.slice(0, 21)}...` : node.label}
                 </text>
               </g>

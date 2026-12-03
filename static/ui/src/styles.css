@@ -1,7 +1,16 @@
 :root {
+  --rt-surface-sunken: var(--ds-surface-sunken, #f7f8f9);
+  --rt-surface-raised: var(--ds-surface-raised, #ffffff);
+  --rt-surface-neutral: var(--ds-background-neutral, #f1f2f4);
+  --rt-ink: var(--ds-text, #172b4d);
+  --rt-ink-subtle: var(--ds-text-subtle, #44546f);
+  --rt-ink-subtlest: var(--ds-text-subtlest, #626f86);
+  --rt-border: var(--ds-border, rgba(9, 30, 66, 0.14));
+  --rt-brand: var(--ds-background-brand-bold, #0052cc);
+  --rt-brand-subtle: var(--ds-background-selected, #e9f2ff);
   font-family: 'Atlassian Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, sans-serif;
-  color: #172b4d;
-  background-color: #f7f8f9;
+  color: var(--rt-ink);
+  background-color: var(--rt-surface-sunken);
   line-height: 1.45;
   text-rendering: optimizeLegibility;
   font-synthesis: none;
@@ -16,7 +25,8 @@
 body {
   margin: 0;
   padding: 0;
-  background-color: #f7f8f9;
+  color: var(--rt-ink);
+  background-color: var(--rt-surface-sunken);
 }
 
 .rt-shell {
@@ -793,10 +803,62 @@ input[type='range']::-webkit-slider-thumb {
   padding: 8px 12px;
   margin-bottom: 10px;
   border-radius: 4px;
-  background: #e9f2ff;
+  background: var(--rt-brand-subtle);
   border: 1px solid rgba(0, 82, 204, 0.25);
   font-size: 12.5px;
-  color: #09326c;
+  color: var(--rt-ink);
+}
+
+.rt-score-track {
+  height: 5px;
+  width: 100%;
+  border-radius: 3px;
+  background: var(--rt-surface-neutral);
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.rt-score-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rt-scorecard-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.rt-gate-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--rt-border);
+  background: var(--rt-surface-sunken);
+  color: var(--rt-ink);
+}
+
+.rt-gate-chip-pass {
+  background: #dcfff1;
+  border-color: rgba(31, 132, 90, 0.28);
+  color: #216e4e;
+}
+
+.rt-gate-chip-warn {
+  background: #fff7d6;
+  border-color: rgba(207, 159, 2, 0.35);
+  color: #7f5f01;
+  cursor: pointer;
+}
+
+.rt-gate-chip-warn:hover {
+  background: #f5cd47;
 }
 
 @media print {

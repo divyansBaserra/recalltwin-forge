@@ -94,7 +94,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
           <div>
             <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Automation Tools &amp; Audit Trail</h3>
             <p className="rt-subtitle">
-              Invoke registered <code>recalltwin-mcp</code> server tools and review immutable lot disposition logs.
+              Invoke registered <code>recalltwin-mcp</code> server tools and review immutable release gate logs.
             </p>
           </div>
           <div className="rt-actions">
@@ -184,7 +184,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
           <input
             className="rt-input"
             style={{ maxWidth: 240 }}
-            placeholder="Filter by lot, event, or detail..."
+            placeholder="Filter by release, event, or detail..."
             value={auditFilter}
             onChange={(e) => setAuditFilter(e.target.value)}
           />
@@ -193,7 +193,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
           <thead>
             <tr>
               <th>Timestamp</th>
-              <th>Lot</th>
+              <th>Release</th>
               <th>Event</th>
               <th>Detail</th>
             </tr>

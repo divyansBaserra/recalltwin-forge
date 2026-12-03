@@ -140,6 +140,7 @@ export const App: React.FC = () => {
   }
 
   useEffect(() => {
+    void view.theme?.enable().catch(() => {});
     void refreshDashboard();
     void rovo
       .isEnabled()
@@ -853,12 +854,24 @@ export const App: React.FC = () => {
               </div>
             </div>
             {telemetry && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
-                <span className="rt-mono-chip">
-                  FMEA RPN: {telemetry.fmea.rpn} (S{telemetry.fmea.severityScore}·O{telemetry.fmea.occurrenceScore}·D{telemetry.fmea.detectionScore})
-                </span>
-                <span className="rt-mono-chip">Mirror Buffer: {telemetry.fmea.bufferHours}h</span>
-                <span className="rt-mono-chip">Single-Registry Risk: {telemetry.fmea.spofRiskPct}%</span>
+              <div style={{ marginBottom: 10 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                  <span className="rt-mono-chip">
+                    FMEA RPN: {telemetry.fmea.rpn} (S{telemetry.fmea.severityScore}·O{telemetry.fmea.occurrenceScore}·D{telemetry.fmea.detectionScore})
+                  </span>
+                  <span className="rt-mono-chip">Mirror Buffer: {telemetry.fmea.bufferHours}h</span>
+                  <span className="rt-mono-chip">Single-Registry Risk: {telemetry.fmea.spofRiskPct}%</span>
+                  <span className="rt-mono-chip">8D Readiness: {telemetry.readinessPct}%</span>
+                </div>
+                <div className="rt-score-track" aria-label={`8D containment readiness ${telemetry.readinessPct} percent`}>
+                  <div
+                    className="rt-score-fill"
+                    style={{
+                      width: `${telemetry.readinessPct}%`,
+                      background: telemetry.readinessPct >= 80 ? '#1f845a' : telemetry.readinessPct >= 50 ? '#cf9f02' : '#c9372c',
+                    }}
+                  />
+                </div>
               </div>
             )}
             {blast.affectedAssemblies.length > 0 && (
@@ -1093,6 +1106,23 @@ export const App: React.FC = () => {
                 </span>
                 <span className="rt-quiet-chip">{currentLot?.lotCode}</span>
               </div>
+              {telemetry && (
+                <div style={{ marginTop: 6 }}>
+                  <div className="rt-kpi-sub" style={{ marginTop: 0, display: 'flex', justifyContent: 'space-between' }}>
+                    <span>8D Readiness</span>
+                    <strong style={{ color: '#172b4d' }}>{telemetry.readinessPct}%</strong>
+                  </div>
+                  <div className="rt-score-track" style={{ marginTop: 4 }}>
+                    <div
+                      className="rt-score-fill"
+                      style={{
+                        width: `${telemetry.readinessPct}%`,
+                        background: telemetry.readinessPct >= 80 ? '#1f845a' : telemetry.readinessPct >= 50 ? '#cf9f02' : '#c9372c',
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
             <div className="rt-summary-cell">
               <div className="rt-kpi-label">Risk Score</div>
@@ -1287,6 +1317,30 @@ export const App: React.FC = () => {
                       </button>
                     </div>
                   </div>
+
+                  {telemetry && telemetry.readinessItems.length > 0 && (
+                    <div className="rt-scorecard-pills" aria-label="8D release scorecard gates">
+                      {telemetry.readinessItems.map((item) =>
+                        item.passed ? (
+                          <span key={item.gate} className="rt-gate-chip rt-gate-chip-pass">
+                            <span className="rt-dot" style={{ background: '#1f845a', marginRight: 2 }} />
+                            {item.gate} · {item.label}
+                          </span>
+                        ) : (
+                          <button
+                            key={item.gate}
+                            type="button"
+                            className="rt-gate-chip rt-gate-chip-warn"
+                            title={item.remediation}
+                            onClick={() => setShowComplianceDrawer(true)}
+                          >
+                            <span className="rt-dot" style={{ background: '#cf9f02', marginRight: 2 }} />
+                            {item.gate} · {item.label}
+                          </button>
+                        ),
+                      )}
+                    </div>
+                  )}
 
                   {showComplianceDrawer && (
                     <div style={{ marginTop: 14, display: 'grid', gap: 16 }}>
