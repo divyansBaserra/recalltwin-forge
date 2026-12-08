@@ -252,7 +252,8 @@ export async function ingestSbomWebhook(req: WebTriggerRequest): Promise<StaticW
       createdLots.push(lot);
     }
 
-    await syncLotsToTeamworkGraph(createdLots);
+    const refreshed = await loadGraphDataset(createdLots[0]?.id ?? items[0].lotCode, projectKey);
+    await syncLotsToTeamworkGraph(createdLots, refreshed);
     return staticResult('ok');
   } catch (err) {
     if (err instanceof ValidationError || err instanceof SyntaxError) {

@@ -107,7 +107,11 @@ export async function validateReleaseGateTransition(
     const verdict = evaluateIssueReleaseGate(issueKey, summary, dataset);
 
     if (dataset.lots.length > 0 && (resolvedId || !verdict.result)) {
+      const trackedEdge = resolvedId
+        ? dataset.edges.find((e) => e.targetId === resolvedId && e.relation === 'TRACKED_IN_JIRA')
+        : undefined;
       const targetLot =
+        (trackedEdge ? dataset.lots.find((l) => l.id === trackedEdge.sourceId) : undefined) ??
         (resolvedId ? dataset.lots.find((l) => l.id === resolvedId) : undefined) ??
         matchLotMentionInText(summary, dataset.lots);
       if (targetLot) {

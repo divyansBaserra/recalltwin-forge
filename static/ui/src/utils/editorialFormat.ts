@@ -43,6 +43,11 @@ const AUDIT_LABELS: Record<string, string> = {
   CAPA_PLAN_SPAWNED: '8D Follow-Ups Created',
   QUARANTINE_HOLD_INITIATED: 'Hold Initiated',
   IQC_WATCH_ALERT: 'Correlated Package Flagged',
+  SBOM_INGESTED: 'CI/CD SBOM Ingested',
+  WORKFLOW_GATE_PASSED: 'Workflow Gate Cleared',
+  WORKFLOW_GATE_BLOCKED: 'Workflow Gate Blocked',
+  CASCADE_HOLD: 'Cascade Hold Applied',
+  TWG_OBJECT_SYNC: 'Teamwork Graph Synced',
 };
 
 function titleFallback(raw: string): string {
