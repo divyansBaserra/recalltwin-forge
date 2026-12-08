@@ -15,6 +15,8 @@ interface Props {
   issueKey?: string;
   projectKey?: string;
   auditEvents: AuditEventRow[];
+  auditTotalCount?: number;
+  auditHasMore?: boolean;
 }
 
 interface McpRunResult {
@@ -23,7 +25,21 @@ interface McpRunResult {
   data?: unknown;
 }
 
-export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey, projectKey, auditEvents }) => {
+interface SbomWebhookInfo {
+  url: string | null;
+  tokenPreview: string;
+  token?: string;
+}
+
+export const McpConsolePanel: React.FC<Props> = ({
+  lots,
+  selectedLotId,
+  issueKey,
+  projectKey,
+  auditEvents,
+  auditTotalCount,
+  auditHasMore,
+}) => {
   const [toolKey, setToolKey] = useState<McpToolKey>('trace-lot-blast-radius');
   const [targetInput, setTargetInput] = useState<string>(selectedLotId || 'lot-402');
   const [scenario, setScenario] = useState<'REROUTE_BACKUP' | 'QUARANTINE_NOW' | 'DELAYED_RECALL'>('REROUTE_BACKUP');
@@ -31,8 +47,56 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
   const [mcpResult, setMcpResult] = useState<McpRunResult | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [auditFilter, setAuditFilter] = useState('');
+  const [extraAudit, setExtraAudit] = useState<AuditEventRow[]>([]);
+  const [hasMoreAudit, setHasMoreAudit] = useState<boolean>(Boolean(auditHasMore));
+  const [loadingAudit, setLoadingAudit] = useState<boolean>(false);
+  const [webhookInfo, setWebhookInfo] = useState<SbomWebhookInfo | null>(null);
+  const [webhookBusy, setWebhookBusy] = useState<boolean>(false);
+  const [webhookMsg, setWebhookMsg] = useState<string | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState<'IDLE' | 'COPIED' | 'FAILED'>('IDLE');
   const [showToolSpec, setShowToolSpec] = useState(false);
+
+  useEffect(() => {
+    setExtraAudit([]);
+    setHasMoreAudit(Boolean(auditHasMore));
+  }, [auditEvents, auditHasMore]);
+
+  useEffect(() => {
+    void invoke('getSbomWebhookAction', { reveal: false })
+      .then((res) => setWebhookInfo(res as SbomWebhookInfo))
+      .catch(() => {});
+  }, []);
+
+  async function loadMoreAuditEvents() {
+    setLoadingAudit(true);
+    try {
+      const nextOffset = auditEvents.length + extraAudit.length;
+      const res = (await invoke('listAuditEventsAction', { limit: 25, offset: nextOffset })) as {
+        events: AuditEventRow[];
+        hasMore: boolean;
+      };
+      setExtraAudit((prev) => [...prev, ...(res.events ?? [])]);
+      setHasMoreAudit(Boolean(res.hasMore));
+    } catch (err) {
+      setMcpError(err instanceof Error ? err.message : 'Unable to load older audit events.');
+    } finally {
+      setLoadingAudit(false);
+    }
+  }
+
+  async function handleWebhookAction(reveal: boolean, rotate: boolean) {
+    setWebhookBusy(true);
+    setWebhookMsg(null);
+    try {
+      const res = (await invoke('getSbomWebhookAction', { reveal, rotate })) as SbomWebhookInfo;
+      setWebhookInfo(res);
+      setWebhookMsg(rotate ? 'Rotated CI/CD webhook secret token.' : 'Loaded webhook secret token.');
+    } catch (err) {
+      setWebhookMsg(err instanceof Error ? err.message : 'Failed to load webhook configuration.');
+    } finally {
+      setWebhookBusy(false);
+    }
+  }
 
   async function copyRovoPrompt() {
     const selectedCode = lots.find((l) => l.id === selectedLotId)?.lotCode ?? selectedLotId;
@@ -80,12 +144,13 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
     }
   }
 
+  const allAudit = extraAudit.length > 0 ? [...auditEvents, ...extraAudit] : auditEvents;
   const normalizedFilter = auditFilter.trim().toLowerCase();
   const filteredAudit = normalizedFilter
-    ? auditEvents.filter((evt) =>
+    ? allAudit.filter((evt) =>
         `${evt.lot_id} ${evt.action_type} ${evt.detail}`.toLowerCase().includes(normalizedFilter),
       )
-    : auditEvents;
+    : allAudit;
 
   return (
     <div style={{ display: 'grid', gap: 12 }}>
@@ -179,8 +244,61 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
       </div>
 
       <div className="rt-card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>
+              CI/CD SBOM &amp; CVE Webhook Ingestion
+            </h3>
+            <p className="rt-subtitle" style={{ margin: '4px 0 0' }}>
+              Post Dependabot, Snyk, or CycloneDX JSON payloads to auto-register vulnerable packages and place release holds.
+            </p>
+          </div>
+          <div className="rt-actions" style={{ gap: 6 }}>
+            <button
+              className="rt-btn"
+              type="button"
+              disabled={webhookBusy}
+              onClick={() => void handleWebhookAction(true, false)}
+            >
+              Reveal Token
+            </button>
+            <button
+              className="rt-btn"
+              type="button"
+              disabled={webhookBusy}
+              onClick={() => void handleWebhookAction(true, true)}
+            >
+              Rotate Secret
+            </button>
+          </div>
+        </div>
+        {webhookMsg && <div className="rt-banner">{webhookMsg}</div>}
+        {webhookInfo && (
+          <pre className="rt-code-block" style={{ fontSize: 11.5 }}>{`POST ${webhookInfo.url ?? '<deploy-to-provision-webtrigger-url>'}
+x-recalltwin-token: ${webhookInfo.token ?? webhookInfo.tokenPreview}
+
+${JSON.stringify(
+  {
+    projectKey: projectKey ?? 'KAN',
+    lotCode: 'REL-CI-842A',
+    packageName: '@acme/crypto-core',
+    version: '3.1.4',
+    status: 'QUARANTINED',
+    registryName: 'npm Upstream Registry',
+    serviceName: 'Checkout & Billing API',
+    cveId: 'CVE-2026-9910',
+  },
+  null,
+  2,
+)}`}</pre>
+        )}
+      </div>
+
+      <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-          <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Audit Trail</h3>
+          <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>
+            Audit Trail ({allAudit.length}{auditTotalCount && auditTotalCount > allAudit.length ? ` of ${auditTotalCount}` : ''})
+          </h3>
           <input
             className="rt-input"
             style={{ maxWidth: 240 }}
@@ -209,6 +327,18 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
             ))}
           </tbody>
         </table>
+        {hasMoreAudit && (
+          <div style={{ marginTop: 10, display: 'flex', justifyContent: 'center' }}>
+            <button
+              className="rt-btn"
+              type="button"
+              disabled={loadingAudit}
+              onClick={() => void loadMoreAuditEvents()}
+            >
+              {loadingAudit ? 'Loading...' : 'Load Older Events'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

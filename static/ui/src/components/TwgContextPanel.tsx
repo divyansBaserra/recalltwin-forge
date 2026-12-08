@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { TwgContextSnapshot } from '../types';
+import { TwgContextSnapshot, WorkflowGateStatus } from '../types';
 
 interface LinkedIssueOption {
   externalKey: string;
@@ -8,6 +8,8 @@ interface LinkedIssueOption {
 
 interface Props {
   twg: TwgContextSnapshot;
+  workflowGateStatus?: WorkflowGateStatus;
+  projectKey?: string;
   linkedIssues: LinkedIssueOption[];
   busy: boolean;
   onSyncConnector: () => void;
@@ -16,6 +18,8 @@ interface Props {
 
 export const TwgContextPanel: React.FC<Props> = ({
   twg,
+  workflowGateStatus,
+  projectKey,
   linkedIssues,
   busy,
   onSyncConnector,
@@ -55,6 +59,29 @@ export const TwgContextPanel: React.FC<Props> = ({
           </div>
         )}
       </div>
+
+      {workflowGateStatus && (
+        <div className="rt-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div>
+              <h3 style={{ margin: '0 0 4px', fontSize: 15, color: '#172b4d' }}>
+                Jira Workflow Release Gate ({projectKey ?? 'Project'})
+              </h3>
+              <p className="rt-subtitle" style={{ margin: 0 }}>
+                Module <span className="rt-mono-chip">{workflowGateStatus.validatorKey}</span> blocks Done/Release transitions when linked packages are On Hold.
+              </p>
+            </div>
+            <span className={`rt-badge ${workflowGateStatus.verifiedRuntimeCheck ? 'rt-badge-CLEARED' : 'rt-badge-AT_RISK'}`}>
+              {workflowGateStatus.verifiedRuntimeCheck ? 'Verified Active' : 'Pending Workflow Bind'}
+            </span>
+          </div>
+          <div style={{ marginTop: 8, fontSize: 12, color: '#44546f' }}>
+            {workflowGateStatus.verifiedRuntimeCheck
+              ? `Live validator check confirmed across project statuses (${workflowGateStatus.statusCount} workflow states detected).`
+              : `To enforce automatically on transitions: Project Settings -> Workflows -> Edit transition -> Add Validator -> RecallTwin Release Gate Validator (${workflowGateStatus.statusCount} states detected).`}
+          </div>
+        </div>
+      )}
 
       <div className="rt-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>

@@ -54,6 +54,13 @@ export interface AuditEventRow {
   created_at: string;
 }
 
+export interface WorkflowGateStatus {
+  validatorKey: string;
+  projectAccessible: boolean;
+  statusCount: number;
+  verifiedRuntimeCheck: boolean;
+}
+
 export interface DashboardState {
   projectKey?: string;
   issueKey?: string;
@@ -64,5 +71,8 @@ export interface DashboardState {
   dataset: BlastRadiusInput;
   blast: BlastRadiusResult | null;
   auditEvents: AuditEventRow[];
+  auditTotalCount?: number;
+  auditHasMore?: boolean;
+  workflowGateStatus?: WorkflowGateStatus;
   twg: TwgContextSnapshot;
 }

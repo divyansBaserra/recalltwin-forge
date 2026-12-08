@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { GraphNodeView, LotEdge } from '../types';
 
 interface Props {
@@ -22,6 +22,7 @@ const NODE_H = 66;
 const COL_GAP = 264;
 const ROW_GAP = 100;
 const TOP_PAD = 44;
+const MAX_VISIBLE_PER_HOP = 5;
 
 const SHORT_REL: Record<string, string> = {
   SUPPLIES: 'Publishes',
@@ -92,12 +93,16 @@ export const BlastGraphCanvas: React.FC<Props> = ({
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('ALL');
   const [zoom, setZoom] = useState<number>(1);
   const [traceSelectedOnly, setTraceSelectedOnly] = useState<boolean>(false);
+  const [expandedHops, setExpandedHops] = useState<Record<number, boolean>>({});
+  const [dragging, setDragging] = useState<boolean>(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const dragOriginRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
 
   const focusNodeId = hoveredNodeId ?? selectedNodeId;
 
-  const { positioned, hops, svgWidth, svgHeight, connectedIds } = useMemo(() => {
+  const { positioned, hops, hiddenCounts, svgWidth, svgHeight, connectedIds } = useMemo(() => {
     const byHop = new Map<number, GraphNodeView[]>();
-    for (const node of nodes.slice(0, 32)) {
+    for (const node of nodes.slice(0, 48)) {
       const bucket = byHop.get(node.hop) ?? [];
       bucket.push(node);
       byHop.set(node.hop, bucket);
@@ -105,11 +110,19 @@ export const BlastGraphCanvas: React.FC<Props> = ({
 
     const sortedHops = Array.from(byHop.keys()).sort((a, b) => a - b);
     const posMap = new Map<string, PositionedNode>();
+    const overflowByHop = new Map<number, number>();
     let maxRows = 1;
 
     for (let col = 0; col < sortedHops.length; col += 1) {
-      const group = byHop.get(sortedHops[col]) ?? [];
-      maxRows = Math.max(maxRows, group.length);
+      const hopKey = sortedHops[col];
+      const fullGroup = byHop.get(hopKey) ?? [];
+      const isExpanded = Boolean(expandedHops[hopKey]);
+      const group = isExpanded ? fullGroup : fullGroup.slice(0, MAX_VISIBLE_PER_HOP);
+      if (!isExpanded && fullGroup.length > MAX_VISIBLE_PER_HOP) {
+        overflowByHop.set(hopKey, fullGroup.length - MAX_VISIBLE_PER_HOP);
+      }
+      const rowsForCol = group.length + (overflowByHop.has(hopKey) ? 0.5 : 0);
+      maxRows = Math.max(maxRows, Math.ceil(rowsForCol));
       for (let row = 0; row < group.length; row += 1) {
         posMap.set(group[row].id, {
           ...group[row],
@@ -128,11 +141,12 @@ export const BlastGraphCanvas: React.FC<Props> = ({
     return {
       positioned: posMap,
       hops: sortedHops,
+      hiddenCounts: overflowByHop,
       svgWidth: Math.max(540, sortedHops.length * COL_GAP - 36),
-      svgHeight: Math.max(280, TOP_PAD + maxRows * ROW_GAP + 26),
+      svgHeight: Math.max(280, TOP_PAD + maxRows * ROW_GAP + 30),
       connectedIds: conn,
     };
-  }, [nodes, edges, focusNodeId]);
+  }, [nodes, edges, focusNodeId, expandedHops]);
 
   const queryLower = searchQuery.trim().toLowerCase();
 
@@ -285,6 +299,10 @@ export const BlastGraphCanvas: React.FC<Props> = ({
               setSearchQuery('');
               setCategoryFilter('ALL');
               setTraceSelectedOnly(false);
+              setExpandedHops({});
+              if (wrapRef.current) {
+                wrapRef.current.scrollTo({ left: 0, top: 0, behavior: 'smooth' });
+              }
             }}
           >
             Reset
@@ -292,7 +310,38 @@ export const BlastGraphCanvas: React.FC<Props> = ({
         </div>
       </div>
 
-      <div className="rt-canvas-wrap">
+      <div
+        ref={wrapRef}
+        className="rt-canvas-wrap"
+        style={{ cursor: dragging ? 'grabbing' : 'grab', userSelect: dragging ? 'none' : undefined }}
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement)?.closest('[role="button"]') || !wrapRef.current) {
+            return;
+          }
+          setDragging(true);
+          dragOriginRef.current = {
+            startX: e.clientX,
+            startY: e.clientY,
+            scrollLeft: wrapRef.current.scrollLeft,
+            scrollTop: wrapRef.current.scrollTop,
+          };
+        }}
+        onMouseMove={(e) => {
+          if (!dragging || !dragOriginRef.current || !wrapRef.current) return;
+          wrapRef.current.scrollLeft = dragOriginRef.current.scrollLeft - (e.clientX - dragOriginRef.current.startX);
+          wrapRef.current.scrollTop = dragOriginRef.current.scrollTop - (e.clientY - dragOriginRef.current.startY);
+        }}
+        onMouseUp={() => {
+          setDragging(false);
+          dragOriginRef.current = null;
+        }}
+        onMouseLeave={() => {
+          if (dragging) {
+            setDragging(false);
+            dragOriginRef.current = null;
+          }
+        }}
+      >
         <svg
           width={Math.round(svgWidth * zoom)}
           height={Math.round(svgHeight * zoom)}
@@ -459,6 +508,35 @@ export const BlastGraphCanvas: React.FC<Props> = ({
           })}
 
           {renderActiveEdgeLabels()}
+
+          {hops.map((hop, col) => {
+            const extraCount = hiddenCounts.get(hop);
+            const isExpanded = Boolean(expandedHops[hop]);
+            if (!extraCount && !isExpanded) return null;
+            const visibleCount = Array.from(positioned.values()).filter((n) => n.hop === hop).length;
+            const yPos = TOP_PAD + visibleCount * ROW_GAP - 6;
+            return (
+              <g
+                key={`expand-${hop}`}
+                transform={`translate(${20 + col * COL_GAP}, ${yPos})`}
+                role="button"
+                tabIndex={0}
+                style={{ cursor: 'pointer' }}
+                onClick={() => setExpandedHops((prev) => ({ ...prev, [hop]: !prev[hop] }))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setExpandedHops((prev) => ({ ...prev, [hop]: !prev[hop] }));
+                  }
+                }}
+              >
+                <rect x={0} y={0} width={NODE_W} height={26} rx={4} fill="#e9f2ff" stroke="rgba(0, 82, 204, 0.3)" />
+                <text x={NODE_W / 2} y={17} fontSize="11" fontWeight="600" fill="#0052cc" textAnchor="middle">
+                  {isExpanded ? 'Collapse Extra Nodes' : `+${extraCount} More in Level ${hop}`}
+                </text>
+              </g>
+            );
+          })}
         </svg>
       </div>
     </div>

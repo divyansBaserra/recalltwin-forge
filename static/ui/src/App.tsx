@@ -57,6 +57,7 @@ export const App: React.FC = () => {
   const refreshSeqRef = useRef<number>(0);
   const lastRefreshMsRef = useRef<number>(0);
   const selectedLotIdRef = useRef<string>('lot-402');
+  const historyRef = useRef<{ replace: (to: string | { search?: string }) => void } | null>(null);
 
   selectedLotIdRef.current = selectedLotId;
 
@@ -141,7 +142,34 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void view.theme?.enable().catch(() => {});
-    void refreshDashboard();
+    let initialLot: string | undefined;
+    let initialHops: number | undefined;
+    void (async () => {
+      try {
+        const history = await view.createHistory();
+        historyRef.current = history;
+        const qs = new URLSearchParams(history.location.search || window.location.search);
+        const tabParam = qs.get('tab')?.toUpperCase();
+        if (tabParam === 'GRAPH' || tabParam === 'MATRIX' || tabParam === 'SIMULATOR' || tabParam === 'TWG' || tabParam === 'AUDIT') {
+          setActiveTab(tabParam);
+        }
+        const lotParam = qs.get('lot')?.trim();
+        if (lotParam) {
+          initialLot = lotParam;
+          setSelectedLotId(lotParam);
+        }
+        const hopsParam = Number(qs.get('hops'));
+        if (Number.isFinite(hopsParam) && hopsParam >= 1 && hopsParam <= 6) {
+          initialHops = Math.floor(hopsParam);
+          setMaxHops(initialHops);
+        }
+      } catch {
+        // Fallback outside Forge history runtime
+      } finally {
+        void refreshDashboard(initialLot, initialHops);
+      }
+    })();
+
     void rovo
       .isEnabled()
       .then((enabled) => setRovoAvailable(Boolean(enabled)))
@@ -194,6 +222,22 @@ export const App: React.FC = () => {
       if (unsubLocal) void unsubLocal();
     };
   }, []);
+
+  useEffect(() => {
+    if (!state || moduleKey === 'recalltwin-issue-panel') return;
+    try {
+      const qs = new URLSearchParams();
+      qs.set('tab', activeTab);
+      if (selectedLotId) qs.set('lot', selectedLotId);
+      qs.set('hops', String(maxHops));
+      const searchStr = `?${qs.toString()}`;
+      if (historyRef.current) {
+        historyRef.current.replace({ search: searchStr });
+      }
+    } catch {
+      // Ignore outside Forge host
+    }
+  }, [activeTab, selectedLotId, maxHops, moduleKey, Boolean(state)]);
 
   async function openSafeUrl(url?: string) {
     if (!isSafeAtlassianPath(url)) {
@@ -1606,6 +1650,8 @@ export const App: React.FC = () => {
           {activeTab === 'TWG' && (
             <TwgContextPanel
               twg={state.twg}
+              workflowGateStatus={state.workflowGateStatus}
+              projectKey={state.projectKey}
               linkedIssues={linkedJiraIssues}
               busy={busy}
               onSyncConnector={handleSyncConnector}
@@ -1622,6 +1668,8 @@ export const App: React.FC = () => {
               issueKey={state.issueKey}
               projectKey={state.projectKey}
               auditEvents={state.auditEvents}
+              auditTotalCount={state.auditTotalCount}
+              auditHasMore={state.auditHasMore}
             />
           )}
         </>
