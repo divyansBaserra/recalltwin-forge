@@ -63,9 +63,14 @@ export const GuidedPlaybookBar: React.FC<Props> = ({
 
       <div className="rt-playbook-grid">
         <div className="rt-playbook-step">
-          <div className="rt-step-num">1. Inspect Blast Radius</div>
-          <div className="rt-step-desc">
-            {unitsAtRisk.toLocaleString()} units across {assemblyCount} regulated assemblies. Click any graph node or adjust Hop Depth.
+          <div>
+            <div className="rt-step-head">
+              <span className="rt-step-circle">1</span>
+              <div className="rt-step-num">Inspect Blast Radius</div>
+            </div>
+            <div className="rt-step-desc" style={{ marginTop: 6 }}>
+              {unitsAtRisk.toLocaleString()} units across {assemblyCount} regulated assemblies. Click any graph node or adjust Hop Depth.
+            </div>
           </div>
           <button className="rt-btn" type="button" onClick={() => onJumpTab('GRAPH')}>
             Open Dependency Map
@@ -73,11 +78,16 @@ export const GuidedPlaybookBar: React.FC<Props> = ({
         </div>
 
         <div className="rt-playbook-step">
-          <div className="rt-step-num">2. Compare Reroute Savings</div>
-          <div className="rt-step-desc">
-            {bestScenario && bestScenario.savingsUsd > 0
-              ? `Backup reroute saves $${bestScenario.savingsUsd.toLocaleString()} (${bestScenario.exposureReductionPct}% risk drop).`
-              : 'Model quarantine vs backup supplier cost before holding shipment.'}
+          <div>
+            <div className="rt-step-head">
+              <span className="rt-step-circle">2</span>
+              <div className="rt-step-num">Compare Reroute Savings</div>
+            </div>
+            <div className="rt-step-desc" style={{ marginTop: 6 }}>
+              {bestScenario && bestScenario.savingsUsd > 0
+                ? `Backup reroute saves $${bestScenario.savingsUsd.toLocaleString()} (${bestScenario.exposureReductionPct}% risk drop).`
+                : 'Model quarantine vs backup supplier cost before holding shipment.'}
+            </div>
           </div>
           <button className="rt-btn rt-btn-primary" type="button" onClick={onFocusReroute}>
             View Cost Tradeoff Matrix
@@ -85,11 +95,16 @@ export const GuidedPlaybookBar: React.FC<Props> = ({
         </div>
 
         <div className="rt-playbook-step">
-          <div className="rt-step-num">3. Route SME &amp; Ask Rovo</div>
-          <div className="rt-step-desc">
-            {topSmeName
-              ? `Lowest-load lead: ${topSmeName}. Assign CAPA ticket or ask RecallTwin CAPA Agent in Rovo.`
-              : 'Assign least-loaded engineer and query RecallTwin CAPA Agent in Rovo Chat.'}
+          <div>
+            <div className="rt-step-head">
+              <span className="rt-step-circle">3</span>
+              <div className="rt-step-num">Route SME &amp; Ask Rovo</div>
+            </div>
+            <div className="rt-step-desc" style={{ marginTop: 6 }}>
+              {topSmeName
+                ? `Lowest-load lead: ${topSmeName}. Assign CAPA ticket or ask RecallTwin CAPA Agent in Rovo.`
+                : 'Assign least-loaded engineer and query RecallTwin CAPA Agent in Rovo Chat.'}
+            </div>
           </div>
           <div className="rt-actions">
             <button className="rt-btn" type="button" onClick={() => onJumpTab('TWG')}>

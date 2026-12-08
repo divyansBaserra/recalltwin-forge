@@ -84,3 +84,25 @@ test('buildDossierStorageHtml escapes HTML/XSS payloads in Confluence storage ou
   assert.ok(html.includes('CLASS_I'));
   assert.ok(html.includes('HIGH'));
 });
+
+test('matchLotMentionInText matches lotCode or partNumber case-insensitively', () => {
+  const { matchLotMentionInText } = require('../src/domain/blastRadius');
+  const lots = [
+    {
+      id: 'lot-402',
+      lotCode: 'LOT-2026-402B',
+      partNumber: 'HV-FET-900',
+      partName: 'Silicon Carbide MOSFET',
+      supplierId: 'sup-1',
+      status: 'QUARANTINED',
+      quantityProduced: 1000,
+      unitCostUsd: 12,
+      fdaClass: 'CLASS_I',
+      isoAsil: 'ASIL_D',
+    },
+  ];
+  assert.equal(matchLotMentionInText('Containment gate for lot-2026-402b burn-in', lots)?.id, 'lot-402');
+  assert.equal(matchLotMentionInText('Inspect hv-fet-900 yield drift', lots)?.id, 'lot-402');
+  assert.equal(matchLotMentionInText('Unrelated UI typography update', lots), null);
+  assert.equal(matchLotMentionInText('', lots), null);
+});

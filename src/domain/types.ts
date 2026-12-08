@@ -104,6 +104,7 @@ export interface BlastRadiusResult {
 export interface SimulationOptions {
   scenario: 'QUARANTINE_NOW' | 'DELAYED_RECALL' | 'REROUTE_BACKUP';
   targetLotId: string;
+  delayDays?: number;
 }
 
 export interface SimulationDelta {

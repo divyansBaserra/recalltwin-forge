@@ -65,7 +65,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
       <div className="rt-grid-kpis" style={{ marginBottom: 0 }}>
         <div className="rt-card">
           <div className="rt-kpi-label">Data Residency</div>
-          <div style={{ fontWeight: 700, marginTop: 4, color: '#006644' }}>Runs on Atlassian (Zero Egress)</div>
+          <div style={{ fontWeight: 700, marginTop: 4, color: '#1d7a36' }}>Runs on Atlassian (Zero Egress)</div>
         </div>
         <div className="rt-card">
           <div className="rt-kpi-label">Rovo Agent &amp; Skill</div>
@@ -166,8 +166,8 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
             {filteredAudit.map((evt) => (
               <tr key={evt.id}>
                 <td>{evt.created_at}</td>
-                <td>{evt.lot_id}</td>
-                <td><strong>{evt.action_type}</strong></td>
+                <td><span className="rt-mono-chip">{evt.lot_id}</span></td>
+                <td><span className="rt-mono-chip">{evt.action_type}</span></td>
                 <td>{evt.detail}</td>
               </tr>
             ))}

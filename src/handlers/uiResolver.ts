@@ -1,5 +1,5 @@
 import Resolver, { Request } from '@forge/resolver';
-import { computeBlastRadius, simulateMitigation } from '../domain/blastRadius';
+import { computeBlastRadius, matchLotMentionInText, simulateMitigation } from '../domain/blastRadius';
 import {
   assertJiraIssueKey,
   assertLotStatus,
@@ -15,9 +15,21 @@ import {
   resolveNodeIdByQuery,
   updateLotStatus,
 } from '../storage/repository';
-import { assignJiraIssue, postClearanceComment, publishConfluenceDossier } from '../services/atlassianSync';
+import {
+  assignJiraIssue,
+  fetchJiraIssueSummary,
+  postClearanceComment,
+  publishConfluenceDossier,
+  scanProjectJiraIssues,
+} from '../services/atlassianSync';
 import { seedRecallScenario } from '../services/demoSeeder';
-import { createCustomLotAndLineage, CreateLotInput, linkJiraIssueToLot } from '../services/lotService';
+import {
+  createCustomLotAndLineage,
+  CreateLotInput,
+  linkJiraIssueToLot,
+  recordPublishedDossierArtifact,
+  spawnEightDActionPlan,
+} from '../services/lotService';
 import { fetchTeamworkContext, syncLotsToTeamworkGraph } from '../services/twgService';
 import {
   checkLotClearanceAction,
@@ -60,11 +72,27 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
   const initialDataset = await loadGraphDataset('lot-402');
 
   const issueResolvedId = issueKey ? await resolveNodeIdByQuery(issueKey) : null;
+  let suggestedLotId: string | undefined;
+  let suggestedLotCode: string | undefined;
+  if (issueKey && !issueResolvedId && initialDataset.lots.length > 0) {
+    try {
+      const summaryRow = await fetchJiraIssueSummary(issueKey);
+      const matchedLot = summaryRow ? matchLotMentionInText(summaryRow.summary, initialDataset.lots) : null;
+      if (matchedLot) {
+        suggestedLotId = matchedLot.id;
+        suggestedLotCode = matchedLot.lotCode;
+      }
+    } catch {
+      // Non-fatal: manual lot selection remains available in the issue panel.
+    }
+  }
   let rootId: string | null = null;
   if (payload.selectedRootId) {
     rootId = await resolveNodeIdByQuery(payload.selectedRootId);
   } else if (issueResolvedId) {
     rootId = issueResolvedId;
+  } else if (suggestedLotId) {
+    rootId = suggestedLotId;
   }
   if (!rootId && initialDataset.lots[0]?.id) {
     rootId = initialDataset.lots[0].id;
@@ -84,6 +112,8 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
     projectKey,
     issueKey,
     issueLinked: Boolean(issueResolvedId),
+    suggestedLotId,
+    suggestedLotCode,
     dataset: initialDataset,
     blast,
     auditEvents,
@@ -145,7 +175,13 @@ resolver.define('publishDossierAction', async (req: Request<Record<string, unkno
   const blast = computeBlastRadius(dataset);
   const result = await publishConfluenceDossier(lot, blast, payload.spaceKey);
   if (result.published && result.page) {
-    await recordAuditEvent(lot.id, actorId, 'DOSSIER_PUBLISHED', `Published ${result.page.title}`);
+    await recordPublishedDossierArtifact({
+      lotId: lot.id,
+      actorAccountId: actorId,
+      pageId: result.page.id,
+      pageTitle: result.page.title,
+      pageUrl: result.page.url,
+    });
   }
   return result;
 });
@@ -225,6 +261,35 @@ resolver.define('assignSmeToIssueAction', async (req: Request<Record<string, unk
     `Assigned ${safeAssigneeName} to ${safeIssueKey} (${safeRationale})`,
   );
   return { assigned: true, issueKey: safeIssueKey, assigneeName: safeAssigneeName };
+});
+
+resolver.define('scanProjectIssuesAction', async (req: Request<Record<string, unknown>>) => {
+  const { accountId, projectKey } = extractContextIds(req);
+  requireUiActor(accountId, 'scanProjectIssuesAction');
+  const payload = (req.payload ?? {}) as { projectKey?: string };
+  const targetProject = payload.projectKey ?? projectKey ?? '';
+  if (!targetProject) {
+    throw new ValidationError('projectKey is required to scan Jira issues');
+  }
+  const dataset = await loadGraphDataset('lot-402');
+  const issues = await scanProjectJiraIssues(targetProject, dataset.lots);
+  return { projectKey: targetProject, issues };
+});
+
+resolver.define('spawnEightDPlanAction', async (req: Request<Record<string, unknown>>) => {
+  const { accountId, projectKey } = extractContextIds(req);
+  const actorId = requireUiActor(accountId, 'spawnEightDPlanAction');
+  const payload = (req.payload ?? {}) as { lotId?: string; projectKey?: string; assigneeAccountId?: string };
+  const targetProject = payload.projectKey ?? projectKey ?? '';
+  if (!targetProject) {
+    throw new ValidationError('projectKey is required to spawn 8D Jira tasks');
+  }
+  return spawnEightDActionPlan({
+    actorAccountId: actorId,
+    projectKey: targetProject,
+    lotId: payload.lotId ?? 'lot-402',
+    assigneeAccountId: payload.assigneeAccountId,
+  });
 });
 
 resolver.define('runMcpToolPreview', async (req: Request<Record<string, unknown>>) => {

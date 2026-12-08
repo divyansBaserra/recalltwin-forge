@@ -84,6 +84,58 @@ export async function fetchJiraIssueSummary(
   };
 }
 
+export interface ScannedJiraIssue {
+  key: string;
+  summary: string;
+  status: string;
+  assigneeName: string;
+  matchedLotCode?: string;
+}
+
+export async function scanProjectJiraIssues(
+  projectKey: string,
+  knownLots: Array<{ lotCode: string; partNumber: string }>,
+): Promise<ScannedJiraIssue[]> {
+  const safeProject = projectKey.replace(/[^A-Za-z0-9_]/g, '').slice(0, 20);
+  if (!safeProject) {
+    return [];
+  }
+  const jql = `project = "${safeProject}" ORDER BY updated DESC`;
+  const res = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/search/jql?jql=${jql}&maxResults=25&fields=summary,status,assignee`);
+  if (!res.ok) {
+    return [];
+  }
+  const body = (await res.json()) as {
+    issues?: Array<{
+      key?: string;
+      fields?: {
+        summary?: string;
+        status?: { name?: string };
+        assignee?: { displayName?: string } | null;
+      };
+    }>;
+  };
+  return (body.issues ?? [])
+    .filter((i): i is { key: string; fields?: { summary?: string; status?: { name?: string }; assignee?: { displayName?: string } | null } } => Boolean(i.key))
+    .slice(0, 25)
+    .map((issue) => {
+      const summary = issue.fields?.summary ?? issue.key;
+      const upper = summary.toUpperCase();
+      const match = knownLots.find(
+        (l) => upper.includes(l.lotCode.toUpperCase()) || upper.includes(l.partNumber.toUpperCase()),
+      );
+      return {
+        key: issue.key,
+        summary,
+        status: issue.fields?.status?.name ?? 'TO_DO',
+        assigneeName: issue.fields?.assignee?.displayName ?? 'Unassigned',
+        matchedLotCode: match?.lotCode,
+      };
+    });
+}
+
 export async function assignJiraIssue(issueKey: string, accountId: string): Promise<boolean> {
   const safeKey = assertJiraIssueKey(issueKey);
   const safeAccount = assertNonEmptyText(accountId, 'accountId', 128);
@@ -165,7 +217,8 @@ export async function publishConfluenceDossier(
       return { published: false, fallbackMarkdown };
     }
 
-    const title = `8D CAPA Dossier - ${lot.lotCode} (${new Date().toISOString().slice(0, 10)})`;
+    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const title = `8D CAPA Dossier - ${lot.lotCode} (${stamp}Z)`;
     const createRes = await api.asUser().requestConfluence(route`/wiki/api/v2/pages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

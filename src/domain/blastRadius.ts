@@ -245,15 +245,16 @@ export function simulateMitigation(
   const capacityCoveragePct = backup
     ? Math.min(100, Math.round((backupCapacity / Math.max(1, targetLot.unitCount)) * 100))
     : 0;
+  const delayDays = clampPositiveInt(options.delayDays, 7, 30);
 
   let factor = 0.42;
   let recommendedDisposition: NcrDisposition = 'HOLD_PENDING_MRB';
   let summary = `Immediate containment on ${targetLot.lotCode} isolates downstream assemblies before field shipment.`;
 
   if (options.scenario === 'DELAYED_RECALL') {
-    factor = 1.45;
+    factor = Math.round((1 + (delayDays / 7) * 0.45) * 100) / 100;
     recommendedDisposition = 'SCRAP';
-    summary = `Delaying containment on ${targetLot.lotCode} propagates defective units across field assemblies (+45% SLA & recall cost).`;
+    summary = `Delaying containment ${delayDays} days on ${targetLot.lotCode} propagates defective units across field assemblies (+${Math.round((factor - 1) * 100)}% SLA & recall cost).`;
   } else if (options.scenario === 'REROUTE_BACKUP') {
     const capacityShortfall = Math.max(0, 100 - capacityCoveragePct) / 100;
     factor = backup ? 0.24 + capacityShortfall * 0.2 : 0.38;
@@ -292,4 +293,35 @@ export function rankUnloadedSme(candidates: SmeCandidate[]): RankedSme[] {
   });
   ranked.sort((a, b) => b.suitabilityScore - a.suitabilityScore);
   return ranked;
+}
+
+export function findSiblingExposedLots(
+  targetLot: ComponentLot,
+  allLots: ComponentLot[],
+): Array<{ lot: ComponentLot; matchReason: 'SHARED_FIRMWARE' | 'SHARED_SUPPLIER' }> {
+  const siblings: Array<{ lot: ComponentLot; matchReason: 'SHARED_FIRMWARE' | 'SHARED_SUPPLIER' }> = [];
+  for (const candidate of allLots.slice(0, MAX_VISITED_NODES)) {
+    if (candidate.id === targetLot.id) continue;
+    const sameFirmware = Boolean(
+      targetLot.firmwareVersion && candidate.firmwareVersion && candidate.firmwareVersion === targetLot.firmwareVersion,
+    );
+    const sameSupplier = candidate.supplierId === targetLot.supplierId;
+    if (sameFirmware) {
+      siblings.push({ lot: candidate, matchReason: 'SHARED_FIRMWARE' });
+    } else if (sameSupplier) {
+      siblings.push({ lot: candidate, matchReason: 'SHARED_SUPPLIER' });
+    }
+  }
+  return siblings;
+}
+
+export function matchLotMentionInText(text: string, lots: ComponentLot[]): ComponentLot | null {
+  const upper = text.trim().toUpperCase();
+  if (!upper) return null;
+  for (const lot of lots.slice(0, MAX_VISITED_NODES)) {
+    if (upper.includes(lot.lotCode.toUpperCase()) || upper.includes(lot.partNumber.toUpperCase())) {
+      return lot;
+    }
+  }
+  return null;
 }
