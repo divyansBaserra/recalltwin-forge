@@ -285,7 +285,7 @@ export async function publishConfluenceDossier(
     }
 
     const stamp = new Date().toISOString().slice(0, 19).replace('T', ' ');
-    const title = `8D CAPA Dossier - ${lot.lotCode} (${stamp}Z)`;
+    const title = `8D Incident Report - ${lot.lotCode} (${stamp}Z)`;
     const createRes = await api.asUser().requestConfluence(route`/wiki/api/v2/pages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -319,5 +319,58 @@ export async function publishConfluenceDossier(
       errorReason: err instanceof Error ? err.message : 'Confluence request error',
       fallbackMarkdown,
     };
+  }
+}
+
+export type JiraPermissionName = 'EDIT_ISSUES' | 'ADMINISTER_PROJECTS' | 'CREATE_ISSUES';
+
+/**
+ * Verifies the calling user holds required Jira permissions via asUser().
+ */
+export async function checkUserJiraPermission(
+  permission: JiraPermissionName,
+  projectKey?: string,
+): Promise<boolean> {
+  try {
+    const cleanProject = projectKey?.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 20);
+    const res = cleanProject
+      ? await api
+          .asUser()
+          .requestJira(route`/rest/api/3/mypermissions?permissions=${permission}&projectKey=${cleanProject}`)
+      : await api.asUser().requestJira(route`/rest/api/3/mypermissions?permissions=${permission}`);
+    if (!res.ok) {
+      return false;
+    }
+    const body = (await res.json()) as {
+      permissions?: Record<string, { havePermission?: boolean }>;
+    };
+    return Boolean(body.permissions?.[permission]?.havePermission);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Inspects Jira project status & workflow readiness for administrator guidance.
+ */
+export async function inspectJiraWorkflowReadiness(
+  projectKey?: string,
+): Promise<{ projectAccessible: boolean; statusCount: number }> {
+  const cleanProject = projectKey?.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 20);
+  if (!cleanProject) {
+    return { projectAccessible: false, statusCount: 0 };
+  }
+  try {
+    const res = await api.asUser().requestJira(route`/rest/api/3/project/${cleanProject}/statuses`);
+    if (!res.ok) {
+      return { projectAccessible: false, statusCount: 0 };
+    }
+    const body = (await res.json()) as Array<{ statuses?: unknown[] }>;
+    const count = Array.isArray(body)
+      ? body.reduce((acc, row) => acc + (Array.isArray(row.statuses) ? row.statuses.length : 0), 0)
+      : 0;
+    return { projectAccessible: true, statusCount: count };
+  } catch {
+    return { projectAccessible: false, statusCount: 0 };
   }
 }

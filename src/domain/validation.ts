@@ -30,6 +30,14 @@ export function assertJiraIssueKey(value: unknown): string {
   return value;
 }
 
+export function normalizeProjectKey(value: unknown): string {
+  if (typeof value !== 'string') {
+    return 'GLOBAL';
+  }
+  const cleaned = value.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 20);
+  return cleaned.length > 0 ? cleaned : 'GLOBAL';
+}
+
 export function assertNonEmptyText(
   value: unknown,
   fieldName: string,

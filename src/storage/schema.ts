@@ -80,6 +80,30 @@ async function runMigrations(): Promise<void> {
       'v008_lot_cost_double',
       `ALTER TABLE rt_component_lots MODIFY COLUMN unit_cost_usd DOUBLE NOT NULL`,
     )
+    .enqueue(
+      'v009_project_scope_lots',
+      `ALTER TABLE rt_component_lots ADD COLUMN project_key VARCHAR(32) NOT NULL DEFAULT 'GLOBAL'`,
+    )
+    .enqueue(
+      'v010_project_scope_assemblies',
+      `ALTER TABLE rt_assemblies ADD COLUMN project_key VARCHAR(32) NOT NULL DEFAULT 'GLOBAL'`,
+    )
+    .enqueue(
+      'v011_project_scope_edges',
+      `ALTER TABLE rt_lot_edges ADD COLUMN project_key VARCHAR(32) NOT NULL DEFAULT 'GLOBAL'`,
+    )
+    .enqueue(
+      'v012_project_scope_artifacts',
+      `ALTER TABLE rt_linked_artifacts ADD COLUMN project_key VARCHAR(32) NOT NULL DEFAULT 'GLOBAL'`,
+    )
+    .enqueue(
+      'v013_project_scope_audit',
+      `ALTER TABLE rt_audit_events ADD COLUMN project_key VARCHAR(32) NOT NULL DEFAULT 'GLOBAL'`,
+    )
+    .enqueue(
+      'v014_project_scope_suppliers',
+      `ALTER TABLE rt_suppliers ADD COLUMN project_key VARCHAR(32) NOT NULL DEFAULT 'GLOBAL'`,
+    )
     .run();
 }
 

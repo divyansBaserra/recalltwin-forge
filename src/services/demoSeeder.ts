@@ -1,4 +1,5 @@
 import { Assembly, ComponentLot, LinkedArtifact, LotEdge, Supplier } from '../domain/types';
+import { normalizeProjectKey } from '../domain/validation';
 import {
   clearWorkspaceRecords,
   recordAuditEvent,
@@ -109,6 +110,10 @@ const DEMO_EDGES: LotEdge[] = [
   { sourceId: 'asm-ecu', targetId: 'art-goal-ev', relation: 'BLOCKS_GOAL' },
 ];
 
+function scopeNodeId(id: string, prefix: string): string {
+  return prefix ? `${prefix}-${id}` : id;
+}
+
 export async function seedRecallScenario(params: {
   actorAccountId: string;
   projectKey?: string;
@@ -119,42 +124,65 @@ export async function seedRecallScenario(params: {
   twgSyncMessage: string;
 }> {
   await ensureSchema();
-  await clearWorkspaceRecords();
+  const scope = normalizeProjectKey(params.projectKey);
+  const prefix = scope === 'GLOBAL' ? '' : scope.toLowerCase();
+  await clearWorkspaceRecords(scope);
 
-  for (const s of DEMO_SUPPLIERS) {
-    await upsertSupplier(s);
+  const suppliers: Supplier[] = DEMO_SUPPLIERS.map((s) => ({
+    ...s,
+    id: scopeNodeId(s.id, prefix),
+    backupSupplierId: s.backupSupplierId ? scopeNodeId(s.backupSupplierId, prefix) : undefined,
+  }));
+  const lots: ComponentLot[] = DEMO_LOTS.map((l) => ({
+    ...l,
+    id: scopeNodeId(l.id, prefix),
+    supplierId: scopeNodeId(l.supplierId, prefix),
+  }));
+  const assemblies: Assembly[] = DEMO_ASSEMBLIES.map((a) => ({
+    ...a,
+    id: scopeNodeId(a.id, prefix),
+    lotIds: a.lotIds.map((lid) => scopeNodeId(lid, prefix)),
+  }));
+  const edges: LotEdge[] = DEMO_EDGES.map((e) => ({
+    ...e,
+    sourceId: scopeNodeId(e.sourceId, prefix),
+    targetId: scopeNodeId(e.targetId, prefix),
+  }));
+
+  for (const s of suppliers) {
+    await upsertSupplier(s, scope);
   }
-  for (const l of DEMO_LOTS) {
-    await upsertLot(l);
+  for (const l of lots) {
+    await upsertLot(l, scope);
   }
-  for (const a of DEMO_ASSEMBLIES) {
-    await upsertAssembly(a);
+  for (const a of assemblies) {
+    await upsertAssembly(a, scope);
   }
 
   const baseArtifacts: LinkedArtifact[] = [
     {
-      id: 'art-sop-8d',
+      id: scopeNodeId('art-sop-8d', prefix),
       kind: 'CONFLUENCE_SOP',
       externalKey: 'RUN-SEC-104',
       title: 'CVE Dependency Rollback & Release Hold Runbook (PCI-DSS / SOC 2)',
       status: 'APPROVED',
     },
     {
-      id: 'art-sop-iso',
+      id: scopeNodeId('art-sop-iso', prefix),
       kind: 'CONFLUENCE_SOP',
       externalKey: 'RUN-PAY-201',
       title: 'Production Artifact Signing & Checksum Verification Policy',
       status: 'APPROVED',
     },
     {
-      id: 'art-goal-q4',
+      id: scopeNodeId('art-goal-q4', prefix),
       kind: 'ATLASSIAN_GOAL',
       externalKey: 'GOAL-REL-01',
       title: 'Zero Uncontained Vulnerable Package Deploys Q4',
       status: 'AT_RISK',
     },
     {
-      id: 'art-goal-ev',
+      id: scopeNodeId('art-goal-ev', prefix),
       kind: 'ATLASSIAN_GOAL',
       externalKey: 'GOAL-SLA-02',
       title: 'Checkout & Settlement API 99.99% Uptime SLA',
@@ -163,15 +191,15 @@ export async function seedRecallScenario(params: {
   ];
 
   for (const art of baseArtifacts) {
-    await upsertArtifact(art);
+    await upsertArtifact(art, scope);
   }
-  for (const edge of DEMO_EDGES) {
-    await upsertEdge(edge);
+  for (const edge of edges) {
+    await upsertEdge(edge, scope);
   }
 
   let createdIssueKey: string | null = params.issueKey ?? null;
   if (!createdIssueKey && params.projectKey) {
-    const existingIssues = await scanProjectJiraIssues(params.projectKey, DEMO_LOTS);
+    const existingIssues = await scanProjectJiraIssues(params.projectKey, lots);
     const matchingExisting = existingIssues.find((i) => i.matchedLotCode === 'REL-2610-402B');
     if (matchingExisting) {
       createdIssueKey = matchingExisting.key;
@@ -188,9 +216,11 @@ export async function seedRecallScenario(params: {
     }
   }
 
-  const jiraKey = createdIssueKey ?? 'SEC-402';
-  const artJiraId = `art-jira-${jiraKey.toLowerCase()}`;
-  await upsertArtifact({
+  const rootLotId = scopeNodeId('lot-402', prefix);
+  const watchLotId = scopeNodeId('lot-409', prefix);
+  const jiraKey = createdIssueKey ?? (scope !== 'GLOBAL' ? `${scope}-402` : 'SEC-402');
+  const artJiraId = scopeNodeId(`art-jira-${jiraKey.toLowerCase()}`, prefix);
+  const jiraArt: LinkedArtifact = {
     id: artJiraId,
     kind: 'JIRA_ISSUE',
     externalKey: jiraKey,
@@ -198,48 +228,38 @@ export async function seedRecallScenario(params: {
     ownerAccountId: params.actorAccountId,
     status: 'IN_PROGRESS',
     url: createdIssueKey ? `/browse/${createdIssueKey}` : undefined,
-  });
-  await upsertEdge({
-    sourceId: 'lot-402',
+  };
+  await upsertArtifact(jiraArt, scope);
+  const jiraEdge: LotEdge = {
+    sourceId: rootLotId,
     targetId: artJiraId,
     relation: 'TRACKED_IN_JIRA',
-  });
+  };
+  await upsertEdge(jiraEdge, scope);
 
   await recordAuditEvent(
-    'lot-409',
+    watchLotId,
     params.actorAccountId,
     'IQC_WATCH_ALERT',
     'Shared upstream auth dependency tree with REL-2610-402B; 280 deployments flagged for verification',
+    scope,
   );
   await recordAuditEvent(
-    'lot-402',
+    rootLotId,
     params.actorAccountId,
     'QUARANTINE_HOLD_INITIATED',
     `CI/SCA check detected CVE-2026-4108 signature bypass in @acme/auth-jwt v4.2.1; linked to ${jiraKey}`,
+    scope,
   );
 
-  const syncResult = await syncLotsToTeamworkGraph(DEMO_LOTS, {
-    suppliers: DEMO_SUPPLIERS,
-    assemblies: DEMO_ASSEMBLIES,
-    artifacts: [
-      ...baseArtifacts,
-      {
-        id: artJiraId,
-        kind: 'JIRA_ISSUE',
-        externalKey: jiraKey,
-        title: 'Release Hold: @acme/auth-jwt v4.2.1 Signature Bypass',
-        ownerAccountId: params.actorAccountId,
-        status: 'IN_PROGRESS',
-        url: createdIssueKey ? `/browse/${createdIssueKey}` : undefined,
-      },
-    ],
-    edges: [
-      ...DEMO_EDGES,
-      { sourceId: 'lot-402', targetId: artJiraId, relation: 'TRACKED_IN_JIRA' },
-    ],
+  const syncResult = await syncLotsToTeamworkGraph(lots, {
+    suppliers,
+    assemblies,
+    artifacts: [...baseArtifacts, jiraArt],
+    edges: [...edges, jiraEdge],
   });
   return {
-    seededLots: DEMO_LOTS.length,
+    seededLots: lots.length,
     createdIssueKey,
     twgSyncMessage: syncResult.message,
   };

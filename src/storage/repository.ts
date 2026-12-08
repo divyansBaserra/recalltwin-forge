@@ -9,7 +9,12 @@ import {
   LotStatus,
   Supplier,
 } from '../domain/types';
-import { assertLotStatus, assertNonEmptyText, assertSafeId } from '../domain/validation';
+import {
+  assertLotStatus,
+  assertNonEmptyText,
+  assertSafeId,
+  normalizeProjectKey,
+} from '../domain/validation';
 import { ensureSchema } from './schema';
 
 interface SupplierRow {
@@ -100,35 +105,56 @@ async function withSchemaRetry<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-export async function loadGraphDataset(rootId: string): Promise<BlastRadiusInput> {
+async function resolveActiveScope(projectKey?: string): Promise<string> {
+  const scope = normalizeProjectKey(projectKey);
+  if (scope === 'GLOBAL') {
+    return 'GLOBAL';
+  }
+  const probe = await withSchemaRetry(() =>
+    sql
+      .prepare<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM rt_component_lots WHERE project_key = ?`)
+      .bindParams(scope)
+      .execute(),
+  );
+  const count = Number(probe.rows[0]?.cnt ?? 0);
+  return count > 0 ? scope : 'GLOBAL';
+}
+
+export async function loadGraphDataset(rootId: string, projectKey?: string): Promise<BlastRadiusInput> {
   const safeRoot = assertSafeId(rootId, 'rootId');
+  const scope = await resolveActiveScope(projectKey);
 
   const [supRes, lotRes, asmRes, edgeRes, artRes] = await withSchemaRetry(() =>
     Promise.all([
       sql
         .prepare<SupplierRow>(
-          `SELECT id, name, tier, region, risk_rating, backup_supplier_id, max_weekly_capacity_units FROM rt_suppliers ORDER BY id ASC LIMIT 200`,
+          `SELECT id, name, tier, region, risk_rating, backup_supplier_id, max_weekly_capacity_units FROM rt_suppliers WHERE project_key IN (?, 'GLOBAL') ORDER BY id ASC LIMIT 500`,
         )
+        .bindParams(scope)
         .execute(),
       sql
         .prepare<LotRow>(
-          `SELECT id, lot_code, part_number, part_name, supplier_id, firmware_version, status, unit_count, unit_cost_usd FROM rt_component_lots ORDER BY id ASC LIMIT 200`,
+          `SELECT id, lot_code, part_number, part_name, supplier_id, firmware_version, status, unit_count, unit_cost_usd FROM rt_component_lots WHERE project_key = ? ORDER BY id ASC LIMIT 500`,
         )
+        .bindParams(scope)
         .execute(),
       sql
         .prepare<AssemblyRow>(
-          `SELECT id, name, product_line, regulated_standard, sla_penalty_per_day_usd FROM rt_assemblies ORDER BY id ASC LIMIT 200`,
+          `SELECT id, name, product_line, regulated_standard, sla_penalty_per_day_usd FROM rt_assemblies WHERE project_key = ? ORDER BY id ASC LIMIT 500`,
         )
+        .bindParams(scope)
         .execute(),
       sql
         .prepare<EdgeRow>(
-          `SELECT source_id, target_id, relation FROM rt_lot_edges ORDER BY edge_key ASC LIMIT 600`,
+          `SELECT source_id, target_id, relation FROM rt_lot_edges WHERE project_key = ? ORDER BY edge_key ASC LIMIT 1500`,
         )
+        .bindParams(scope)
         .execute(),
       sql
         .prepare<ArtifactRow>(
-          `SELECT id, kind, external_key, title, owner_account_id, owner_name, status, url FROM rt_linked_artifacts ORDER BY id ASC LIMIT 200`,
+          `SELECT id, kind, external_key, title, owner_account_id, owner_name, status, url FROM rt_linked_artifacts WHERE project_key = ? ORDER BY id ASC LIMIT 500`,
         )
+        .bindParams(scope)
         .execute(),
     ]),
   );
@@ -184,15 +210,16 @@ export async function loadGraphDataset(rootId: string): Promise<BlastRadiusInput
   return { rootId: safeRoot, suppliers, lots, assemblies, artifacts, edges };
 }
 
-export async function resolveNodeIdByQuery(queryText: string): Promise<string | null> {
+export async function resolveNodeIdByQuery(queryText: string, projectKey?: string): Promise<string | null> {
   const safe = assertNonEmptyText(queryText, 'targetId', 64);
+  const scope = await resolveActiveScope(projectKey);
 
   const lotById = await withSchemaRetry(() =>
     sql
       .prepare<{ id: string }>(
-        `SELECT id FROM rt_component_lots WHERE id = ? OR LOWER(lot_code) = LOWER(?) LIMIT 1`,
+        `SELECT id FROM rt_component_lots WHERE project_key = ? AND (id = ? OR LOWER(lot_code) = LOWER(?)) LIMIT 1`,
       )
-      .bindParams(safe, safe)
+      .bindParams(scope, safe, safe)
       .execute(),
   );
   if (lotById.rows[0]?.id) {
@@ -202,9 +229,9 @@ export async function resolveNodeIdByQuery(queryText: string): Promise<string | 
   const artByKey = await withSchemaRetry(() =>
     sql
       .prepare<{ id: string }>(
-        `SELECT id FROM rt_linked_artifacts WHERE id = ? OR LOWER(external_key) = LOWER(?) LIMIT 1`,
+        `SELECT id FROM rt_linked_artifacts WHERE project_key = ? AND (id = ? OR LOWER(external_key) = LOWER(?)) LIMIT 1`,
       )
-      .bindParams(safe, safe)
+      .bindParams(scope, safe, safe)
       .execute(),
   );
   return artByKey.rows[0]?.id ?? null;
@@ -215,6 +242,7 @@ export async function updateLotStatus(
   status: LotStatus,
   actorAccountId: string,
   reason: string,
+  projectKey?: string,
 ): Promise<ComponentLot | null> {
   const safeId = assertSafeId(lotId, 'lotId');
   const safeStatus = assertLotStatus(status);
@@ -223,8 +251,8 @@ export async function updateLotStatus(
 
   const existingRes = await withSchemaRetry(() =>
     sql
-      .prepare<LotRow>(
-        `SELECT id, lot_code, part_number, part_name, supplier_id, firmware_version, status, unit_count, unit_cost_usd FROM rt_component_lots WHERE id = ? LIMIT 1`,
+      .prepare<LotRow & { project_key?: string }>(
+        `SELECT id, lot_code, part_number, part_name, supplier_id, firmware_version, status, unit_count, unit_cost_usd, project_key FROM rt_component_lots WHERE id = ? LIMIT 1`,
       )
       .bindParams(safeId)
       .execute(),
@@ -234,6 +262,7 @@ export async function updateLotStatus(
     return null;
   }
 
+  const resolvedScope = normalizeProjectKey(existingRow.project_key ?? projectKey);
   await withSchemaRetry(() =>
     sql
       .prepare(`UPDATE rt_component_lots SET status = ? WHERE id = ?`)
@@ -241,7 +270,7 @@ export async function updateLotStatus(
       .execute(),
   );
 
-  await recordAuditEvent(safeId, safeActor, `STATUS_${safeStatus}`, safeReason);
+  await recordAuditEvent(safeId, safeActor, `STATUS_${safeStatus}`, safeReason, resolvedScope);
 
   return {
     id: existingRow.id,
@@ -261,13 +290,15 @@ export async function recordAuditEvent(
   actorAccountId: string,
   actionType: string,
   detail: string,
+  projectKey?: string,
 ): Promise<void> {
   const id = `evt-${randomUUID().replace(/-/g, '').slice(0, 16)}`;
   const now = new Date().toISOString();
+  const scope = normalizeProjectKey(projectKey);
   await withSchemaRetry(() =>
     sql
       .prepare(
-        `INSERT INTO rt_audit_events (id, lot_id, actor_account_id, action_type, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO rt_audit_events (id, lot_id, actor_account_id, action_type, detail, created_at, project_key) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .bindParams(
         id,
@@ -276,30 +307,60 @@ export async function recordAuditEvent(
         assertNonEmptyText(actionType, 'actionType', 48),
         assertNonEmptyText(detail, 'detail', 512),
         now,
+        scope,
       )
       .execute(),
   );
 }
 
-export async function listRecentAuditEvents(limitCount: number = 25): Promise<AuditEventRow[]> {
-  const bounded = Math.max(1, Math.min(limitCount, 50));
-  const res = await withSchemaRetry(() =>
-    sql
-      .prepare<AuditEventRow>(
-        `SELECT id, lot_id, actor_account_id, action_type, detail, created_at FROM rt_audit_events ORDER BY created_at DESC LIMIT 50`,
-      )
-      .execute(),
-  );
-  return res.rows.slice(0, bounded);
+export async function listRecentAuditEvents(
+  limitCount: number = 25,
+  projectKey?: string,
+): Promise<AuditEventRow[]> {
+  const page = await listAuditEventsPage(limitCount, 0, projectKey);
+  return page.events;
 }
 
-export async function upsertSupplier(s: Supplier): Promise<void> {
+export async function listAuditEventsPage(
+  limitCount: number = 25,
+  offsetCount: number = 0,
+  projectKey?: string,
+): Promise<{ events: AuditEventRow[]; totalCount: number; hasMore: boolean }> {
+  const boundedLimit = Math.max(1, Math.min(limitCount, 50));
+  const boundedOffset = Math.max(0, Math.min(offsetCount, 5000));
+  const scope = await resolveActiveScope(projectKey);
+  const [rowsRes, countRes] = await withSchemaRetry(() =>
+    Promise.all([
+      sql
+        .prepare<AuditEventRow>(
+          `SELECT id, lot_id, actor_account_id, action_type, detail, created_at FROM rt_audit_events WHERE project_key IN (?, 'GLOBAL') ORDER BY created_at DESC LIMIT ${boundedLimit} OFFSET ${boundedOffset}`,
+        )
+        .bindParams(scope)
+        .execute(),
+      sql
+        .prepare<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt FROM rt_audit_events WHERE project_key IN (?, 'GLOBAL')`,
+        )
+        .bindParams(scope)
+        .execute(),
+    ]),
+  );
+  const totalCount = Number(countRes.rows[0]?.cnt ?? rowsRes.rows.length);
+  return {
+    events: rowsRes.rows.slice(0, boundedLimit),
+    totalCount,
+    hasMore: boundedOffset + rowsRes.rows.length < totalCount,
+  };
+}
+
+export async function upsertSupplier(s: Supplier, projectKey?: string): Promise<void> {
+  const scope = normalizeProjectKey(projectKey);
   await withSchemaRetry(() =>
     sql
       .prepare(
-        `INSERT INTO rt_suppliers (id, name, tier, region, risk_rating, backup_supplier_id, max_weekly_capacity_units)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE name = VALUES(name), tier = VALUES(tier), region = VALUES(region), risk_rating = VALUES(risk_rating), backup_supplier_id = VALUES(backup_supplier_id), max_weekly_capacity_units = VALUES(max_weekly_capacity_units)`,
+        `INSERT INTO rt_suppliers (id, name, tier, region, risk_rating, backup_supplier_id, max_weekly_capacity_units, project_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE name = VALUES(name), tier = VALUES(tier), region = VALUES(region), risk_rating = VALUES(risk_rating), backup_supplier_id = VALUES(backup_supplier_id), max_weekly_capacity_units = VALUES(max_weekly_capacity_units), project_key = VALUES(project_key)`,
       )
       .bindParams(
         s.id,
@@ -309,18 +370,20 @@ export async function upsertSupplier(s: Supplier): Promise<void> {
         s.riskRating,
         s.backupSupplierId ?? null,
         s.maxWeeklyCapacityUnits ?? null,
+        scope,
       )
       .execute(),
   );
 }
 
-export async function upsertLot(l: ComponentLot): Promise<void> {
+export async function upsertLot(l: ComponentLot, projectKey?: string): Promise<void> {
+  const scope = normalizeProjectKey(projectKey);
   await withSchemaRetry(() =>
     sql
       .prepare(
-        `INSERT INTO rt_component_lots (id, lot_code, part_number, part_name, supplier_id, firmware_version, status, unit_count, unit_cost_usd)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE lot_code = VALUES(lot_code), part_number = VALUES(part_number), part_name = VALUES(part_name), supplier_id = VALUES(supplier_id), firmware_version = VALUES(firmware_version), status = VALUES(status), unit_count = VALUES(unit_count), unit_cost_usd = VALUES(unit_cost_usd)`,
+        `INSERT INTO rt_component_lots (id, lot_code, part_number, part_name, supplier_id, firmware_version, status, unit_count, unit_cost_usd, project_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE lot_code = VALUES(lot_code), part_number = VALUES(part_number), part_name = VALUES(part_name), supplier_id = VALUES(supplier_id), firmware_version = VALUES(firmware_version), status = VALUES(status), unit_count = VALUES(unit_count), unit_cost_usd = VALUES(unit_cost_usd), project_key = VALUES(project_key)`,
       )
       .bindParams(
         l.id,
@@ -332,31 +395,34 @@ export async function upsertLot(l: ComponentLot): Promise<void> {
         l.status,
         l.unitCount,
         l.unitCostUsd,
+        scope,
       )
       .execute(),
   );
 }
 
-export async function upsertAssembly(a: Assembly): Promise<void> {
+export async function upsertAssembly(a: Assembly, projectKey?: string): Promise<void> {
+  const scope = normalizeProjectKey(projectKey);
   await withSchemaRetry(() =>
     sql
       .prepare(
-        `INSERT INTO rt_assemblies (id, name, product_line, regulated_standard, sla_penalty_per_day_usd)
-         VALUES (?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE name = VALUES(name), product_line = VALUES(product_line), regulated_standard = VALUES(regulated_standard), sla_penalty_per_day_usd = VALUES(sla_penalty_per_day_usd)`,
+        `INSERT INTO rt_assemblies (id, name, product_line, regulated_standard, sla_penalty_per_day_usd, project_key)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE name = VALUES(name), product_line = VALUES(product_line), regulated_standard = VALUES(regulated_standard), sla_penalty_per_day_usd = VALUES(sla_penalty_per_day_usd), project_key = VALUES(project_key)`,
       )
-      .bindParams(a.id, a.name, a.productLine, a.regulatedStandard, a.slaPenaltyPerDayUsd)
+      .bindParams(a.id, a.name, a.productLine, a.regulatedStandard, a.slaPenaltyPerDayUsd, scope)
       .execute(),
   );
 }
 
-export async function upsertArtifact(a: LinkedArtifact): Promise<void> {
+export async function upsertArtifact(a: LinkedArtifact, projectKey?: string): Promise<void> {
+  const scope = normalizeProjectKey(projectKey);
   await withSchemaRetry(() =>
     sql
       .prepare(
-        `INSERT INTO rt_linked_artifacts (id, kind, external_key, title, owner_account_id, owner_name, status, url)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE kind = VALUES(kind), external_key = VALUES(external_key), title = VALUES(title), owner_account_id = VALUES(owner_account_id), owner_name = VALUES(owner_name), status = VALUES(status), url = VALUES(url)`,
+        `INSERT INTO rt_linked_artifacts (id, kind, external_key, title, owner_account_id, owner_name, status, url, project_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE kind = VALUES(kind), external_key = VALUES(external_key), title = VALUES(title), owner_account_id = VALUES(owner_account_id), owner_name = VALUES(owner_name), status = VALUES(status), url = VALUES(url), project_key = VALUES(project_key)`,
       )
       .bindParams(
         a.id,
@@ -367,13 +433,15 @@ export async function upsertArtifact(a: LinkedArtifact): Promise<void> {
         a.ownerName ?? null,
         a.status ?? null,
         a.url ?? null,
+        scope,
       )
       .execute(),
   );
 }
 
-export async function upsertEdge(e: LotEdge): Promise<void> {
-  const rawKey = `${e.sourceId}:${e.relation}:${e.targetId}`;
+export async function upsertEdge(e: LotEdge, projectKey?: string): Promise<void> {
+  const scope = normalizeProjectKey(projectKey);
+  const rawKey = `${scope}:${e.sourceId}:${e.relation}:${e.targetId}`;
   const edgeKey =
     rawKey.length <= 160
       ? rawKey
@@ -381,16 +449,17 @@ export async function upsertEdge(e: LotEdge): Promise<void> {
   await withSchemaRetry(() =>
     sql
       .prepare(
-        `INSERT INTO rt_lot_edges (edge_key, source_id, target_id, relation)
-         VALUES (?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE relation = VALUES(relation)`,
+        `INSERT INTO rt_lot_edges (edge_key, source_id, target_id, relation, project_key)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE relation = VALUES(relation), project_key = VALUES(project_key)`,
       )
-      .bindParams(edgeKey, e.sourceId, e.targetId, e.relation)
+      .bindParams(edgeKey, e.sourceId, e.targetId, e.relation, scope)
       .execute(),
   );
 }
 
-export async function clearWorkspaceRecords(): Promise<void> {
+export async function clearWorkspaceRecords(projectKey?: string): Promise<void> {
+  const scope = normalizeProjectKey(projectKey);
   const tables = [
     'rt_audit_events',
     'rt_linked_artifacts',
@@ -401,6 +470,11 @@ export async function clearWorkspaceRecords(): Promise<void> {
   ] as const;
 
   for (const table of tables) {
-    await withSchemaRetry(() => sql.prepare(`DELETE FROM ${table}`).execute());
+    await withSchemaRetry(() =>
+      sql
+        .prepare(`DELETE FROM ${table} WHERE project_key = ?`)
+        .bindParams(scope)
+        .execute(),
+    );
   }
 }
