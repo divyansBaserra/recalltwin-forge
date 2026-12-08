@@ -36,13 +36,13 @@ modules:
       resource: custom-ui
       resolver:
         function: ui-resolver
-      title: RecallTwin Lot Clearance
+      title: RecallTwin Release Gate
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
 
   jira:workflowValidator:
     - key: recalltwin-release-gate
       name: RecallTwin Release Gate Validator
-      description: Blocks Jira workflow transitions when linked component batches or affected assemblies are on quarantine hold.
+      description: Blocks Jira workflow transitions when linked package releases or services are on release hold.
       function: fn-workflow-validator
 
   trigger:
@@ -50,6 +50,35 @@ modules:
       function: fn-issue-created
       events:
         - avi:jira:created:issue
+        - avi:jira:updated:issue
+
+  webtrigger:
+    - key: recalltwin-sbom-ingest
+      function: fn-sbom-ingest
+      urlFormat: v2
+      response:
+        type: static
+        outputs:
+          - key: ok
+            statusCode: 200
+            contentType: application/json
+            body: '{"ok":true}'
+          - key: bad-request
+            statusCode: 400
+            contentType: application/json
+            body: '{"ok":false,"error":"Invalid SBOM payload"}'
+          - key: unauthorized
+            statusCode: 401
+            contentType: application/json
+            body: '{"ok":false,"error":"Unauthorized webhook token"}'
+          - key: method-not-allowed
+            statusCode: 405
+            contentType: application/json
+            body: '{"ok":false,"error":"Method Not Allowed"}'
+          - key: error
+            statusCode: 500
+            contentType: application/json
+            body: '{"ok":false,"error":"Webhook processing failed"}'
 
   rovo:agent:
     - key: recalltwin-capa-agent
@@ -75,10 +104,10 @@ modules:
 
   rovo:skill:
     - key: capa-containment-skill
-      name: CAPA Containment Protocol
+      name: Release Containment Protocol
       description: >
-        Step-by-step triage and containment protocol for regulated component lot
-        non-conformances, financial impact modeling, and 8D CAPA report generation.
+        Step-by-step triage and containment protocol for vulnerable package releases,
+        rollback SLA impact modeling, and Confluence 8D incident postmortems.
       source:
         dir: src/skills/capa-containment
 
@@ -109,32 +138,32 @@ modules:
 
   action:
     - key: trace-lot-blast-radius
-      name: Trace Lot Where-Used Impact
+      name: Trace Package Release Impact
       description: >
-        Traces upstream supplier and downstream assembly, Jira CAPA, Confluence
-        SOP, and Goal impact for a component lot ID or Jira issue key.
+        Traces upstream registry and downstream production service, Jira incident,
+        Confluence runbook, and Goal impact for a release ID or Jira issue key.
       function: fn-trace-blast-radius
       actionVerb: GET
       inputs:
         targetId:
-          title: Lot ID or Jira Issue Key
+          title: Release ID or Jira Issue Key
           type: string
           required: true
-          description: Component lot ID (e.g. lot-402) or Jira issue key (e.g. CAPA-101)
+          description: Release code/ID (e.g. REL-2610-402B) or Jira issue key (e.g. SEC-101)
 
     - key: simulate-quarantine-hold
-      name: Simulate Quarantine Hold
+      name: Simulate Rollback vs Outage SLA
       description: >
-        Simulates financial SLA exposure and recall cost under QUARANTINE_NOW,
-        DELAYED_RECALL, or REROUTE_BACKUP scenarios for a lot.
+        Simulates financial outage SLA exposure under QUARANTINE_NOW,
+        DELAYED_RECALL, or REROUTE_BACKUP strategies for a package release.
       function: fn-simulate-quarantine
       actionVerb: GET
       inputs:
         lotId:
-          title: Lot ID
+          title: Release ID
           type: string
           required: true
-          description: Component lot ID (e.g. lot-402)
+          description: Release code or ID (e.g. REL-2610-402B)
         scenario:
           title: Scenario
           type: string
@@ -142,10 +171,10 @@ modules:
           description: One of QUARANTINE_NOW, DELAYED_RECALL, REROUTE_BACKUP
 
     - key: check-lot-clearance
-      name: Check Lot Clearance
+      name: Check Release Gate Status
       description: >
-        Checks whether a Jira work item or component lot is cleared for release
-        or blocked by an active quarantine hold.
+        Checks whether a Jira work item or package release is cleared for deployment
+        or blocked by an active release hold.
       function: fn-check-clearance
       actionVerb: GET
       inputs:
@@ -153,13 +182,13 @@ modules:
           title: Jira Issue Key
           type: string
           required: true
-          description: Jira issue key (e.g. CAPA-101)
+          description: Jira issue key (e.g. SEC-101)
 
     - key: recommend-unloaded-sme
-      name: Recommend Unloaded SME
+      name: Recommend Available Engineer
       description: >
         Queries Teamwork Graph team memberships and active Jira workloads to
-        rank available SMEs with the lowest active workload.
+        rank available engineers with the lowest active sprint load.
       function: fn-recommend-sme
       actionVerb: GET
       inputs:
@@ -170,20 +199,20 @@ modules:
           description: Optional Jira project key to scope candidate search
 
     - key: set-lot-quarantine
-      name: Set Lot Quarantine Status
+      name: Set Release Gate Status
       description: >
-        Updates a component lot status to QUARANTINED, AT_RISK, or CLEARED after
-        explicit user confirmation and records an immutable audit event.
+        Updates a package release gate status to QUARANTINED, AT_RISK, or CLEARED
+        after user confirmation and records an immutable audit event.
       function: fn-set-quarantine
       actionVerb: UPDATE
       inputs:
         lotId:
-          title: Lot ID
+          title: Release ID
           type: string
           required: true
-          description: Component lot ID (e.g. lot-402)
+          description: Release code or ID (e.g. REL-2610-402B)
         status:
-          title: New Lot Status
+          title: New Gate Status
           type: string
           required: true
           description: One of QUARANTINED, AT_RISK, CLEARED
@@ -191,21 +220,21 @@ modules:
           title: Reason
           type: string
           required: true
-          description: Engineering justification for the status change
+          description: Engineering justification for the gate change
 
     - key: publish-capa-dossier
-      name: Publish 8D CAPA Report
+      name: Publish 8D Incident Postmortem
       description: >
-        Publishes a structured 8D CAPA containment report for a lot to
-        Confluence when Confluence is available on the site.
+        Publishes a structured 8D containment and rollback report for a package release
+        to Confluence when Confluence is enabled on the site.
       function: fn-publish-dossier
       actionVerb: CREATE
       inputs:
         lotId:
-          title: Lot ID
+          title: Release ID
           type: string
           required: true
-          description: Component lot ID (e.g. lot-402)
+          description: Release code or ID (e.g. REL-2610-402B)
         spaceKey:
           title: Confluence Space Key
           type: string
@@ -233,6 +262,8 @@ modules:
       handler: index.validateReleaseGateTransition
     - key: fn-issue-created
       handler: index.onJiraIssueCreatedTrigger
+    - key: fn-sbom-ingest
+      handler: index.ingestSbomWebhook
 
 resources:
   - key: custom-ui

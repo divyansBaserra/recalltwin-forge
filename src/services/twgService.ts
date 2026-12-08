@@ -15,8 +15,8 @@ import { rankUnloadedSme } from '../domain/blastRadius';
 const CONNECTION_KVS_KEY = 'twg:activeConnectionId';
 const SYNC_STATUS_KVS_KEY = 'twg:lastSyncSummary';
 const MAX_CONNECTOR_BATCH = 100;
-const MAX_TEAMS_SCAN = 2;
-const MAX_TEAM_MEMBERS = 4;
+const MAX_TEAMS_SCAN = 6;
+const MAX_TEAM_MEMBERS = 12;
 
 export interface TwgContextSnapshot {
   source: 'TEAMWORK_GRAPH' | 'JIRA_FALLBACK';

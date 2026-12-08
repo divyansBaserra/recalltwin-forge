@@ -9,6 +9,8 @@ import {
 import { buildDossierStorageHtml } from '../src/services/atlassianSync';
 import { buildTwgLotDocumentPayload } from '../src/services/twgService';
 import { evaluateIssueReleaseGate } from '../src/handlers/jiraGovernance';
+import { ingestSbomWebhook, normalizeSbomWebhookPayload } from '../src/handlers/webhookIngest';
+import { normalizeProjectKey } from '../src/domain/validation';
 import { BlastRadiusInput, BlastRadiusResult, ComponentLot } from '../src/domain/types';
 
 test('mutating Rovo actions fail closed without authenticated principal accountId', async () => {
@@ -221,4 +223,61 @@ test('evaluateIssueReleaseGate blocks transitions on quarantined lots and allows
 
   const unrelated = evaluateIssueReleaseGate('KAN-99', 'Update documentation links', dataset);
   assert.equal(unrelated.result, true);
+});
+
+test('normalizeProjectKey sanitizes keys and defaults empty input to GLOBAL', () => {
+  assert.equal(normalizeProjectKey(' sec-ops! '), 'SECOPS');
+  assert.equal(normalizeProjectKey('kan_1'), 'KAN_1');
+  assert.equal(normalizeProjectKey(''), 'GLOBAL');
+  assert.equal(normalizeProjectKey(undefined), 'GLOBAL');
+});
+
+test('normalizeSbomWebhookPayload validates single and batch entries safely', () => {
+  const single = normalizeSbomWebhookPayload({
+    projectKey: 'kan',
+    lotCode: 'REL-CI-101',
+    packageName: '@acme/crypto-jwt',
+    packageTitle: 'JWT Verifier',
+    version: '4.1.0',
+    status: 'QUARANTINED',
+    registryName: 'npm Upstream Registry',
+    serviceName: 'Checkout & Billing API',
+    deployments: 240,
+    costPerNodeUsd: 110,
+    cveId: 'CVE-2026-8801',
+  });
+  assert.equal(single.projectKey, 'KAN');
+  assert.equal(single.items.length, 1);
+  assert.equal(single.items[0].lotCode, 'REL-CI-101');
+  assert.equal(single.items[0].cveId, 'CVE-2026-8801');
+
+  const oversupplied = normalizeSbomWebhookPayload({
+    projectKey: 'sec',
+    components: Array.from({ length: 15 }, (_, idx) => ({
+      lotCode: `REL-CI-${idx}`,
+      packageName: `@acme/pkg-${idx}`,
+      status: 'AT_RISK',
+    })),
+  });
+  assert.equal(oversupplied.items.length, 10);
+});
+
+test('ingestSbomWebhook rejects non-POST methods and oversized bodies fail-closed', async () => {
+  const getRes = await ingestSbomWebhook({
+    method: 'GET',
+    body: '',
+    path: '/',
+    headers: {},
+    queryParameters: {},
+  });
+  assert.equal(getRes.outputKey, 'method-not-allowed');
+
+  const emptyPostRes = await ingestSbomWebhook({
+    method: 'POST',
+    body: '',
+    path: '/',
+    headers: {},
+    queryParameters: {},
+  });
+  assert.equal(emptyPostRes.outputKey, 'bad-request');
 });

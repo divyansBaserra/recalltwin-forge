@@ -58,15 +58,16 @@ function handleActionError(err: unknown): ActionResult {
 
 export async function traceLotBlastRadiusAction(payload: ActionPayload): Promise<ActionResult> {
   try {
+    const projectKey = payload.context?.extension?.projectKey;
     const rawTarget = readInputString(payload, 'targetId') ?? payload.context?.extension?.issueKey;
     const targetInput = typeof rawTarget === 'string' ? rawTarget.trim() : rawTarget;
     const targetText = assertSafeId(assertNonEmptyText(targetInput, 'targetId', 64), 'targetId');
-    const resolvedId = (await resolveNodeIdByQuery(targetText)) ?? targetText;
-    const dataset = await loadGraphDataset(resolvedId);
+    const resolvedId = (await resolveNodeIdByQuery(targetText, projectKey)) ?? targetText;
+    const dataset = await loadGraphDataset(resolvedId, projectKey);
     if (dataset.lots.length === 0 && dataset.artifacts.length === 0) {
       return {
         success: false,
-        message: 'No component lots found yet in RecallTwin. Initialize the sample dataset or register a component lot first.',
+        message: 'No package releases found yet in RecallTwin. Initialize the sample dataset or register a package release first.',
       };
     }
     const blast = computeBlastRadius(dataset);
@@ -78,8 +79,8 @@ export async function traceLotBlastRadiusAction(payload: ActionPayload): Promise
     return {
       success: true,
       message: telemetry
-        ? `Where-used impact for ${targetText}: severity ${blast.containmentRiskScore}/100, AIAG-VDA RPN ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore}/O${telemetry.fmea.occurrenceScore}/D${telemetry.fmea.detectionScore}), supply buffer ${telemetry.fmea.bufferHours}h, ${blast.unitsAtRisk} units across ${blast.affectedAssemblies.length} assemblies.`
-        : `Where-used impact for ${targetText}: severity ${blast.containmentRiskScore}/100, ${blast.unitsAtRisk} units affected across ${blast.affectedAssemblies.length} assemblies.`,
+        ? `Dependency impact for ${targetText}: severity ${blast.containmentRiskScore}/100, FMEA RPN ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore}/O${telemetry.fmea.occurrenceScore}/D${telemetry.fmea.detectionScore}), mirror buffer ${telemetry.fmea.bufferHours}h, ${blast.unitsAtRisk} deployments across ${blast.affectedAssemblies.length} services.`
+        : `Dependency impact for ${targetText}: severity ${blast.containmentRiskScore}/100, ${blast.unitsAtRisk} deployments affected across ${blast.affectedAssemblies.length} services.`,
       data: telemetry ? { ...blast, telemetry } : blast,
     };
   } catch (err) {
@@ -89,6 +90,7 @@ export async function traceLotBlastRadiusAction(payload: ActionPayload): Promise
 
 export async function simulateQuarantineAction(payload: ActionPayload): Promise<ActionResult> {
   try {
+    const projectKey = payload.context?.extension?.projectKey;
     const rawLot = readInputString(payload, 'lotId');
     const rawScenario = readInputString(payload, 'scenario');
     const lotInput = typeof rawLot === 'string' ? rawLot.trim() : rawLot;
@@ -99,12 +101,12 @@ export async function simulateQuarantineAction(payload: ActionPayload): Promise<
       throw new ValidationError('scenario must be QUARANTINE_NOW, DELAYED_RECALL, or REROUTE_BACKUP');
     }
 
-    const resolvedId = (await resolveNodeIdByQuery(lotText)) ?? lotText;
-    const dataset = await loadGraphDataset(resolvedId);
+    const resolvedId = (await resolveNodeIdByQuery(lotText, projectKey)) ?? lotText;
+    const dataset = await loadGraphDataset(resolvedId, projectKey);
     if (dataset.lots.length === 0) {
       return {
         success: false,
-        message: 'No component lots found yet in RecallTwin. Initialize the sample dataset or register a component lot first.',
+        message: 'No package releases found yet in RecallTwin. Initialize the sample dataset or register a package release first.',
       };
     }
     const baseline = computeBlastRadius(dataset);
@@ -119,7 +121,7 @@ export async function simulateQuarantineAction(payload: ActionPayload): Promise<
     return {
       success: true,
       message: telemetry
-        ? `${delta.summary} (Single-Supplier Risk: ${telemetry.fmea.spofRiskPct}%, Line Buffer: ${telemetry.fmea.bufferHours}h).`
+        ? `${delta.summary} (Single-Registry Risk: ${telemetry.fmea.spofRiskPct}%, Mirror Buffer: ${telemetry.fmea.bufferHours}h).`
         : delta.summary,
       data: telemetry ? { ...delta, fmea: telemetry.fmea, exposureCurve: telemetry.exposureCurve } : delta,
     };
@@ -133,9 +135,10 @@ export async function checkLotClearanceAction(payload: ActionPayload): Promise<A
     const rawKey = readInputString(payload, 'issueKey') ?? payload.context?.extension?.issueKey;
     const normalizedKey = typeof rawKey === 'string' ? rawKey.trim().toUpperCase() : rawKey;
     const issueKey = assertJiraIssueKey(normalizedKey);
-    const resolvedId = await resolveNodeIdByQuery(issueKey);
+    const projectKey = payload.context?.extension?.projectKey ?? issueKey.split('-')[0];
+    const resolvedId = await resolveNodeIdByQuery(issueKey, projectKey);
     if (!resolvedId) {
-      const baseline = await loadGraphDataset('lot-402');
+      const baseline = await loadGraphDataset(issueKey, projectKey);
       let summaryRow: { key: string; summary: string; status: string; url: string } | null = null;
       try {
         summaryRow = await fetchJiraIssueSummary(issueKey);
@@ -147,7 +150,7 @@ export async function checkLotClearanceAction(payload: ActionPayload): Promise<A
         const blocked = suggestedLot.status === 'QUARANTINED';
         return {
           success: true,
-          message: `Unlinked issue ${issueKey} references ${suggestedLot.lotCode} (${suggestedLot.status}) in its Jira summary. Link it via RecallTwin Issue Panel before release.`,
+          message: `Unlinked issue ${issueKey} references ${suggestedLot.lotCode} (${suggestedLot.status}) in its Jira summary. Link it via RecallTwin Release Gate before release.`,
           data: {
             issueKey,
             cleared: !blocked,
@@ -163,19 +166,19 @@ export async function checkLotClearanceAction(payload: ActionPayload): Promise<A
       }
       return {
         success: true,
-        message: `Issue ${issueKey} has no linked component lots in RecallTwin; default status CLEARED.`,
+        message: `Issue ${issueKey} has no linked package releases in RecallTwin; default status CLEARED.`,
         data: { issueKey, cleared: true, linked: false, blockedLots: [] },
       };
     }
-    const dataset = await loadGraphDataset(resolvedId);
+    const dataset = await loadGraphDataset(resolvedId, projectKey);
     const blast = computeBlastRadius(dataset);
     const blockedLots = blast.affectedLots.filter((l) => l.status === 'QUARANTINED');
     const cleared = blockedLots.length === 0;
     return {
       success: true,
       message: cleared
-        ? `Release CLEARED for ${issueKey} (${blast.affectedLots.length} linked lots checked).`
-        : `Release BLOCKED for ${issueKey}: ${blockedLots.map((l) => l.lotCode).join(', ')} is QUARANTINED.`,
+        ? `Release CLEARED for ${issueKey} (${blast.affectedLots.length} linked releases checked).`
+        : `Release BLOCKED for ${issueKey}: ${blockedLots.map((l) => l.lotCode).join(', ')} is on RELEASE HOLD.`,
       data: { issueKey, cleared, containmentRiskScore: blast.containmentRiskScore, blockedLots },
     };
   } catch (err) {
@@ -206,29 +209,30 @@ export async function recommendUnloadedSmeAction(payload: ActionPayload): Promis
 export async function setLotQuarantineAction(payload: ActionPayload): Promise<ActionResult> {
   try {
     const actorId = requireAuthenticatedActor(payload);
+    const projectKey = payload.context?.extension?.projectKey;
     const rawLot = readInputString(payload, 'lotId');
     const lotInput = typeof rawLot === 'string' ? rawLot.trim() : rawLot;
     const status = assertLotStatus(readInputString(payload, 'status'));
     const reason = assertNonEmptyText(readInputString(payload, 'reason'), 'reason', 400);
     const lotText = assertSafeId(assertNonEmptyText(lotInput, 'lotId', 64), 'lotId');
-    const resolvedId = (await resolveNodeIdByQuery(lotText)) ?? lotText;
+    const resolvedId = (await resolveNodeIdByQuery(lotText, projectKey)) ?? lotText;
 
-    const updated = await updateLotStatus(resolvedId, status, actorId, reason);
+    const updated = await updateLotStatus(resolvedId, status, actorId, reason, projectKey);
     if (!updated) {
-      return { success: false, message: `Component lot not found: ${lotText}` };
+      return { success: false, message: `Package release not found: ${lotText}` };
     }
 
     const issueKey = payload.context?.extension?.issueKey;
     if (issueKey) {
       await postClearanceComment(
         issueKey,
-        `[RecallTwin] Lot ${updated.lotCode} updated to ${updated.status} by ${actorId}. Reason: ${reason}`,
+        `[RecallTwin] Package release ${updated.lotCode} updated to ${updated.status} by ${actorId}. Reason: ${reason}`,
       );
     }
     const twgSync = await syncLotsToTeamworkGraph([updated]);
     return {
       success: true,
-      message: `Lot ${updated.lotCode} is now ${updated.status}. ${twgSync.message}`,
+      message: `Release ${updated.lotCode} is now ${updated.status}. ${twgSync.message}`,
       data: { lot: updated, twgSync },
     };
   } catch (err) {
@@ -239,17 +243,18 @@ export async function setLotQuarantineAction(payload: ActionPayload): Promise<Ac
 export async function publishCapaDossierAction(payload: ActionPayload): Promise<ActionResult> {
   try {
     const actorId = requireAuthenticatedActor(payload);
+    const projectKey = payload.context?.extension?.projectKey;
     const rawLot = readInputString(payload, 'lotId');
     const lotInput = typeof rawLot === 'string' ? rawLot.trim() : rawLot;
     const lotText = assertSafeId(assertNonEmptyText(lotInput, 'lotId', 64), 'lotId');
-    const resolvedId = (await resolveNodeIdByQuery(lotText)) ?? lotText;
+    const resolvedId = (await resolveNodeIdByQuery(lotText, projectKey)) ?? lotText;
     const rawSpace = readInputString(payload, 'spaceKey');
     const spaceKey = typeof rawSpace === 'string' && rawSpace.trim() ? rawSpace.trim().slice(0, 32) : undefined;
 
-    const dataset = await loadGraphDataset(resolvedId);
+    const dataset = await loadGraphDataset(resolvedId, projectKey);
     const lot = dataset.lots.find((l) => l.id === resolvedId);
     if (!lot) {
-      return { success: false, message: `Component lot not found: ${lotText}` };
+      return { success: false, message: `Package release not found: ${lotText}` };
     }
     const blast = computeBlastRadius(dataset);
     const telemetry = computePrecisionRecallTelemetry(lot, dataset, blast);
@@ -263,13 +268,14 @@ export async function publishCapaDossierAction(payload: ActionPayload): Promise<
         pageUrl: result.page.url,
         sourceNote: 'via Rovo',
         linkedJiraKeys: blast.affectedArtifacts.filter((a) => a.kind === 'JIRA_ISSUE').map((a) => a.externalKey),
+        projectKey,
       });
     }
     return {
       success: true,
       message: result.published
-        ? `Published Confluence 8D CAPA Report: ${result.page?.title}`
-        : `Confluence publish unavailable${result.errorReason ? ` (${result.errorReason})` : ''}; generated structured 8D CAPA markdown report.`,
+        ? `Published Confluence 8D Incident Report: ${result.page?.title}`
+        : `Confluence publish unavailable${result.errorReason ? ` (${result.errorReason})` : ''}; generated structured 8D incident markdown report.`,
       data: result,
     };
   } catch (err) {

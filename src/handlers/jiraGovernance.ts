@@ -1,12 +1,20 @@
 import { computeBlastRadius, matchLotMentionInText } from '../domain/blastRadius';
 import { BlastRadiusInput } from '../domain/types';
+import { normalizeProjectKey } from '../domain/validation';
 import {
+  isMissingTableError,
   loadGraphDataset,
   recordAuditEvent,
   resolveNodeIdByQuery,
   upsertArtifact,
   upsertEdge,
 } from '../storage/repository';
+
+function projectFromIssueKey(issueKey?: string): string {
+  if (!issueKey) return 'GLOBAL';
+  const prefix = issueKey.split('-')[0];
+  return normalizeProjectKey(prefix);
+}
 
 export interface WorkflowValidatorEvent {
   issue?: {
@@ -77,12 +85,12 @@ export function evaluateIssueReleaseGate(
     .join(', ');
   return {
     result: false,
-    errorMessage: `Blocked by RecallTwin Release Gate: ${batchSummary} is currently on quarantine hold.`,
+    errorMessage: `Blocked by RecallTwin Release Gate: ${batchSummary} is currently on release hold.`,
   };
 }
 
 /**
- * Jira workflow validator enforcing release blocks before closing CAPA or lot-linked tickets.
+ * Jira workflow validator enforcing release blocks before closing release-linked tickets.
  */
 export async function validateReleaseGateTransition(
   event: WorkflowValidatorEvent,
@@ -93,19 +101,44 @@ export async function validateReleaseGateTransition(
     if (!issueKey) {
       return { result: true };
     }
-    const resolvedId = (await resolveNodeIdByQuery(issueKey)) ?? 'lot-402';
-    const dataset = await loadGraphDataset(resolvedId);
-    return evaluateIssueReleaseGate(issueKey, summary, dataset);
+    const projectKey = projectFromIssueKey(issueKey);
+    const resolvedId = await resolveNodeIdByQuery(issueKey, projectKey);
+    const dataset = await loadGraphDataset(resolvedId ?? issueKey, projectKey);
+    const verdict = evaluateIssueReleaseGate(issueKey, summary, dataset);
+
+    if (dataset.lots.length > 0 && (resolvedId || !verdict.result)) {
+      const targetLot =
+        (resolvedId ? dataset.lots.find((l) => l.id === resolvedId) : undefined) ??
+        matchLotMentionInText(summary, dataset.lots);
+      if (targetLot) {
+        await recordAuditEvent(
+          targetLot.id,
+          'jira-workflow-gate',
+          verdict.result ? 'WORKFLOW_GATE_PASSED' : 'WORKFLOW_GATE_BLOCKED',
+          verdict.result
+            ? `Workflow transition cleared for ${issueKey} (${targetLot.lotCode})`
+            : `Blocked Jira transition on ${issueKey} (${targetLot.lotCode} is QUARANTINED)`,
+          projectKey,
+        );
+      }
+    }
+    return verdict;
   } catch (err) {
-    console.warn('[RecallTwin] Workflow validator skipped due to read error', {
+    if (isMissingTableError(err)) {
+      return { result: true };
+    }
+    console.warn('[RecallTwin] Workflow validator read failure (fail-closed)', {
       msg: err instanceof Error ? err.message : 'unknown error',
     });
-    return { result: true };
+    return {
+      result: false,
+      errorMessage: 'RecallTwin Release Gate could not verify release status due to a temporary storage error; retry transition.',
+    };
   }
 }
 
 /**
- * Event-driven Jira issue creation listener that auto-links issues referencing registered batch codes.
+ * Event-driven Jira issue listener auto-linking issues referencing registered package releases.
  */
 export async function onJiraIssueCreatedTrigger(
   event: IssueCreatedTriggerEvent,
@@ -117,7 +150,8 @@ export async function onJiraIssueCreatedTrigger(
       return { linked: false };
     }
 
-    const dataset = await loadGraphDataset('lot-402');
+    const projectKey = projectFromIssueKey(issueKey);
+    const dataset = await loadGraphDataset(issueKey, projectKey);
     if (dataset.lots.length === 0) {
       return { linked: false };
     }
@@ -127,37 +161,44 @@ export async function onJiraIssueCreatedTrigger(
       return { linked: false };
     }
 
-    const alreadyLinked = dataset.artifacts.some(
+    const existingArt = dataset.artifacts.find(
       (a) => a.kind === 'JIRA_ISSUE' && a.externalKey.toUpperCase() === issueKey,
     );
-    if (alreadyLinked) {
+    if (existingArt) {
       return { linked: false, issueKey, lotCode: matchedLot.lotCode };
     }
 
     const artId = `art-jira-${issueKey.toLowerCase()}`;
-    await upsertArtifact({
-      id: artId,
-      kind: 'JIRA_ISSUE',
-      externalKey: issueKey,
-      title: summary.slice(0, 140),
-      status: 'OPEN',
-      url: `/browse/${issueKey}`,
-    });
-    await upsertEdge({
-      sourceId: matchedLot.id,
-      targetId: artId,
-      relation: 'TRACKED_IN_JIRA',
-    });
+    await upsertArtifact(
+      {
+        id: artId,
+        kind: 'JIRA_ISSUE',
+        externalKey: issueKey,
+        title: summary.slice(0, 140),
+        status: 'OPEN',
+        url: `/browse/${issueKey}`,
+      },
+      projectKey,
+    );
+    await upsertEdge(
+      {
+        sourceId: matchedLot.id,
+        targetId: artId,
+        relation: 'TRACKED_IN_JIRA',
+      },
+      projectKey,
+    );
     await recordAuditEvent(
       matchedLot.id,
       event?.atlassianId?.trim() || 'jira-event-trigger',
       'JIRA_LINKED',
-      `Auto-linked new Jira issue ${issueKey} mentioning ${matchedLot.lotCode}`,
+      `Auto-linked Jira issue ${issueKey} mentioning ${matchedLot.lotCode}`,
+      projectKey,
     );
 
     return { linked: true, issueKey, lotCode: matchedLot.lotCode };
   } catch (err) {
-    console.warn('[RecallTwin] Issue created trigger error', {
+    console.warn('[RecallTwin] Issue event trigger error', {
       msg: err instanceof Error ? err.message : 'unknown error',
     });
     return { linked: false };

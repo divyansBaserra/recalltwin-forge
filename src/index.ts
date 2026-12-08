@@ -12,3 +12,4 @@ export {
   validateReleaseGateTransition,
   onJiraIssueCreatedTrigger,
 } from './handlers/jiraGovernance';
+export { ingestSbomWebhook } from './handlers/webhookIngest';
