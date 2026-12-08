@@ -153,24 +153,26 @@ export const McpConsolePanel: React.FC<Props> = ({
     : allAudit;
 
   return (
-    <div style={{ display: 'grid', gap: 12 }}>
+    <div style={{ display: 'grid', gap: 16 }}>
       <div className="rt-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Automation Tools &amp; Audit Trail</h3>
+            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
+              Automation tools &amp; audit trail
+            </h3>
             <p className="rt-subtitle">
-              Invoke registered <code>recalltwin-mcp</code> server tools and review immutable release gate logs.
+              Invoke registered <code>recalltwin-mcp</code> server tools and review immutable release gate logs
             </p>
           </div>
           <div className="rt-actions">
-            <button className="rt-btn" type="button" onClick={() => setShowToolSpec((prev) => !prev)}>
-              {showToolSpec ? 'Hide Tool Contracts' : 'Tool Contracts'}
+            <button className="rt-btn rt-btn-compact" type="button" onClick={() => setShowToolSpec((prev) => !prev)}>
+              {showToolSpec ? 'Hide contracts' : 'Tool contracts'}
             </button>
-            <button className="rt-btn" type="button" onClick={() => void copyRovoPrompt()}>
-              {copiedPrompt === 'COPIED' ? 'Copied Prompt' : copiedPrompt === 'FAILED' ? 'Clipboard Blocked' : 'Copy Rovo Prompt'}
+            <button className="rt-btn rt-btn-compact" type="button" onClick={() => void copyRovoPrompt()}>
+              {copiedPrompt === 'COPIED' ? 'Copied prompt' : copiedPrompt === 'FAILED' ? 'Clipboard blocked' : 'Copy Rovo prompt'}
             </button>
-            <button className="rt-btn rt-btn-primary" disabled={running} onClick={() => void executeMcpTool()}>
-              {running ? 'Running...' : 'Execute Tool'}
+            <button className="rt-btn rt-btn-compact rt-btn-primary" disabled={running} onClick={() => void executeMcpTool()}>
+              {running ? 'Running' : 'Execute Tool'}
             </button>
           </div>
         </div>
@@ -244,37 +246,37 @@ export const McpConsolePanel: React.FC<Props> = ({
       </div>
 
       <div className="rt-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>
-              CI/CD SBOM &amp; CVE Webhook Ingestion
+            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
+              CI/CD SBOM &amp; CVE webhook ingestion
             </h3>
             <p className="rt-subtitle" style={{ margin: '4px 0 0' }}>
-              Post Dependabot, Snyk, or CycloneDX JSON payloads to auto-register vulnerable packages and place release holds.
+              Post Dependabot, Snyk, or CycloneDX JSON payloads to register vulnerable packages and apply release holds
             </p>
           </div>
-          <div className="rt-actions" style={{ gap: 6 }}>
+          <div className="rt-actions" style={{ gap: 8 }}>
             <button
-              className="rt-btn"
+              className="rt-btn rt-btn-compact"
               type="button"
               disabled={webhookBusy}
               onClick={() => void handleWebhookAction(true, false)}
             >
-              Reveal Token
+              Reveal token
             </button>
             <button
-              className="rt-btn"
+              className="rt-btn rt-btn-compact"
               type="button"
               disabled={webhookBusy}
               onClick={() => void handleWebhookAction(true, true)}
             >
-              Rotate Secret
+              Rotate secret
             </button>
           </div>
         </div>
         {webhookMsg && <div className="rt-banner">{webhookMsg}</div>}
         {webhookInfo && (
-          <pre className="rt-code-block" style={{ fontSize: 11.5 }}>{`POST ${webhookInfo.url ?? '<deploy-to-provision-webtrigger-url>'}
+          <pre className="rt-code-block" style={{ fontSize: 12 }}>{`POST ${webhookInfo.url ?? '<deploy-to-provision-webtrigger-url>'}
 x-recalltwin-token: ${webhookInfo.token ?? webhookInfo.tokenPreview}
 
 ${JSON.stringify(
@@ -295,14 +297,14 @@ ${JSON.stringify(
       </div>
 
       <div className="rt-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-          <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>
-            Audit Trail ({allAudit.length}{auditTotalCount && auditTotalCount > allAudit.length ? ` of ${auditTotalCount}` : ''})
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
+            Audit trail ({allAudit.length}{auditTotalCount && auditTotalCount > allAudit.length ? ` of ${auditTotalCount}` : ''})
           </h3>
           <input
             className="rt-input"
-            style={{ maxWidth: 240 }}
-            placeholder="Filter by release, event, or detail..."
+            style={{ maxWidth: 240, height: 32 }}
+            placeholder="Filter audit trail"
             value={auditFilter}
             onChange={(e) => setAuditFilter(e.target.value)}
           />
@@ -319,23 +321,23 @@ ${JSON.stringify(
           <tbody>
             {filteredAudit.map((evt) => (
               <tr key={evt.id}>
-                <td>{evt.created_at}</td>
+                <td style={{ fontVariantNumeric: 'tabular-nums' }}>{evt.created_at}</td>
                 <td><span className="rt-mono-chip">{evt.lot_id}</span></td>
-                <td style={{ fontWeight: 600, color: '#172b4d' }}>{formatAuditAction(evt.action_type)}</td>
+                <td style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{formatAuditAction(evt.action_type)}</td>
                 <td>{evt.detail}</td>
               </tr>
             ))}
           </tbody>
         </table>
         {hasMoreAudit && (
-          <div style={{ marginTop: 10, display: 'flex', justifyContent: 'center' }}>
+          <div style={{ marginTop: 12, display: 'flex', justifyContent: 'center' }}>
             <button
-              className="rt-btn"
+              className="rt-btn rt-btn-compact"
               type="button"
               disabled={loadingAudit}
               onClick={() => void loadMoreAuditEvents()}
             >
-              {loadingAudit ? 'Loading...' : 'Load Older Events'}
+              {loadingAudit ? 'Loading' : 'Load older events'}
             </button>
           </div>
         )}

@@ -31,30 +31,32 @@ export const TwgContextPanel: React.FC<Props> = ({
     : linkedIssues[0]?.externalKey ?? '';
 
   return (
-    <div style={{ display: 'grid', gap: 12 }}>
+    <div style={{ display: 'grid', gap: 16 }}>
       <div className="rt-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Atlassian Teamwork Graph Sync</h3>
+            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
+              Atlassian Teamwork Graph sync
+            </h3>
             <p className="rt-subtitle">
-              Source: <strong>{twg.source === 'TEAMWORK_GRAPH' ? 'Teamwork Graph' : 'Jira Project Directory'}</strong> · {twg.userGoalsCount} linked goals · {twg.assignedWorkItemsCount} active work items
+              Source: <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{twg.source === 'TEAMWORK_GRAPH' ? 'Teamwork Graph' : 'Jira Project Directory'}</span> · {twg.userGoalsCount} linked goals · {twg.assignedWorkItemsCount} active work items
             </p>
           </div>
           <button className="rt-btn rt-btn-primary" disabled={busy} onClick={onSyncConnector}>
-            Sync Packages to Teamwork Graph
+            Sync packages to Teamwork Graph
           </button>
         </div>
-        <div style={{ marginTop: 10, fontSize: 12.5, color: '#44546f' }}>
-          <strong>Connector Status:</strong>{' '}
+        <div style={{ marginTop: 12, fontSize: 13, color: 'var(--rt-ink-subtle)' }}>
+          <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>Connector status:</span>{' '}
           <span className={`rt-badge ${twg.connectorConnected ? 'rt-badge-CLEARED' : 'rt-badge-AT_RISK'}`}>
-            {twg.connectorConnected ? 'Connected' : 'Pending Setup'}
+            {twg.connectorConnected ? 'Connected' : 'Pending setup'}
           </span>
           {twg.lastSyncSummary && (
-            <span style={{ marginLeft: 10 }}>{twg.lastSyncSummary}</span>
+            <span style={{ marginLeft: 12 }}>{twg.lastSyncSummary}</span>
           )}
         </div>
         {twg.diagnosticNote && (
-          <div style={{ marginTop: 8, fontSize: 12, color: '#626f86' }}>
+          <div style={{ marginTop: 8, fontSize: 12, color: 'var(--rt-ink-muted)' }}>
             Note: {twg.diagnosticNote}
           </div>
         )}
@@ -62,36 +64,37 @@ export const TwgContextPanel: React.FC<Props> = ({
 
       {workflowGateStatus && (
         <div className="rt-card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <div>
-              <h3 style={{ margin: '0 0 4px', fontSize: 15, color: '#172b4d' }}>
-                Jira Workflow Release Gate ({projectKey ?? 'Project'})
+              <h3 style={{ margin: '0 0 4px', fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
+                Jira workflow release gate ({projectKey ?? 'Project'})
               </h3>
               <p className="rt-subtitle" style={{ margin: 0 }}>
-                Module <span className="rt-mono-chip">{workflowGateStatus.validatorKey}</span> blocks Done/Release transitions when linked packages are On Hold.
+                Module <span className="rt-mono-chip">{workflowGateStatus.validatorKey}</span> blocks Done/Release transitions when linked packages are On Hold
               </p>
             </div>
             <span className={`rt-badge ${workflowGateStatus.verifiedRuntimeCheck ? 'rt-badge-CLEARED' : 'rt-badge-AT_RISK'}`}>
-              {workflowGateStatus.verifiedRuntimeCheck ? 'Verified Active' : 'Pending Workflow Bind'}
+              {workflowGateStatus.verifiedRuntimeCheck ? 'Verified active' : 'Pending workflow bind'}
             </span>
           </div>
-          <div style={{ marginTop: 8, fontSize: 12, color: '#44546f' }}>
+          <div style={{ marginTop: 8, fontSize: 12, color: 'var(--rt-ink-subtle)' }}>
             {workflowGateStatus.verifiedRuntimeCheck
-              ? `Live validator check confirmed across project statuses (${workflowGateStatus.statusCount} workflow states detected).`
-              : `To enforce automatically on transitions: Project Settings -> Workflows -> Edit transition -> Add Validator -> RecallTwin Release Gate Validator (${workflowGateStatus.statusCount} states detected).`}
+              ? `Live validator check confirmed across project statuses (${workflowGateStatus.statusCount} workflow states detected)`
+              : `Project Settings -> Workflows -> Edit transition -> Add Validator -> RecallTwin Release Gate Validator (${workflowGateStatus.statusCount} states detected)`}
           </div>
         </div>
       )}
 
       <div className="rt-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Containment Lead Assignment</h3>
-            <p className="rt-subtitle">Candidates ranked by open Jira workload and domain history.</p>
+            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>Containment lead assignment</h3>
+            <p className="rt-subtitle">Candidates ranked by open Jira workload and domain history</p>
           </div>
           {linkedIssues.length > 0 && (
             <select
               className="rt-select"
+              style={{ height: 32 }}
               aria-label="Target Jira Issue"
               value={activeKey}
               onChange={(e) => setTargetIssueKey(e.target.value)}
@@ -106,8 +109,8 @@ export const TwgContextPanel: React.FC<Props> = ({
         </div>
 
         {twg.rankedSmes.length === 0 ? (
-          <p style={{ fontSize: 13, color: '#44546f' }}>
-            No Jira candidates returned for the current project.
+          <p style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', margin: 0 }}>
+            No Jira candidates returned for the current project
           </p>
         ) : (
           <table className="rt-table">
@@ -115,8 +118,8 @@ export const TwgContextPanel: React.FC<Props> = ({
               <tr>
                 <th>Engineer</th>
                 <th>Team</th>
-                <th>Open Issues</th>
-                <th>Availability Score</th>
+                <th>Open issues</th>
+                <th>Availability score</th>
                 <th>Assignment</th>
               </tr>
             </thead>
@@ -124,23 +127,23 @@ export const TwgContextPanel: React.FC<Props> = ({
               {twg.rankedSmes.map((sme) => (
                 <tr key={sme.accountId}>
                   <td>
-                    <strong>{sme.displayName}</strong>
-                    <div style={{ fontSize: 11, color: '#44546f' }}>{sme.rationale}</div>
+                    <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{sme.displayName}</span>
+                    <div style={{ fontSize: 12, color: 'var(--rt-ink-subtle)', marginTop: 2 }}>{sme.rationale}</div>
                   </td>
                   <td>{sme.teamName}</td>
-                  <td>{sme.activeJiraCount} active issues</td>
+                  <td style={{ fontVariantNumeric: 'tabular-nums' }}>{sme.activeJiraCount} active issues</td>
                   <td><span className="rt-badge rt-badge-CLEARED">{sme.suitabilityScore}/100</span></td>
                   <td>
                     {activeKey ? (
                       <button
-                        className="rt-btn"
+                        className="rt-btn rt-btn-compact"
                         disabled={busy}
                         onClick={() => onAssignSme(sme.accountId, sme.displayName, sme.rationale, activeKey)}
                       >
                         Assign to {activeKey}
                       </button>
                     ) : (
-                      <span style={{ fontSize: 12, color: '#5e6c84' }}>Link a Jira issue first</span>
+                      <span style={{ fontSize: 12, color: 'var(--rt-ink-muted)' }}>Link a Jira issue first</span>
                     )}
                   </td>
                 </tr>

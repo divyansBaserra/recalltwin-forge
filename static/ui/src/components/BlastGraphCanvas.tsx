@@ -17,18 +17,18 @@ interface PositionedNode extends GraphNodeView {
 
 type CategoryFilter = 'ALL' | 'PACKAGE' | 'SERVICE' | 'GOVERNANCE';
 
-const NODE_W = 194;
-const NODE_H = 66;
-const COL_GAP = 264;
+const NODE_W = 186;
+const NODE_H = 68;
+const COL_GAP = 242;
 const ROW_GAP = 100;
 const TOP_PAD = 44;
 const MAX_VISIBLE_PER_HOP = 5;
 
 const SHORT_REL: Record<string, string> = {
   SUPPLIES: 'Publishes',
-  INSTALLED_IN: 'Used By',
+  INSTALLED_IN: 'Used by',
   GOVERNED_BY_SOP: 'Runbook',
-  TRACKED_IN_JIRA: 'Release Gate',
+  TRACKED_IN_JIRA: 'Release gate',
   BLOCKS_GOAL: 'Impacts SLA',
 };
 
@@ -36,14 +36,14 @@ const CATEGORY_LABELS: Record<string, string> = {
   SUPPLIER: 'Registry',
   LOT: 'Package',
   ASSEMBLY: 'Service',
-  JIRA_ISSUE: 'Jira Incident',
+  JIRA_ISSUE: 'Jira incident',
   CONFLUENCE_SOP: 'Runbook',
   ATLASSIAN_GOAL: 'Goal',
 };
 
 function formatNodeMeta(val: string): string {
-  if (val === 'QUARANTINED') return 'On Hold';
-  if (val === 'AT_RISK') return 'At Risk';
+  if (val === 'QUARANTINED') return 'On hold';
+  if (val === 'AT_RISK') return 'At risk';
   if (val === 'CLEARED') return 'Cleared';
   if (val === 'PCI_DSS_4_0') return 'PCI-DSS 4.0';
   if (val === 'SOC2_TYPE_II') return 'SOC 2 Type II';
@@ -53,23 +53,23 @@ function formatNodeMeta(val: string): string {
   if (val === 'AS9100') return 'AS9100';
   if (val === 'TIER_1') return 'Tier 1';
   if (val === 'TIER_2') return 'Tier 2';
-  if (val === 'ON_TRACK') return 'On Track';
+  if (val === 'ON_TRACK') return 'On track';
   if (val === 'APPROVED') return 'Approved';
-  if (val === 'IN_PROGRESS') return 'In Progress';
+  if (val === 'IN_PROGRESS') return 'In progress';
   return val.replace(/_/g, ' ');
 }
 
 function statusStroke(status: string): string {
-  if (status === 'QUARANTINED') return '#c9372c';
-  if (status === 'AT_RISK') return '#cf9f02';
-  if (status === 'CLEARED' || status === 'APPROVED') return '#1f845a';
-  return '#0c66e4';
+  if (status === 'QUARANTINED') return '#dc2626';
+  if (status === 'AT_RISK') return '#ca8a04';
+  if (status === 'CLEARED' || status === 'APPROVED') return '#16a34a';
+  return '#0052cc';
 }
 
 function hopHeading(hop: number): string {
-  if (hop === 0) return 'Level 0 · Source Package';
-  if (hop === 1) return 'Level 1 · Affected Services';
-  if (hop === 2) return 'Level 2 · Runbooks & Goals';
+  if (hop === 0) return 'Level 0 · Source package';
+  if (hop === 1) return 'Level 1 · Affected services';
+  if (hop === 2) return 'Level 2 · Runbooks & goals';
   return `Level ${hop} · Governance`;
 }
 
@@ -126,7 +126,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({
       for (let row = 0; row < group.length; row += 1) {
         posMap.set(group[row].id, {
           ...group[row],
-          x: 20 + col * COL_GAP,
+          x: 16 + col * COL_GAP,
           y: TOP_PAD + row * ROW_GAP,
         });
       }
@@ -142,7 +142,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({
       positioned: posMap,
       hops: sortedHops,
       hiddenCounts: overflowByHop,
-      svgWidth: Math.max(540, sortedHops.length * COL_GAP - 36),
+      svgWidth: Math.max(540, sortedHops.length * COL_GAP - 16),
       svgHeight: Math.max(280, TOP_PAD + maxRows * ROW_GAP + 30),
       connectedIds: conn,
     };
@@ -151,7 +151,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({
   const queryLower = searchQuery.trim().toLowerCase();
 
   const edgeItems = edges
-    .map((edge, idx) => {
+    .map((edge) => {
       const src = positioned.get(edge.sourceId);
       const dst = positioned.get(edge.targetId);
       if (!src || !dst) return null;
@@ -168,7 +168,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({
       const c2x = x2 - (forward ? handle : -handle);
       const d = `M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}`;
 
-      const t = forward ? (idx % 2 === 0 ? 0.52 : 0.68) : 0.44;
+      const t = forward ? 0.62 : 0.34;
       const omt = 1 - t;
       const lx = omt ** 3 * x1 + 3 * omt ** 2 * t * c1x + 3 * omt * t ** 2 * c2x + t ** 3 * x2;
       const ly = omt ** 3 * y1 + 3 * omt ** 2 * t * y1 + 3 * omt * t ** 2 * y2 + t ** 3 * y2;
@@ -189,7 +189,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({
     edgeItems
       .filter((item) => item.isActive === activeOnly)
       .map((item, idx) => {
-        const stroke = item.isActive ? (item.isDanger ? '#c9372c' : '#0052cc') : '#d0d7de';
+        const stroke = item.isActive ? (item.isDanger ? '#dc2626' : '#0052cc') : '#cbd5e1';
         const markerEnd = item.isActive
           ? item.isDanger
             ? 'url(#rt-arrow-danger)'
@@ -216,19 +216,19 @@ export const BlastGraphCanvas: React.FC<Props> = ({
       .map((item, idx) => (
         <g key={`lbl-${item.edge.sourceId}-${item.edge.targetId}-${idx}`} transform={`translate(${item.lx.toFixed(1)}, ${item.ly.toFixed(1)})`}>
           <rect
-            x={-37}
-            y={-9}
-            width={74}
-            height={18}
-            rx={9}
+            x={-40}
+            y={-10}
+            width={80}
+            height={20}
+            rx={6}
             fill="#ffffff"
-            stroke={item.isDanger ? 'rgba(201, 55, 44, 0.35)' : 'rgba(0, 82, 204, 0.3)'}
+            stroke={item.isDanger ? 'rgba(220, 38, 38, 0.35)' : 'rgba(0, 82, 204, 0.3)'}
           />
           <text
-            y={3}
-            fontSize="9"
-            fontWeight="600"
-            fill={item.isDanger ? '#ae2a19' : '#0052cc'}
+            y={3.5}
+            fontSize="10"
+            fontWeight="500"
+            fill={item.isDanger ? '#b91c1c' : '#0052cc'}
             textAnchor="middle"
           >
             {item.label}
@@ -239,11 +239,11 @@ export const BlastGraphCanvas: React.FC<Props> = ({
   return (
     <div className="rt-canvas-shell">
       <div className="rt-canvas-toolbar">
-        <div className="rt-actions" style={{ gap: 6 }}>
+        <div className="rt-actions" style={{ gap: 4 }}>
           <input
             className="rt-input"
-            style={{ width: 205, padding: '5px 10px', fontSize: 12.5 }}
-            placeholder="Filter service, package, ticket..."
+            style={{ width: 140, height: 28, padding: '0 8px', fontSize: 12 }}
+            placeholder="Filter nodes"
             aria-label="Filter dependency map nodes"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -267,10 +267,10 @@ export const BlastGraphCanvas: React.FC<Props> = ({
           <button
             type="button"
             className={`rt-pill-btn ${traceSelectedOnly ? 'rt-pill-btn-active' : ''}`}
-            title="Dim unrelated branches to isolate the active node's dependencies"
+            title="Dim unrelated branches to isolate the active node dependencies"
             onClick={() => setTraceSelectedOnly((prev) => !prev)}
           >
-            {traceSelectedOnly ? 'Showing Active Path' : 'Isolate Path'}
+            {traceSelectedOnly ? 'Active path' : 'Isolate path'}
           </button>
           <button
             type="button"
@@ -280,7 +280,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({
           >
             -
           </button>
-          <span className="rt-quiet-chip" style={{ minWidth: 38, textAlign: 'center' }}>
+          <span className="rt-mono-chip" style={{ minWidth: 44, textAlign: 'center' }}>
             {Math.round(zoom * 100)}%
           </span>
           <button
@@ -351,30 +351,29 @@ export const BlastGraphCanvas: React.FC<Props> = ({
         >
           <defs>
             <filter id="rt-node-shadow" x="-6%" y="-10%" width="112%" height="128%">
-              <feDropShadow dx="0" dy="1.5" stdDeviation="2.5" floodColor="#091e42" floodOpacity="0.06" />
+              <feDropShadow dx="0" dy="1" stdDeviation="2" floodColor="#0f172a" floodOpacity="0.05" />
             </filter>
             <marker id="rt-arrow-active" markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto">
               <polygon points="0 0, 7 3, 0 6" fill="#0052cc" />
             </marker>
             <marker id="rt-arrow-danger" markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto">
-              <polygon points="0 0, 7 3, 0 6" fill="#c9372c" />
+              <polygon points="0 0, 7 3, 0 6" fill="#dc2626" />
             </marker>
             <marker id="rt-arrow-muted" markerWidth="6" markerHeight="5" refX="5" refY="2.5" orient="auto">
-              <polygon points="0 0, 6 2.5, 0 5" fill="#c1c7d0" />
+              <polygon points="0 0, 6 2.5, 0 5" fill="#94a3b8" />
             </marker>
           </defs>
 
           {hops.map((hop, col) => (
             <text
               key={`hdr-${hop}`}
-              x={24 + col * COL_GAP}
+              x={16 + col * COL_GAP}
               y={22}
-              fontSize="10.5"
-              fontWeight="600"
-              letterSpacing="0.05em"
-              fill="#626f86"
+              fontSize="12"
+              fontWeight="500"
+              fill="#64748b"
             >
-              {hopHeading(hop).toUpperCase()}
+              {hopHeading(hop)}
             </text>
           ))}
 
@@ -448,16 +447,16 @@ export const BlastGraphCanvas: React.FC<Props> = ({
                 <rect
                   width={NODE_W}
                   height={NODE_H}
-                  rx={6}
-                  fill={isSelected ? '#e9f2ff' : isQuarantinedOrigin ? '#fff9f8' : '#ffffff'}
+                  rx={8}
+                  fill={isSelected ? '#eaf2ff' : isQuarantinedOrigin ? '#fef2f2' : '#ffffff'}
                   stroke={
                     isSelected || isHovered
                       ? '#0052cc'
                       : isQuarantinedOrigin
-                        ? 'rgba(201, 55, 44, 0.35)'
-                        : 'rgba(9, 30, 66, 0.14)'
+                        ? 'rgba(220, 38, 38, 0.35)'
+                        : 'rgba(15, 23, 42, 0.12)'
                   }
-                  strokeWidth={isSelected ? 2 : isHovered ? 1.5 : 1}
+                  strokeWidth={isSelected ? 1.75 : isHovered ? 1.5 : 1}
                   filter="url(#rt-node-shadow)"
                 />
                 <rect x={0} y={0} width={4} height={NODE_H} rx={2} fill={accent} />
@@ -497,10 +496,10 @@ export const BlastGraphCanvas: React.FC<Props> = ({
                     </>
                   )}
                 </g>
-                <text x={30} y={22} fontSize="10" fontWeight="700" letterSpacing="0.04em" fill="#44546f">
-                  {(CATEGORY_LABELS[node.category] ?? node.category).toUpperCase()} · {formatNodeMeta(node.status).toUpperCase()}
+                <text x={30} y={22} fontSize="11" fontWeight="500" fill="#64748b">
+                  {CATEGORY_LABELS[node.category] ?? node.category} · {formatNodeMeta(node.status)}
                 </text>
-                <text x={14} y={45} fontSize="13" fontWeight="600" fill="#172b4d">
+                <text x={14} y={46} fontSize="13" fontWeight="500" fill="#0f172a">
                   {node.label.length > 22 ? `${node.label.slice(0, 21)}...` : node.label}
                 </text>
               </g>

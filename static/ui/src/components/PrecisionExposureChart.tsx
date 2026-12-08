@@ -178,25 +178,25 @@ export const PrecisionExposureChart: React.FC<Props> = ({
   }
 
   return (
-    <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid rgba(9, 30, 66, 0.08)' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
+    <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--rt-border)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
         <div>
-          <div style={{ fontSize: 13.5, fontWeight: 700, color: '#172b4d', letterSpacing: '-0.01em' }}>
-            Projected Cost Over Time (0–30 Days)
+          <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--rt-ink)' }}>
+            Projected cost over 30 days
           </div>
-          <div style={{ fontSize: 12, color: '#44546f', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
-            Scope {scopePct}% · Break-even Day {breakevenDelayDay} · Net savings at Day {activeDay}:{' '}
-            <strong style={{ color: '#172b4d' }}>${netSavedAtDay.toLocaleString()}</strong>
+          <div style={{ fontSize: 12, color: 'var(--rt-ink-subtle)', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
+            Scope {scopePct}% · Break-even day {breakevenDelayDay} · Net savings at day {activeDay}:{' '}
+            <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>${netSavedAtDay.toLocaleString()}</span>
           </div>
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 11.5, color: '#44546f', fontVariantNumeric: 'tabular-nums' }}>
-          <span>Single-Registry Risk <strong style={{ color: '#172b4d' }}>{fmea.spofRiskPct}%</strong></span>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 12, color: 'var(--rt-ink-subtle)', fontVariantNumeric: 'tabular-nums' }}>
+          <span>Single-registry risk <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{fmea.spofRiskPct}%</span></span>
           <span>·</span>
-          <span>Mirror Buffer <strong style={{ color: '#172b4d' }}>{fmea.bufferHours}h</strong></span>
+          <span>Mirror buffer <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{fmea.bufferHours}h</span></span>
           {fmea.capacityShortfallUnits > 0 && (
             <>
               <span>·</span>
-              <span style={{ color: '#ae2a19', fontWeight: 600 }}>Mirror Shortfall {fmea.capacityShortfallUnits}/wk</span>
+              <span style={{ color: 'var(--rt-danger-ink)', fontWeight: 500 }}>Mirror shortfall {fmea.capacityShortfallUnits}/wk</span>
             </>
           )}
         </div>
@@ -205,7 +205,7 @@ export const PrecisionExposureChart: React.FC<Props> = ({
       <svg
         viewBox={`0 0 ${width} ${height}`}
         role="img"
-        aria-label="Projected Cost Over Time Comparison Chart"
+        aria-label="Projected cost over time comparison chart"
         onMouseMove={handlePointerMove}
         onMouseLeave={() => setHoverDay(null)}
         style={{
@@ -217,8 +217,8 @@ export const PrecisionExposureChart: React.FC<Props> = ({
       >
         <defs>
           <linearGradient id="rtBackupArea" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#1f845a" stopOpacity="0.09" />
-            <stop offset="100%" stopColor="#1f845a" stopOpacity="0.00" />
+            <stop offset="0%" stopColor="#16a34a" stopOpacity="0.09" />
+            <stop offset="100%" stopColor="#16a34a" stopOpacity="0.00" />
           </linearGradient>
         </defs>
 
@@ -232,15 +232,15 @@ export const PrecisionExposureChart: React.FC<Props> = ({
                 y1={y}
                 x2={width - padR}
                 y2={y}
-                stroke={tickVal === 0 ? 'rgba(9, 30, 66, 0.18)' : 'rgba(9, 30, 66, 0.065)'}
+                stroke={tickVal === 0 ? 'rgba(15, 23, 42, 0.16)' : 'rgba(15, 23, 42, 0.06)'}
                 strokeWidth="1"
               />
               <text
                 x={padL - 8}
-                y={y + 3.5}
+                y={y + 4}
                 textAnchor="end"
-                fontSize="10.5"
-                fill="#626f86"
+                fontSize="11"
+                fill="#64748b"
                 style={{ fontVariantNumeric: 'tabular-nums' }}
               >
                 {formatAxisUsd(tickVal)}
@@ -250,7 +250,7 @@ export const PrecisionExposureChart: React.FC<Props> = ({
         })}
 
         {/* Left Y-Axis Spine */}
-        <line x1={padL} y1={padT} x2={padL} y2={baseY} stroke="rgba(9, 30, 66, 0.14)" strokeWidth="1" />
+        <line x1={padL} y1={padT} x2={padL} y2={baseY} stroke="rgba(15, 23, 42, 0.14)" strokeWidth="1" />
 
         {/* X-Axis Horizon Ticks */}
         {points.map((p) => {
@@ -258,14 +258,14 @@ export const PrecisionExposureChart: React.FC<Props> = ({
           const isFocused = p.day === activeDay;
           return (
             <g key={p.day}>
-              <line x1={x} y1={baseY} x2={x} y2={baseY + 4} stroke="rgba(9, 30, 66, 0.22)" strokeWidth="1" />
+              <line x1={x} y1={baseY} x2={x} y2={baseY + 4} stroke="rgba(15, 23, 42, 0.2)" strokeWidth="1" />
               <text
                 x={x}
                 y={height - 10}
                 textAnchor="middle"
-                fontSize="10.5"
-                fontWeight={isFocused ? '700' : '400'}
-                fill={isFocused ? '#172b4d' : '#626f86'}
+                fontSize="11"
+                fontWeight={isFocused ? '500' : '400'}
+                fill={isFocused ? '#0f172a' : '#64748b'}
                 style={{ fontVariantNumeric: 'tabular-nums' }}
               >
                 D{p.day}
@@ -276,24 +276,24 @@ export const PrecisionExposureChart: React.FC<Props> = ({
 
         {/* Backup Savings Area + Series Curves */}
         <path d={rerouteArea} fill="url(#rtBackupArea)" />
-        <path d={delayedPath} fill="none" stroke="#c9372c" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
-        <path d={quarantinePath} fill="none" stroke="#0c66e4" strokeWidth="1.5" strokeDasharray="4 3" strokeLinecap="round" />
-        <path d={reroutePath} fill="none" stroke="#1f845a" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+        <path d={delayedPath} fill="none" stroke="#dc2626" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+        <path d={quarantinePath} fill="none" stroke="#0052cc" strokeWidth="1.5" strokeDasharray="4 3" strokeLinecap="round" />
+        <path d={reroutePath} fill="none" stroke="#16a34a" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
 
         {/* Plotted Sample Markers */}
         {points.map((p) => (
           <g key={`pts-${p.day}`}>
-            <circle cx={xForDay(p.day)} cy={yForUsd(p.delayedUsd)} r="2.2" fill="#c9372c" />
-            <circle cx={xForDay(p.day)} cy={yForUsd(p.quarantineUsd)} r="2" fill="#0c66e4" />
-            <circle cx={xForDay(p.day)} cy={yForUsd(p.rerouteUsd)} r="2.2" fill="#1f845a" />
+            <circle cx={xForDay(p.day)} cy={yForUsd(p.delayedUsd)} r="2.2" fill="#dc2626" />
+            <circle cx={xForDay(p.day)} cy={yForUsd(p.quarantineUsd)} r="2" fill="#0052cc" />
+            <circle cx={xForDay(p.day)} cy={yForUsd(p.rerouteUsd)} r="2.2" fill="#16a34a" />
           </g>
         ))}
 
         {/* Vertical Crosshair Scrubber */}
-        <line x1={cursorX} y1={padT} x2={cursorX} y2={baseY} stroke="rgba(9, 30, 66, 0.24)" strokeWidth="1" />
-        <circle cx={cursorX} cy={yForUsd(delayedAtDay)} r="3.6" fill="#c9372c" stroke="#ffffff" strokeWidth="1.5" />
-        <circle cx={cursorX} cy={yForUsd(quarantineAtDay)} r="3.4" fill="#0c66e4" stroke="#ffffff" strokeWidth="1.5" />
-        <circle cx={cursorX} cy={yForUsd(rerouteAtDay)} r="3.6" fill="#1f845a" stroke="#ffffff" strokeWidth="1.5" />
+        <line x1={cursorX} y1={padT} x2={cursorX} y2={baseY} stroke="rgba(15, 23, 42, 0.22)" strokeWidth="1" />
+        <circle cx={cursorX} cy={yForUsd(delayedAtDay)} r="3.6" fill="#dc2626" stroke="#ffffff" strokeWidth="1.5" />
+        <circle cx={cursorX} cy={yForUsd(quarantineAtDay)} r="3.4" fill="#0052cc" stroke="#ffffff" strokeWidth="1.5" />
+        <circle cx={cursorX} cy={yForUsd(rerouteAtDay)} r="3.6" fill="#16a34a" stroke="#ffffff" strokeWidth="1.5" />
 
         {/* Clean Architectural White Paper Tooltip on Hover Only */}
         {hoverDay !== null && (
@@ -301,22 +301,22 @@ export const PrecisionExposureChart: React.FC<Props> = ({
             <rect
               width={tipW}
               height={tipH}
-              rx="6"
+              rx="8"
               fill="#ffffff"
-              stroke="rgba(9, 30, 66, 0.16)"
+              stroke="rgba(15, 23, 42, 0.14)"
               strokeWidth="1"
             />
-            <text x="10" y="16" fontSize="10.5" fontWeight="700" fill="#172b4d">
-              Day {activeDay} Exposure
+            <text x="12" y="18" fontSize="11" fontWeight="500" fill="#0f172a">
+              Day {activeDay} exposure
             </text>
-            <text x="10" y="33" fontSize="10.5" fill="#44546f" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              Delay Patch: ${delayedAtDay.toLocaleString()}
+            <text x="12" y="34" fontSize="11" fill="#475569" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              Delay patch: ${delayedAtDay.toLocaleString()}
             </text>
-            <text x="10" y="48" fontSize="10.5" fill="#44546f" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              Freeze Deploys: ${quarantineAtDay.toLocaleString()}
+            <text x="12" y="50" fontSize="11" fill="#475569" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              Freeze deploys: ${quarantineAtDay.toLocaleString()}
             </text>
-            <text x="10" y="63" fontSize="10.5" fontWeight="600" fill="#1f845a" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              Verified Mirror: ${rerouteAtDay.toLocaleString()}
+            <text x="12" y="66" fontSize="11" fontWeight="500" fill="#15803d" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              Verified mirror: ${rerouteAtDay.toLocaleString()}
             </text>
           </g>
         )}
@@ -331,29 +331,29 @@ export const PrecisionExposureChart: React.FC<Props> = ({
           flexWrap: 'wrap',
           gap: 12,
           marginTop: 8,
-          paddingTop: 10,
-          borderTop: '1px solid rgba(9, 30, 66, 0.06)',
+          paddingTop: 12,
+          borderTop: '1px solid var(--rt-border)',
           fontSize: 12,
-          color: '#44546f',
+          color: 'var(--rt-ink-subtle)',
           fontVariantNumeric: 'tabular-nums',
         }}
       >
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ width: 12, height: 2, background: '#c9372c', display: 'inline-block' }} />
-            Delay Patch (${delayedAtDay.toLocaleString()})
+            <span style={{ width: 12, height: 2, background: '#dc2626', display: 'inline-block' }} />
+            Delay patch (${delayedAtDay.toLocaleString()})
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ width: 12, height: 0, borderTop: '2px dashed #0c66e4', display: 'inline-block' }} />
-            Freeze Deploys (${quarantineAtDay.toLocaleString()})
+            <span style={{ width: 12, height: 0, borderTop: '2px dashed #0052cc', display: 'inline-block' }} />
+            Freeze deploys (${quarantineAtDay.toLocaleString()})
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ width: 12, height: 2, background: '#1f845a', display: 'inline-block' }} />
-            Verified Mirror (${rerouteAtDay.toLocaleString()})
+            <span style={{ width: 12, height: 2, background: '#16a34a', display: 'inline-block' }} />
+            Verified mirror (${rerouteAtDay.toLocaleString()})
           </span>
         </div>
 
-        <div style={{ fontSize: 11.5, color: '#626f86' }}>
+        <div style={{ fontSize: 12, color: 'var(--rt-ink-muted)' }}>
           Day {activeDay} mix: Rollback ${scrapAtDay.toLocaleString()} ({scrapPct}%) · Freeze ${wipAtDay.toLocaleString()} ({wipPct}%) · SLA ${fieldAtDay.toLocaleString()} ({fieldPct}%)
         </div>
       </div>

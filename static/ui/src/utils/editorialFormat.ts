@@ -1,14 +1,14 @@
 const ACTION_LABELS: Record<string, string> = {
-  IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Hold Release & Start 8D Postmortem',
-  ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Place Hold & Audit Upstream Dependency',
-  MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor & Log in Confluence',
+  IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Hold release & start 8D postmortem',
+  ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Place hold & audit upstream dependency',
+  MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor & log in Confluence',
 };
 
 const DISPOSITION_LABELS: Record<string, string> = {
-  RETURN_TO_VENDOR_SCAR: 'Switch to Verified Mirror',
-  HOLD_PENDING_MRB: 'Freeze Deployments (Review)',
-  REWORK: 'Pin Verified Version',
-  SCRAP: 'Revoke Package Tag',
+  RETURN_TO_VENDOR_SCAR: 'Switch to verified mirror',
+  HOLD_PENDING_MRB: 'Freeze deployments (review)',
+  REWORK: 'Pin verified version',
+  SCRAP: 'Revoke package tag',
 };
 
 const STANDARD_LABELS: Record<string, string> = {
@@ -27,8 +27,8 @@ const FDA_CLASS_LABELS: Record<string, string> = {
 };
 
 const STATUS_LABELS: Record<string, string> = {
-  QUARANTINED: 'On Hold',
-  AT_RISK: 'At Risk',
+  QUARANTINED: 'On hold',
+  AT_RISK: 'At risk',
   CLEARED: 'Cleared',
 };
 

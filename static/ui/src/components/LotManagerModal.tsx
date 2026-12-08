@@ -82,23 +82,23 @@ export const LotManagerModal: React.FC<Props> = ({
     const sla = Number(newAssemblySlaPerDay);
 
     if (!trimmedCode || !partNumber.trim() || !partName.trim()) {
-      setLocalError('Lot Code, Part Number, and Part Name are required.');
+      setLocalError('Release Code, Package ID, and Service / SDK Name are required');
       return;
     }
     if (!/^[A-Za-z0-9_.:-]{1,48}$/.test(trimmedCode)) {
-      setLocalError('Lot Code may only include letters, numbers, hyphens, underscores, dots, or colons.');
+      setLocalError('Release Code may only include letters, numbers, hyphens, underscores, dots, or colons');
       return;
     }
     if (!Number.isFinite(units) || units <= 0 || units > 1000000 || !Number.isFinite(cost) || cost <= 0 || cost > 1000000) {
-      setLocalError('Unit Count and Unit Cost must be positive numbers up to 1,000,000.');
+      setLocalError('Deployment count and rollback cost must be positive numbers up to 1,000,000');
       return;
     }
     if (useNewSupplier && !newSupplierName.trim()) {
-      setLocalError('New Supplier Name is required.');
+      setLocalError('Upstream registry name is required');
       return;
     }
     if (useNewAssembly && newAssemblyName.trim() && (!Number.isFinite(sla) || sla <= 0 || sla > 500000)) {
-      setLocalError('Daily SLA penalty must be between $1 and $500,000.');
+      setLocalError('Daily SLA penalty must be between $1 and $500,000');
       return;
     }
     setLocalError(null);
@@ -137,9 +137,9 @@ export const LotManagerModal: React.FC<Props> = ({
       }}
     >
       <div className="rt-modal">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <h2 style={{ margin: 0, fontSize: 17 }}>Register Package Release</h2>
-          <button className="rt-btn" type="button" disabled={busy} onClick={onClose}>Close</button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500, color: 'var(--rt-ink)' }}>Register package release</h2>
+          <button className="rt-btn rt-btn-compact" type="button" disabled={busy} onClick={onClose}>Close</button>
         </div>
         {displayedError && <div className="rt-banner rt-banner-error" role="alert">{displayedError}</div>}
 
@@ -267,10 +267,10 @@ export const LotManagerModal: React.FC<Props> = ({
             </label>
           )}
 
-          <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+          <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
             <button className="rt-btn" type="button" disabled={busy} onClick={onClose}>Cancel</button>
             <button className="rt-btn rt-btn-primary" type="submit" disabled={busy}>
-              Register Lot
+              Register release
             </button>
           </div>
         </form>

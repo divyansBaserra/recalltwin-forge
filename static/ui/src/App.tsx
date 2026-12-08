@@ -54,10 +54,12 @@ export const App: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
   const [rovoAvailable, setRovoAvailable] = useState<boolean>(false);
+  const [sidebarQuery, setSidebarQuery] = useState<string>('');
   const refreshSeqRef = useRef<number>(0);
   const lastRefreshMsRef = useRef<number>(0);
   const selectedLotIdRef = useRef<string>('lot-402');
   const historyRef = useRef<{ replace: (to: string | { search?: string }) => void } | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   selectedLotIdRef.current = selectedLotId;
 
@@ -213,10 +215,18 @@ export const App: React.FC = () => {
         void refreshDashboard(selectedLotIdRef.current);
       }
     };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
     document.addEventListener('visibilitychange', onVisibility);
+    document.addEventListener('keydown', onKeyDown);
 
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('keydown', onKeyDown);
       if (bc) bc.close();
       if (unsubJira) void unsubJira();
       if (unsubLocal) void unsubLocal();
@@ -708,7 +718,7 @@ export const App: React.FC = () => {
       );
 
       return (
-      <div className="rt-card" style={{ padding: 16 }}>
+      <div className="rt-card" style={{ padding: 20 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
           <div className="rt-prop-label">{formatNodeCategory(node.category)} · Level {node.hop}</div>
           <span className={`rt-badge rt-badge-${node.status === 'QUARANTINED' || node.status === 'CLEARED' ? node.status : 'AT_RISK'}`}>
@@ -717,17 +727,17 @@ export const App: React.FC = () => {
               : formatStandard(node.status)}
           </span>
         </div>
-        <div style={{ fontSize: 15, fontWeight: 700, color: '#172b4d', lineHeight: 1.3, marginBottom: 6 }}>
+        <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--rt-ink)', lineHeight: 1.35, marginBottom: 8 }}>
           {node.label}
         </div>
-        <div style={{ fontSize: 12.5, color: '#44546f', marginBottom: 10 }}>
+        <div style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', marginBottom: 12 }}>
           {nodeTelemetry}
         </div>
 
         {connectedNodes.length > 0 && (
           <div style={{ marginBottom: 12 }}>
-            <div className="rt-prop-label" style={{ marginBottom: 5 }}>Connected Nodes ({connectedNodes.length})</div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+            <div className="rt-prop-label" style={{ marginBottom: 8 }}>Connected nodes ({connectedNodes.length})</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
               {connectedNodes.slice(0, 6).map((cn) => (
                 <button
                   key={cn.id}
@@ -742,43 +752,43 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        <div className="rt-actions" style={{ gap: 6 }}>
+        <div className="rt-actions" style={{ gap: 8 }}>
           {isLotNode && node.id !== selectedLotId && (
             <button
-              className="rt-btn"
+              className="rt-btn rt-btn-compact"
               type="button"
               onClick={() => {
                 setSelectedLotId(node.id);
                 setSimulation(null);
               }}
             >
-              Focus Package
+              Focus package
             </button>
           )}
           {(sup || asm || isLotNode) && (
             <button
-              className="rt-btn rt-btn-primary"
+              className="rt-btn rt-btn-compact rt-btn-primary"
               type="button"
               onClick={() => {
                 handleSimulate('REROUTE_BACKUP');
                 setActiveTab('SIMULATOR');
               }}
             >
-              Simulate Cost
+              Simulate cost
             </button>
           )}
           {isLotNode && (
-            <button className="rt-btn" type="button" onClick={() => setActiveTab('AUDIT')}>
-              MCP &amp; Audit
+            <button className="rt-btn rt-btn-compact" type="button" onClick={() => setActiveTab('AUDIT')}>
+              MCP &amp; audit
             </button>
           )}
           {art?.kind === 'JIRA_ISSUE' && (
-            <button className="rt-btn" type="button" onClick={() => setActiveTab('TWG')}>
-              Assign Owner
+            <button className="rt-btn rt-btn-compact" type="button" onClick={() => setActiveTab('TWG')}>
+              Assign owner
             </button>
           )}
           {art && isSafeAtlassianPath(art.url) && (
-            <button className="rt-btn rt-btn-primary" type="button" onClick={() => void openSafeUrl(art.url)}>
+            <button className="rt-btn rt-btn-compact rt-btn-primary" type="button" onClick={() => void openSafeUrl(art.url)}>
               Open {art.externalKey}
             </button>
           )}
@@ -789,27 +799,36 @@ export const App: React.FC = () => {
 
   if (!state) {
     return (
-      <div className="rt-shell">
+      <main className="rt-main" style={{ maxWidth: 1200, margin: '0 auto' }}>
         {errorMsg ? (
           <div className="rt-card">
             <div className="rt-banner rt-banner-error">{errorMsg}</div>
             <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void refreshDashboard()}>
-              Retry Loading RecallTwin
+              Retry loading RecallTwin
             </button>
           </div>
         ) : (
           <div className="rt-skeleton-box" aria-label="Loading RecallTwin workspace">
-            <div className="rt-skeleton-line" style={{ width: '38%', height: 22 }} />
+            <div className="rt-skeleton-line" style={{ width: '38%', height: 24 }} />
             <div className="rt-skeleton-line" style={{ width: '62%' }} />
             <div className="rt-skeleton-line" style={{ width: '100%', height: 84 }} />
           </div>
         )}
-      </div>
+      </main>
     );
   }
 
   const lots = state.dataset.lots;
   const filteredLots = statusFilter === 'ALL' ? lots : lots.filter((l) => l.status === statusFilter);
+  const queryNorm = sidebarQuery.trim().toLowerCase();
+  const visibleSidebarLots = queryNorm
+    ? filteredLots.filter(
+        (l) =>
+          l.lotCode.toLowerCase().includes(queryNorm) ||
+          l.partName.toLowerCase().includes(queryNorm) ||
+          l.partNumber.toLowerCase().includes(queryNorm),
+      )
+    : filteredLots;
   const blast = localBlast;
   const currentLot = lots.find((l) => l.id === selectedLotId) ?? lots[0];
   const activeNode = blast?.graphNodes.find((n) => n.id === selectedNodeId);
@@ -824,7 +843,7 @@ export const App: React.FC = () => {
   if (moduleKey === 'recalltwin-issue-panel') {
     const blocked = blast?.affectedLots.some((l) => l.status === 'QUARANTINED') ?? false;
     return (
-      <div className="rt-shell" style={{ padding: 10 }}>
+      <div className="rt-issue-shell">
         {errorMsg && <div className="rt-banner rt-banner-error">{errorMsg}</div>}
         {notice && (
           <div className="rt-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -838,7 +857,9 @@ export const App: React.FC = () => {
         )}
         {lots.length === 0 ? (
           <div className="rt-empty">
-            <p>No component lots are registered for this project yet.</p>
+            <p style={{ margin: '0 0 12px', color: 'var(--rt-ink-subtle)' }}>
+              No package releases are registered for this project yet
+            </p>
             <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleSeedDemo()}>
               Initialize Sample Dataset
             </button>
@@ -846,27 +867,29 @@ export const App: React.FC = () => {
         ) : !state.issueLinked && state.issueKey ? (
           <div className="rt-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <strong>Link {state.issueKey} to Component Lot</strong>
-              <span className="rt-badge rt-badge-AT_RISK">UNLINKED ISSUE</span>
+              <span style={{ fontSize: 15, fontWeight: 500, color: 'var(--rt-ink)' }}>
+                Link {state.issueKey} to package release
+              </span>
+              <span className="rt-badge rt-badge-AT_RISK">Unlinked issue</span>
             </div>
             {state.suggestedLotCode ? (
-              <div className="rt-banner rt-banner-info" style={{ marginBottom: 10 }}>
-                Auto-detected {state.suggestedLotCode} reference in {state.issueKey} summary.
+              <div className="rt-banner rt-banner-info" style={{ marginBottom: 12 }}>
+                Detected {state.suggestedLotCode} reference in {state.issueKey} summary
               </div>
             ) : null}
-            <p style={{ fontSize: 12, color: '#5e6c84', margin: '0 0 10px' }}>
-              Associate {state.issueKey} with a component lot to enforce automated release clearance checks.
+            <p style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', margin: '0 0 12px' }}>
+              Associate {state.issueKey} with a package release to enforce automated clearance checks
             </p>
             <div className="rt-actions">
-              <select className="rt-select" aria-label="Select component lot to link" value={linkLotId || lots[0].id} onChange={(e) => setLinkLotId(e.target.value)}>
+              <select className="rt-select" aria-label="Select package release to link" value={linkLotId || lots[0].id} onChange={(e) => setLinkLotId(e.target.value)}>
                 {lots.map((l) => (
                   <option key={l.id} value={l.id}>
-                    {l.lotCode} — {l.partName} [{formatLotStatus(l.status)}]
+                    {l.lotCode} — {l.partName} ({formatLotStatus(l.status)})
                   </option>
                 ))}
               </select>
               <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleLinkCurrentIssue()}>
-                Link Lot to {state.issueKey}
+                Link {state.issueKey}
               </button>
             </div>
           </div>
@@ -874,18 +897,18 @@ export const App: React.FC = () => {
           <div className="rt-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <div>
-                <div className="rt-kpi-label">Release Clearance Gate</div>
-                <div style={{ fontSize: 15, fontWeight: 700, marginTop: 2 }}>
+                <div className="rt-kpi-label" style={{ marginBottom: 4 }}>Release clearance gate</div>
+                <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--rt-ink)' }}>
                   <span className="rt-mono-chip">{currentLot?.lotCode}</span> · {currentLot?.partName}
                 </div>
               </div>
               <span className={`rt-badge ${blocked ? 'rt-badge-QUARANTINED' : 'rt-badge-CLEARED'}`}>
-                {blocked ? 'BLOCKED · RELEASE ON HOLD' : 'CLEARED'}
+                {blocked ? 'Blocked · Release on hold' : 'Cleared'}
               </span>
             </div>
-            <div className="rt-inspector-grid" style={{ margin: '10px 0 12px' }}>
+            <div className="rt-inspector-grid" style={{ margin: '12px 0' }}>
               <div>
-                <div className="rt-prop-label">Risk Score</div>
+                <div className="rt-prop-label">Risk score</div>
                 <div className="rt-prop-val">{blast.containmentRiskScore}/100 ({blast.actionPriority})</div>
               </div>
               <div>
@@ -893,72 +916,77 @@ export const App: React.FC = () => {
                 <div className="rt-prop-val">{blast.unitsAtRisk.toLocaleString()}</div>
               </div>
               <div>
-                <div className="rt-prop-label">SLA Exposure</div>
+                <div className="rt-prop-label">SLA exposure</div>
                 <div className="rt-prop-val">${blast.estimatedRecallCostUsd.toLocaleString()}</div>
               </div>
             </div>
             {telemetry && (
-              <div style={{ marginBottom: 10 }}>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
                   <span className="rt-mono-chip">
-                    FMEA RPN: {telemetry.fmea.rpn} (S{telemetry.fmea.severityScore}·O{telemetry.fmea.occurrenceScore}·D{telemetry.fmea.detectionScore})
+                    FMEA RPN {telemetry.fmea.rpn} (S{telemetry.fmea.severityScore}·O{telemetry.fmea.occurrenceScore}·D{telemetry.fmea.detectionScore})
                   </span>
-                  <span className="rt-mono-chip">Mirror Buffer: {telemetry.fmea.bufferHours}h</span>
-                  <span className="rt-mono-chip">Single-Registry Risk: {telemetry.fmea.spofRiskPct}%</span>
-                  <span className="rt-mono-chip">8D Readiness: {telemetry.readinessPct}%</span>
+                  <span className="rt-mono-chip">Mirror buffer {telemetry.fmea.bufferHours}h</span>
+                  <span className="rt-mono-chip">Single-registry risk {telemetry.fmea.spofRiskPct}%</span>
+                  <span className="rt-mono-chip">8D readiness {telemetry.readinessPct}%</span>
                 </div>
                 <div className="rt-score-track" aria-label={`8D containment readiness ${telemetry.readinessPct} percent`}>
                   <div
                     className="rt-score-fill"
                     style={{
                       width: `${telemetry.readinessPct}%`,
-                      background: telemetry.readinessPct >= 80 ? '#1f845a' : telemetry.readinessPct >= 50 ? '#cf9f02' : '#c9372c',
+                      background:
+                        telemetry.readinessPct >= 80
+                          ? 'var(--rt-positive)'
+                          : telemetry.readinessPct >= 50
+                            ? 'var(--rt-warning)'
+                            : 'var(--rt-danger)',
                     }}
                   />
                 </div>
               </div>
             )}
             {blast.affectedAssemblies.length > 0 && (
-              <p style={{ fontSize: 12, color: '#626f86', margin: '0 0 10px' }}>
-                <strong>Affected Services:</strong>{' '}
+              <p style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', margin: '0 0 12px' }}>
+                <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>Affected services:</span>{' '}
                 {blast.affectedAssemblies.map((a) => `${a.name} (${formatStandard(a.regulatedStandard)})`).join(', ')}
               </p>
             )}
             <div className="rt-actions">
-              <button className="rt-btn rt-btn-danger" disabled={busy} onClick={() => void handleStatusChange('QUARANTINED')}>
+              <button className="rt-btn rt-btn-compact rt-btn-subtle-danger" disabled={busy} onClick={() => void handleStatusChange('QUARANTINED')}>
                 Place on Hold
               </button>
-              <button className="rt-btn rt-btn-success" disabled={busy} onClick={() => void handleStatusChange('CLEARED')}>
+              <button className="rt-btn rt-btn-compact rt-btn-subtle-success" disabled={busy} onClick={() => void handleStatusChange('CLEARED')}>
                 Release Hold
               </button>
-              <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handlePublishDossier()}>
+              <button className="rt-btn rt-btn-compact rt-btn-primary" disabled={busy} onClick={() => void handlePublishDossier()}>
                 Publish 8D Report
               </button>
               {topSme && state.issueKey && (
                 <button
-                  className="rt-btn"
+                  className="rt-btn rt-btn-compact"
                   disabled={busy}
                   onClick={() =>
                     void handleAssignSme(topSme.accountId, topSme.displayName, topSme.rationale, state.issueKey!)
                   }
                 >
-                  Assign Lead ({topSme.displayName})
+                  Assign lead ({topSme.displayName})
                 </button>
               )}
               {state.issueKey && (
-                <button className="rt-btn" type="button" onClick={() => setShowIssueLinkBox(!showIssueLinkBox)}>
-                  {showIssueLinkBox ? 'Hide Linker' : 'Link Release'}
+                <button className="rt-btn rt-btn-compact" type="button" onClick={() => setShowIssueLinkBox(!showIssueLinkBox)}>
+                  {showIssueLinkBox ? 'Hide linker' : 'Link release'}
                 </button>
               )}
             </div>
             {showIssueLinkBox && state.issueKey && (
-              <div className="rt-actions" style={{ marginTop: 10 }}>
-                <select className="rt-select" aria-label="Select another component lot to link" value={linkLotId || lots[0].id} onChange={(e) => setLinkLotId(e.target.value)}>
+              <div className="rt-actions" style={{ marginTop: 12 }}>
+                <select className="rt-select" aria-label="Select another package release to link" value={linkLotId || lots[0].id} onChange={(e) => setLinkLotId(e.target.value)}>
                   {lots.map((l) => (
                     <option key={l.id} value={l.id}>{l.lotCode} ({formatLotStatus(l.status)})</option>
                   ))}
                 </select>
-                <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleLinkCurrentIssue()}>
+                <button className="rt-btn rt-btn-compact rt-btn-primary" disabled={busy} onClick={() => void handleLinkCurrentIssue()}>
                   Link to {state.issueKey}
                 </button>
               </div>
@@ -969,107 +997,272 @@ export const App: React.FC = () => {
     );
   }
 
+  const TAB_TITLES: Record<TabKey, string> = {
+    GRAPH: 'Release dependency overview',
+    MATRIX: 'Release matrix & workflow scanner',
+    SIMULATOR: 'Cost & SLA impact analysis',
+    TWG: 'Team workload & Jira gates',
+    AUDIT: 'Automation & audit log',
+  };
+
+  const TAB_SUBTITLES: Record<TabKey, string> = {
+    GRAPH: 'Trace vulnerable package releases across services, Jira gates, and Confluence runbooks',
+    MATRIX: 'Inspect active release dispositions, upstream registries, and bulk hold controls',
+    SIMULATOR: 'Compare immediate freeze, mirror fallback, and patch delay SLA curves',
+    TWG: 'Review ownership routing, active workload, and synced Jira workflow blockers',
+    AUDIT: 'Inspect immutable containment mutations, Rovo prompts, and SBOM sync records',
+  };
+
+  const STATUS_DOT_COLORS: Record<string, string> = {
+    QUARANTINED: 'var(--rt-danger)',
+    AT_RISK: 'var(--rt-warning)',
+    CLEARED: 'var(--rt-positive)',
+  };
+
   return (
-    <div className="rt-shell">
-      <div className="rt-header">
-        <div>
-          <span className="rt-eyebrow">
-            RecallTwin{state.projectKey ? ` · Project ${state.projectKey}` : ''}
-          </span>
-          <h1 className="rt-title">Release Dependency &amp; Containment Control</h1>
-          <p className="rt-subtitle">
-            Trace vulnerable package releases across production services, Jira workflow gates, and Confluence runbooks.
-          </p>
-        </div>
-        <div className="rt-actions">
-          <span className="rt-live-chip" title="Subscribed to Jira issue and panel sync events">
+    <div className="rt-app-grid">
+      <aside className="rt-sidebar" aria-label="RecallTwin workspace navigation">
+        <div className="rt-brand-row">
+          <div className="rt-brand">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <rect x="2" y="2" width="16" height="16" rx="4" stroke="#0052cc" strokeWidth="1.5" />
+              <circle cx="7.5" cy="7.5" r="2" fill="#0052cc" />
+              <circle cx="13" cy="12.5" r="2" stroke="#0052cc" strokeWidth="1.5" />
+              <path d="M9 8.5L11.5 11" stroke="#0052cc" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+            <span>RecallTwin</span>
+          </div>
+          <span
+            className="rt-live-chip"
+            title={lastSyncedAt ? `Live sync updated ${lastSyncedAt}` : 'Subscribed to Jira issue and panel sync events'}
+          >
             <span className="rt-live-dot" />
-            Live Sync{lastSyncedAt ? ` · ${lastSyncedAt}` : ''}
+            Live
           </span>
-          {lots.length > 0 && (
-            <>
-              <select
-                className="rt-select"
-                aria-label="Filter releases by status"
-                value={statusFilter}
-                onChange={(e) => {
-                  const nextFilter = e.target.value as StatusFilter;
-                  setStatusFilter(nextFilter);
-                  const matching = nextFilter === 'ALL' ? lots : lots.filter((l) => l.status === nextFilter);
-                  if (matching.length > 0 && !matching.some((l) => l.id === selectedLotId)) {
-                    setSelectedLotId(matching[0].id);
-                    setSelectedNodeId(matching[0].id);
-                    setSimulation(null);
-                  }
-                }}
-              >
-                <option value="ALL">All Releases ({lots.length})</option>
-                <option value="QUARANTINED">On Hold</option>
-                <option value="AT_RISK">At Risk</option>
-                <option value="CLEARED">Cleared</option>
-              </select>
-              <select
-                className="rt-select"
-                aria-label="Select active package release"
-                value={selectedLotId}
-                onChange={(e) => {
-                  setSelectedLotId(e.target.value);
-                  setSelectedNodeId(e.target.value);
-                  setSimulation(null);
-                }}
-              >
-                {(filteredLots.length > 0 ? filteredLots : lots).map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.lotCode} — {l.partName} [{formatLotStatus(l.status)}]
-                  </option>
-                ))}
-              </select>
-            </>
-          )}
-          <button
-            className="rt-btn"
-            type="button"
-            disabled={busy}
-            onClick={() => void refreshDashboard(selectedLotId)}
-            title="Sync latest Jira, Confluence, and SQL state"
-          >
-            Sync
-          </button>
-          {rovoAvailable && (
+        </div>
+
+        <div className="rt-search-box">
+          <span className="rt-search-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M10.5 10.5L13.5 13.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+          </span>
+          <input
+            ref={searchInputRef}
+            className="rt-search-input"
+            placeholder="Search releases"
+            aria-label="Filter releases in sidebar"
+            value={sidebarQuery}
+            onChange={(e) => setSidebarQuery(e.target.value)}
+          />
+          <kbd className="rt-kbd">⌘K</kbd>
+        </div>
+
+        <nav className="rt-nav-group" aria-label="Primary views">
+          <div className="rt-nav-section-label">Workspace</div>
+          {([
+            {
+              tab: 'GRAPH' as TabKey,
+              label: 'Dependency Map',
+              count: blast?.graphNodes.length ?? 0,
+              icon: (
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="3.5" cy="8" r="2" stroke="currentColor" strokeWidth="1.5" />
+                  <circle cx="12.5" cy="4" r="2" stroke="currentColor" strokeWidth="1.5" />
+                  <circle cx="12.5" cy="12" r="2" stroke="currentColor" strokeWidth="1.5" />
+                  <path d="M5.3 7.2L10.7 4.8M5.3 8.8L10.7 11.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+              ),
+            },
+            {
+              tab: 'MATRIX' as TabKey,
+              label: 'Release Matrix',
+              count: lots.length,
+              icon: (
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" strokeWidth="1.5" />
+                  <path d="M2 6.5H14M6.5 6.5V13.5" stroke="currentColor" strokeWidth="1.5" />
+                </svg>
+              ),
+            },
+            {
+              tab: 'SIMULATOR' as TabKey,
+              label: 'Cost Simulator',
+              count: lots.length > 0 ? scenarioComparisons.length || 3 : 0,
+              icon: (
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M2.5 12.5L6 8.5L9.5 10.5L13.5 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              ),
+            },
+            {
+              tab: 'TWG' as TabKey,
+              label: 'Team Workload',
+              count: state.twg.rankedSmes.length,
+              icon: (
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="6" cy="5.5" r="2.2" stroke="currentColor" strokeWidth="1.5" />
+                  <path d="M2.2 13C2.6 10.8 4.1 9.5 6 9.5C7.9 9.5 9.4 10.8 9.8 13" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                  <path d="M11 6.5H14M11 9.5H13.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+              ),
+            },
+            {
+              tab: 'AUDIT' as TabKey,
+              label: 'Tools & Audit',
+              count: state.auditTotalCount ?? state.auditEvents.length,
+              icon: (
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M3.5 2.5H10L12.5 5V13.5H3.5V2.5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+                  <path d="M5.5 8H10.5M5.5 10.5H8.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+              ),
+            },
+          ]).map((item) => (
             <button
-              className="rt-btn"
+              key={item.tab}
               type="button"
-              onClick={() =>
-                void rovo.open({
-                  type: 'forge',
-                  agentName: 'RecallTwin Release Agent',
-                  agentKey: 'recalltwin-capa-agent',
-                  prompt: `Trace dependency risk and recommend containment steps for ${currentLot?.lotCode ?? selectedLotId} (${currentLot?.partNumber ?? ''}).`,
-                })
-              }
+              className={`rt-nav-item ${activeTab === item.tab ? 'rt-nav-item-active' : ''}`}
+              aria-current={activeTab === item.tab ? 'page' : undefined}
+              onClick={() => setActiveTab(item.tab)}
             >
-              Ask Rovo
+              <span className="rt-nav-item-left">
+                <span className="rt-nav-icon">{item.icon}</span>
+                <span>{item.label}</span>
+              </span>
+              <span className="rt-nav-count">{item.count}</span>
             </button>
-          )}
+          ))}
+        </nav>
+
+        {lots.length > 0 && (
+          <div className="rt-nav-group">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 8px' }}>
+              <span className="rt-nav-section-label" style={{ padding: 0, marginBottom: 0 }}>
+                Releases ({visibleSidebarLots.length})
+              </span>
+            </div>
+            <select
+              className="rt-select"
+              style={{ height: 32, marginBottom: 4 }}
+              aria-label="Filter releases by status"
+              value={statusFilter}
+              onChange={(e) => {
+                const nextFilter = e.target.value as StatusFilter;
+                setStatusFilter(nextFilter);
+                const matching = nextFilter === 'ALL' ? lots : lots.filter((l) => l.status === nextFilter);
+                if (matching.length > 0 && !matching.some((l) => l.id === selectedLotId)) {
+                  setSelectedLotId(matching[0].id);
+                  setSelectedNodeId(matching[0].id);
+                  setSimulation(null);
+                }
+              }}
+            >
+              <option value="ALL">All releases ({lots.length})</option>
+              <option value="QUARANTINED">On hold</option>
+              <option value="AT_RISK">At risk</option>
+              <option value="CLEARED">Cleared</option>
+            </select>
+            <div className="rt-sidebar-releases">
+              {(visibleSidebarLots.length > 0 ? visibleSidebarLots : filteredLots).map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  className={`rt-release-item ${l.id === selectedLotId ? 'rt-release-item-active' : ''}`}
+                  onClick={() => {
+                    setSelectedLotId(l.id);
+                    setSelectedNodeId(l.id);
+                    setSimulation(null);
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    <span className="rt-dot" style={{ background: STATUS_DOT_COLORS[l.status] ?? 'var(--rt-warning)' }} />
+                    <span style={{ fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontSize: 12, whiteSpace: 'nowrap' }}>
+                      {l.lotCode}
+                    </span>
+                  </span>
+                  <span style={{ fontSize: 12, color: 'var(--rt-ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {l.partName}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="rt-sidebar-footer">
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <button
+              className="rt-btn rt-btn-compact"
+              type="button"
+              disabled={busy}
+              onClick={() => void refreshDashboard(selectedLotId)}
+              title="Sync latest Jira, Confluence, and SQL state"
+            >
+              Sync
+            </button>
+            <button
+              className="rt-btn rt-btn-compact"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setCreateModalError(null);
+                setShowCreateModal(true);
+              }}
+            >
+              + New release
+            </button>
+          </div>
           <button
-            className="rt-btn"
-            disabled={busy}
-            onClick={() => {
-              setCreateModalError(null);
-              setShowCreateModal(true);
-            }}
-          >
-            + Register Release
-          </button>
-          <button
-            className={lots.length > 0 ? 'rt-btn' : 'rt-btn rt-btn-primary'}
+            className="rt-btn rt-btn-compact"
+            type="button"
             disabled={busy}
             onClick={() => void handleSeedDemo()}
           >
             {lots.length > 0 ? 'Reset Sample Data' : 'Initialize Sample Dataset'}
           </button>
         </div>
-      </div>
+      </aside>
+
+      <main className="rt-main">
+        <header className="rt-topbar">
+          <div>
+            <div className="rt-breadcrumb">
+              RecallTwin{state.projectKey ? ` / Project ${state.projectKey}` : ' / Release engineering'}
+              {lots.length > 0 && currentLot ? ` / ${currentLot.lotCode}` : ''}
+            </div>
+            <h1 className="rt-title">{lots.length === 0 ? 'Workspace setup' : TAB_TITLES[activeTab]}</h1>
+            <p className="rt-subtitle">
+              {lots.length === 0
+                ? 'Trace vulnerable package releases across services, Jira gates, and Confluence runbooks'
+                : TAB_SUBTITLES[activeTab]}
+            </p>
+          </div>
+          <div className="rt-actions">
+            {rovoAvailable && (
+              <button
+                className="rt-btn"
+                type="button"
+                onClick={() =>
+                  void rovo.open({
+                    type: 'forge',
+                    agentName: 'RecallTwin Release Agent',
+                    agentKey: 'recalltwin-capa-agent',
+                    prompt: `Trace dependency risk and recommend containment steps for ${currentLot?.lotCode ?? selectedLotId} (${currentLot?.partNumber ?? ''}).`,
+                  })
+                }
+              >
+                Ask Rovo
+              </button>
+            )}
+            {lots.length > 0 && blast && (
+              <button className="rt-btn rt-btn-primary" type="button" disabled={busy} onClick={() => void handlePublishDossier()}>
+                Publish 8D Report
+              </button>
+            )}
+          </div>
+        </header>
 
       {errorMsg && <div className="rt-banner rt-banner-error">{errorMsg}</div>}
       {notice && (
@@ -1098,22 +1291,21 @@ export const App: React.FC = () => {
       )}
 
       {lots.length === 0 || !blast ? (
-        <div className="rt-card" style={{ padding: 26 }}>
-          <span className="rt-eyebrow" style={{ color: '#0052cc' }}>Workspace Setup</span>
-          <h2 style={{ margin: '4px 0 8px', fontSize: 20, letterSpacing: '-0.02em', color: '#172b4d' }}>
-            Trace dependency impact and release risk across Jira and Confluence.
+        <div className="rt-card" style={{ padding: 24 }}>
+          <h2 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 500, color: 'var(--rt-ink)' }}>
+            Trace dependency impact and release risk across Jira and Confluence
           </h2>
-          <p style={{ fontSize: 13.5, color: '#44546f', margin: '0 0 18px', maxWidth: 620 }}>
-            Map compromised packages to downstream production services, Jira release gates, and Confluence runbooks, compare mirror rollback vs outage SLA costs, and block risky releases automatically.
+          <p style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', margin: '0 0 20px', maxWidth: 640 }}>
+            Map compromised packages to downstream production services, Jira release gates, and Confluence runbooks, compare mirror rollback vs outage SLA costs, and block risky releases automatically
           </p>
           <div className="rt-onboarding-grid">
             <div className="rt-setup-card">
               <div>
-                <h3 style={{ margin: '0 0 6px', fontSize: 15, letterSpacing: '-0.015em', color: '#172b4d' }}>
-                  Initialize Sample Dataset
+                <h3 style={{ margin: '0 0 8px', fontSize: 15, fontWeight: 500, color: 'var(--rt-ink)' }}>
+                  Initialize sample dataset
                 </h3>
-                <p style={{ fontSize: 13, color: '#44546f', margin: 0 }}>
-                  Seed four software package releases across npm Upstream Registry, Internal Artifact Mirror, and PyPI Cloud SDKs.
+                <p style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', margin: 0 }}>
+                  Seed four software package releases across npm Upstream Registry, Internal Artifact Mirror, and PyPI Cloud SDKs
                 </p>
               </div>
               <div>
@@ -1124,11 +1316,11 @@ export const App: React.FC = () => {
             </div>
             <div className="rt-setup-card">
               <div>
-                <h3 style={{ margin: '0 0 6px', fontSize: 15, letterSpacing: '-0.015em', color: '#172b4d' }}>
-                  Register Package Release
+                <h3 style={{ margin: '0 0 8px', fontSize: 15, fontWeight: 500, color: 'var(--rt-ink)' }}>
+                  Register package release
                 </h3>
-                <p style={{ fontSize: 13, color: '#44546f', margin: 0 }}>
-                  Add a package identifier, semantic version, upstream registry, active deployments, and impacted production services.
+                <p style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', margin: 0 }}>
+                  Add a package identifier, semantic version, upstream registry, active deployments, and impacted production services
                 </p>
               </div>
               <div>
@@ -1141,49 +1333,35 @@ export const App: React.FC = () => {
         </div>
       ) : (
         <>
-          <div className="rt-summary-strip" aria-label="Release summary metrics">
-            <div className="rt-summary-cell">
-              <div className="rt-kpi-label">Release Gate</div>
-              <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className="rt-kpi-grid" aria-label="Release summary metrics">
+            <div className="rt-stat-card">
+              <div className="rt-kpi-label">Release gate</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span className={`rt-badge rt-badge-${currentLot?.status ?? 'AT_RISK'}`}>
                   {formatLotStatus(currentLot?.status ?? 'AT_RISK')}
                 </span>
-                <span className="rt-quiet-chip">{currentLot?.lotCode}</span>
+                <span className="rt-mono-chip">{currentLot?.lotCode}</span>
               </div>
-              {telemetry && (
-                <div style={{ marginTop: 6 }}>
-                  <div className="rt-kpi-sub" style={{ marginTop: 0, display: 'flex', justifyContent: 'space-between' }}>
-                    <span>8D Readiness</span>
-                    <strong style={{ color: '#172b4d' }}>{telemetry.readinessPct}%</strong>
-                  </div>
-                  <div className="rt-score-track" style={{ marginTop: 4 }}>
-                    <div
-                      className="rt-score-fill"
-                      style={{
-                        width: `${telemetry.readinessPct}%`,
-                        background: telemetry.readinessPct >= 80 ? '#1f845a' : telemetry.readinessPct >= 50 ? '#cf9f02' : '#c9372c',
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
+              <div className="rt-kpi-sub">
+                {telemetry ? `${telemetry.readinessPct}% 8D readiness` : currentLot?.partName}
+              </div>
             </div>
-            <div className="rt-summary-cell">
-              <div className="rt-kpi-label">Risk Score</div>
+            <div className="rt-stat-card">
+              <div className="rt-kpi-label">Risk score</div>
               <div className="rt-kpi-value">{blast.containmentRiskScore} / 100</div>
               <div className="rt-kpi-sub">
                 {formatFdaClass(blast.fdaRecallClass)} · Priority {blast.actionPriority}
               </div>
             </div>
-            <div className="rt-summary-cell">
-              <div className="rt-kpi-label">Deployments Impacted</div>
+            <div className="rt-stat-card">
+              <div className="rt-kpi-label">Deployments impacted</div>
               <div className="rt-kpi-value">{blast.unitsAtRisk.toLocaleString()}</div>
               <div className="rt-kpi-sub">
                 {blast.affectedAssemblies.length} affected {blast.affectedAssemblies.length === 1 ? 'service' : 'services'}
               </div>
             </div>
-            <div className="rt-summary-cell">
-              <div className="rt-kpi-label">Estimated SLA Risk</div>
+            <div className="rt-stat-card">
+              <div className="rt-kpi-label">Estimated SLA risk</div>
               <div className="rt-kpi-value">${blast.estimatedRecallCostUsd.toLocaleString()}</div>
               <div className="rt-kpi-sub">
                 ${blast.dailySlaExposureUsd.toLocaleString()}/day downtime SLA
@@ -1191,83 +1369,69 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          <div className="rt-tabs" role="tablist" aria-label="RecallTwin views">
-            {(['GRAPH', 'MATRIX', 'SIMULATOR', 'TWG', 'AUDIT'] as TabKey[]).map((tab) => (
-              <button
-                key={tab}
-                role="tab"
-                aria-selected={activeTab === tab}
-                className={`rt-tab ${activeTab === tab ? 'rt-tab-active' : ''}`}
-                onClick={() => setActiveTab(tab)}
-              >
-                {tab === 'GRAPH' && 'Dependency Map'}
-                {tab === 'MATRIX' && 'Release Matrix'}
-                {tab === 'SIMULATOR' && 'Cost Simulator'}
-                {tab === 'TWG' && 'Team Workload'}
-                {tab === 'AUDIT' && 'Tools & Audit'}
-              </button>
-            ))}
-          </div>
-
           {activeTab === 'GRAPH' && (
             <div className="rt-workspace-split">
-              <div style={{ display: 'grid', gap: 12 }}>
+              <div style={{ display: 'grid', gap: 16 }}>
                 <div className="rt-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 12 }}>
                     <div>
-                      <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: '-0.015em', color: '#172b4d' }}>
+                      <div style={{ fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
                         Service &amp; Package Dependency Map
                       </div>
-                      <div style={{ fontSize: 12.5, color: '#44546f', marginTop: 2 }}>
-                        Recommended: <strong style={{ color: '#172b4d' }}>{formatRecommendedAction(blast.recommendedAction)}</strong>
+                      <div style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', marginTop: 4 }}>
+                        Recommended action: <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{formatRecommendedAction(blast.recommendedAction)}</span>
                       </div>
                     </div>
                     <div className="rt-actions">
                       <select
                         className="rt-select"
+                        style={{ height: 32 }}
                         aria-label="Traceability traversal depth"
                         value={maxHops}
                         onChange={(e) => setMaxHops(Number(e.target.value))}
                       >
                         {[1, 2, 3, 4, 5, 6].map((h) => (
-                          <option key={h} value={h}>Depth: {h} {h === 1 ? 'Level' : 'Levels'}</option>
+                          <option key={h} value={h}>Depth: {h} {h === 1 ? 'level' : 'levels'}</option>
                         ))}
                       </select>
                       <button
-                        className="rt-btn"
+                        className="rt-btn rt-btn-compact"
                         type="button"
                         onClick={() => setShowExportMenu((prev) => !prev)}
                       >
-                        {showExportMenu ? 'Close Export' : 'Export'}
-                      </button>
-                      <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handlePublishDossier()}>
-                        Publish 8D Report
+                        {showExportMenu ? 'Close export' : 'Export'}
                       </button>
                     </div>
                   </div>
                   {showExportMenu && (
-                    <div className="rt-action-dock" style={{ marginTop: 0, marginBottom: 10 }}>
-                      <span className="rt-quiet-chip">Export or print offline compliance report:</span>
+                    <div className="rt-action-dock" style={{ marginTop: 0, marginBottom: 12 }}>
+                      <span className="rt-mono-chip">Offline compliance report</span>
                       <div className="rt-actions">
-                        <button className="rt-btn" type="button" onClick={() => handleExportReport('md')}>
+                        <button className="rt-btn rt-btn-compact" type="button" onClick={() => handleExportReport('md')}>
                           Export 8D (.md)
                         </button>
-                        <button className="rt-btn" type="button" onClick={() => handleExportReport('json')}>
+                        <button className="rt-btn rt-btn-compact" type="button" onClick={() => handleExportReport('json')}>
                           Export JSON
                         </button>
-                        <button className="rt-btn" type="button" onClick={() => window.print()}>
-                          Print 8D Brief
+                        <button className="rt-btn rt-btn-compact" type="button" onClick={() => window.print()}>
+                          Print brief
                         </button>
                       </div>
                     </div>
                   )}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, fontSize: 12, color: '#44546f', marginBottom: 10, alignItems: 'center' }}>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
-                      <span><span className="rt-dot" style={{ background: '#c9372c' }} />On Hold</span>
-                      <span><span className="rt-dot" style={{ background: '#cf9f02' }} />At Risk</span>
-                      <span><span className="rt-dot" style={{ background: '#1f845a' }} />Cleared</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, fontSize: 12, color: 'var(--rt-ink-subtle)', marginBottom: 12, alignItems: 'center' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <span className="rt-dot" style={{ background: 'var(--rt-danger)' }} />On hold
+                      </span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <span className="rt-dot" style={{ background: 'var(--rt-warning)' }} />At risk
+                      </span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <span className="rt-dot" style={{ background: 'var(--rt-positive)' }} />Cleared
+                      </span>
                     </div>
-                    <div className="rt-quiet-chip">
+                    <div className="rt-mono-chip">
                       {blast.affectedLots.length} {blast.affectedLots.length === 1 ? 'release' : 'releases'} ·{' '}
                       {blast.affectedAssemblies.length} {blast.affectedAssemblies.length === 1 ? 'service' : 'services'} ·{' '}
                       {blast.affectedArtifacts.length} linked records
@@ -1295,7 +1459,7 @@ export const App: React.FC = () => {
                 {siblingExposed.length > 0 && (
                   <div className="rt-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 0 }}>
                     <span>
-                      <strong>Correlated Packages at Risk:</strong>{' '}
+                      <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>Correlated packages at risk:</span>{' '}
                       {siblingExposed
                         .map((s) => `${s.lotCode} (${s.contaminationProbabilityPct}% match · ${s.sharedSignals.join(' + ')})`)
                         .join(' | ')}
@@ -1314,12 +1478,12 @@ export const App: React.FC = () => {
                       </button>
                       {unquarantinedSiblingIds.length > 0 && (
                         <button
-                          className="rt-btn rt-btn-danger"
+                          className="rt-btn rt-btn-compact rt-btn-subtle-danger"
                           type="button"
                           disabled={busy}
                           onClick={() => void handleCascadeHold()}
                         >
-                          Cascade Hold ({unquarantinedSiblingIds.length})
+                          Cascade hold ({unquarantinedSiblingIds.length})
                         </button>
                       )}
                     </div>
@@ -1328,36 +1492,36 @@ export const App: React.FC = () => {
 
                 <div className="rt-card">
                   <div className="rt-accordion-bar">
-                    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                      <h3 style={{ margin: 0, fontSize: 14.5, color: '#172b4d' }}>
-                        Incident Checklist &amp; Linked Records
+                    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <h3 style={{ margin: 0, fontSize: 15, fontWeight: 500, color: 'var(--rt-ink)' }}>
+                        Incident checklist &amp; linked records
                       </h3>
                       {telemetry && (
                         <span className={`rt-badge ${telemetry.readinessPct >= 80 ? 'rt-badge-CLEARED' : 'rt-badge-AT_RISK'}`}>
-                          {telemetry.readinessPct}% Ready
+                          {telemetry.readinessPct}% ready
                         </span>
                       )}
                       {telemetry && (
-                        <span className="rt-quiet-chip">
-                          Mirror Buffer {telemetry.fmea.bufferHours}h · Single-Registry Risk {telemetry.fmea.spofRiskPct}%
+                        <span className="rt-mono-chip">
+                          Mirror buffer {telemetry.fmea.bufferHours}h · Single-registry risk {telemetry.fmea.spofRiskPct}%
                         </span>
                       )}
-                      <span className="rt-quiet-chip">
+                      <span className="rt-mono-chip">
                         {blast.affectedAssemblies.length + blast.affectedArtifacts.length} linked records
                       </span>
                     </div>
                     <div className="rt-actions">
                       {state.projectKey && (
-                        <button className="rt-btn" type="button" disabled={busy} onClick={() => void handleSpawnEightDPlan()}>
-                          Create 8D Tasks ({state.projectKey})
+                        <button className="rt-btn rt-btn-compact" type="button" disabled={busy} onClick={() => void handleSpawnEightDPlan()}>
+                          Create 8D tasks ({state.projectKey})
                         </button>
                       )}
                       <button
-                        className="rt-btn"
+                        className="rt-btn rt-btn-compact"
                         type="button"
                         onClick={() => setShowComplianceDrawer((prev) => !prev)}
                       >
-                        {showComplianceDrawer ? 'Hide Details' : 'Show Details'}
+                        {showComplianceDrawer ? 'Hide details' : 'Show details'}
                       </button>
                     </div>
                   </div>
@@ -1367,7 +1531,7 @@ export const App: React.FC = () => {
                       {telemetry.readinessItems.map((item) =>
                         item.passed ? (
                           <span key={item.gate} className="rt-gate-chip rt-gate-chip-pass">
-                            <span className="rt-dot" style={{ background: '#1f845a', marginRight: 2 }} />
+                            <span className="rt-dot" style={{ background: 'var(--rt-positive)' }} />
                             {item.gate} · {item.label}
                           </span>
                         ) : (
@@ -1378,7 +1542,7 @@ export const App: React.FC = () => {
                             title={item.remediation}
                             onClick={() => setShowComplianceDrawer(true)}
                           >
-                            <span className="rt-dot" style={{ background: '#cf9f02', marginRight: 2 }} />
+                            <span className="rt-dot" style={{ background: 'var(--rt-warning)' }} />
                             {item.gate} · {item.label}
                           </button>
                         ),
@@ -1387,19 +1551,19 @@ export const App: React.FC = () => {
                   )}
 
                   {showComplianceDrawer && (
-                    <div style={{ marginTop: 14, display: 'grid', gap: 16 }}>
+                    <div style={{ marginTop: 16, display: 'grid', gap: 16 }}>
                       <div className="rt-capa-steps">
                         {(telemetry?.readinessItems ?? []).map((item) => (
                           <div key={item.gate} className="rt-capa-step">
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                              <strong>{item.gate}: {item.label}</strong>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                              <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{item.gate}: {item.label}</span>
                               <span className={`rt-badge ${item.passed ? 'rt-badge-CLEARED' : 'rt-badge-AT_RISK'}`}>
-                                {item.passed ? 'Verified' : 'Action Needed'}
+                                {item.passed ? 'Verified' : 'Action needed'}
                               </span>
                             </div>
                             {!item.passed && (
-                              <div style={{ marginTop: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                <span style={{ fontSize: 11.5, color: '#44546f' }}>{item.remediation}</span>
+                              <div style={{ marginTop: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: 12, color: 'var(--rt-ink-subtle)' }}>{item.remediation}</span>
                                 {renderGapFixButton(item.gate)}
                               </div>
                             )}
@@ -1408,26 +1572,26 @@ export const App: React.FC = () => {
                         {!telemetry && (
                           <>
                             <div className="rt-capa-step">
-                              <strong>D1 Team Routing:</strong>{' '}
-                              {state.twg.rankedSmes[0] ? `Ready (${state.twg.rankedSmes[0].displayName})` : 'Pending Assignment'}
+                              <span style={{ fontWeight: 500 }}>D1 team routing:</span>{' '}
+                              {state.twg.rankedSmes[0] ? `Ready (${state.twg.rankedSmes[0].displayName})` : 'Pending assignment'}
                             </div>
                             <div className="rt-capa-step">
-                              <strong>D2 Dependencies Mapped:</strong> {blast.affectedAssemblies.length} services, {blast.unitsAtRisk} nodes
+                              <span style={{ fontWeight: 500 }}>D2 dependencies mapped:</span> {blast.affectedAssemblies.length} services, {blast.unitsAtRisk} nodes
                             </div>
                             <div className="rt-capa-step">
-                              <strong>D3 Release Gate:</strong>{' '}
-                              {currentLot?.status === 'QUARANTINED' ? 'Release Hold Active' : formatLotStatus(currentLot?.status ?? 'AT_RISK')}
+                              <span style={{ fontWeight: 500 }}>D3 release gate:</span>{' '}
+                              {currentLot?.status === 'QUARANTINED' ? 'Release hold active' : formatLotStatus(currentLot?.status ?? 'AT_RISK')}
                             </div>
                             <div className="rt-capa-step">
-                              <strong>D4-D8 Confluence 8D Report:</strong> {hasDossierEvent ? 'Published' : 'Ready to Publish'}
+                              <span style={{ fontWeight: 500 }}>D4-D8 Confluence 8D report:</span> {hasDossierEvent ? 'Published' : 'Ready to publish'}
                             </div>
                           </>
                         )}
                       </div>
 
                       <div>
-                        <h4 style={{ margin: '0 0 8px', fontSize: 13, color: '#44546f', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                          Affected Atlassian Artifacts &amp; Production Services
+                        <h4 style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 500, color: 'var(--rt-ink-subtle)' }}>
+                          Affected Atlassian records &amp; production services
                         </h4>
                         <table className="rt-table">
                           <thead>
@@ -1455,10 +1619,10 @@ export const App: React.FC = () => {
                                 <td>
                                   {isSafeAtlassianPath(art.url) ? (
                                     <button className="rt-link-btn" onClick={() => void openSafeUrl(art.url)}>
-                                      Open ({art.status ?? 'LINKED'})
+                                      Open ({art.status ?? 'Linked'})
                                     </button>
                                   ) : (
-                                    art.status ?? 'LINKED'
+                                    art.status ?? 'Linked'
                                   )}
                                 </td>
                               </tr>
@@ -1474,14 +1638,14 @@ export const App: React.FC = () => {
               <aside className="rt-inspector-rail" aria-label="Live Context Inspector and Gate Controls">
                 {activeNode && renderNodeInspector(activeNode)}
 
-                <div className="rt-card" style={{ padding: 16 }}>
-                  <div className="rt-prop-label">Release Gate Controls · {currentLot?.lotCode}</div>
-                  <div style={{ fontSize: 13.5, fontWeight: 600, color: '#172b4d', margin: '4px 0 10px' }}>
+                <div className="rt-card" style={{ padding: 20 }}>
+                  <div className="rt-prop-label">Release gate controls · {currentLot?.lotCode}</div>
+                  <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--rt-ink)', margin: '4px 0 12px' }}>
                     {currentLot?.partNumber} · {currentLot?.partName}
                   </div>
                   <input
                     className="rt-input"
-                    style={{ marginBottom: 10 }}
+                    style={{ marginBottom: 12 }}
                     placeholder="Reason for hold or clearance (optional)"
                     aria-label="Reason for status change"
                     maxLength={200}
@@ -1490,7 +1654,7 @@ export const App: React.FC = () => {
                   />
                   <div className="rt-actions" style={{ gap: 8 }}>
                     <button
-                      className="rt-btn rt-btn-danger"
+                      className="rt-btn rt-btn-compact rt-btn-subtle-danger"
                       style={{ flex: 1 }}
                       disabled={busy}
                       onClick={() => void handleStatusChange('QUARANTINED')}
@@ -1498,7 +1662,7 @@ export const App: React.FC = () => {
                       Place on Hold
                     </button>
                     <button
-                      className="rt-btn rt-btn-success"
+                      className="rt-btn rt-btn-compact rt-btn-subtle-success"
                       style={{ flex: 1 }}
                       disabled={busy}
                       onClick={() => void handleStatusChange('CLEARED')}
@@ -1509,16 +1673,16 @@ export const App: React.FC = () => {
                 </div>
 
                 {scenarioComparisons.length > 0 && (
-                  <div className="rt-card" style={{ padding: 16 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                      <div className="rt-prop-label">Live What-If Sandbox</div>
-                      <span className="rt-quiet-chip">{scopePct}% scope · {delayDays}d delay</span>
+                  <div className="rt-card" style={{ padding: 20 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                      <div className="rt-prop-label">Live what-if sandbox</div>
+                      <span className="rt-mono-chip">{scopePct}% · {delayDays}d</span>
                     </div>
-                    <div style={{ display: 'grid', gap: 10, marginBottom: 10 }}>
-                      <label style={{ display: 'grid', gap: 4, fontSize: 12, color: '#44546f' }}>
+                    <div style={{ display: 'grid', gap: 12, marginBottom: 12 }}>
+                      <label style={{ display: 'grid', gap: 4, fontSize: 12, color: 'var(--rt-ink-subtle)' }}>
                         <span style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <span>Deployment Scope</span>
-                          <strong style={{ color: '#172b4d' }}>{scopePct}%</strong>
+                          <span>Deployment scope</span>
+                          <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{scopePct}%</span>
                         </span>
                         <input
                           type="range"
@@ -1530,10 +1694,10 @@ export const App: React.FC = () => {
                           onChange={(e) => setScopePct(Number(e.target.value))}
                         />
                       </label>
-                      <label style={{ display: 'grid', gap: 4, fontSize: 12, color: '#44546f' }}>
+                      <label style={{ display: 'grid', gap: 4, fontSize: 12, color: 'var(--rt-ink-subtle)' }}>
                         <span style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <span>Patch Delay Window</span>
-                          <strong style={{ color: '#172b4d' }}>{delayDays} days</strong>
+                          <span>Patch delay window</span>
+                          <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{delayDays} days</span>
                         </span>
                         <input
                           type="range"
@@ -1551,30 +1715,30 @@ export const App: React.FC = () => {
                       const delay = scenarioComparisons.find((c) => c.scenario === 'DELAYED_RECALL');
                       if (!mirror || !delay) return null;
                       return (
-                        <div style={{ fontSize: 12, background: '#f7f8f9', border: '1px solid rgba(9,30,66,0.1)', borderRadius: 4, padding: '8px 10px', marginBottom: 10 }}>
+                        <div style={{ fontSize: 12, background: 'var(--rt-surface-sunken)', border: '1px solid var(--rt-border)', borderRadius: 8, padding: '8px 12px', marginBottom: 12 }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                            <span style={{ color: '#44546f' }}>Verified Mirror Cost</span>
-                            <strong style={{ color: '#216e4e' }}>
+                            <span style={{ color: 'var(--rt-ink-subtle)' }}>Verified mirror cost</span>
+                            <span style={{ fontWeight: 500, color: 'var(--rt-positive-ink)' }}>
                               ${mirror.simulatedExposureUsd.toLocaleString()} ({mirror.savingsUsd >= 0 ? '+' : '-'}${Math.abs(mirror.savingsUsd).toLocaleString()} saved)
-                            </strong>
+                            </span>
                           </div>
                           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                            <span style={{ color: '#44546f' }}>Delay {delayDays}d Risk</span>
-                            <strong style={{ color: '#ae2a19' }}>${delay.simulatedExposureUsd.toLocaleString()}</strong>
+                            <span style={{ color: 'var(--rt-ink-subtle)' }}>Delay {delayDays}d risk</span>
+                            <span style={{ fontWeight: 500, color: 'var(--rt-danger-ink)' }}>${delay.simulatedExposureUsd.toLocaleString()}</span>
                           </div>
                         </div>
                       );
                     })()}
                     <button
                       type="button"
-                      className="rt-btn"
+                      className="rt-btn rt-btn-compact"
                       style={{ width: '100%' }}
                       onClick={() => {
                         handleSimulate('REROUTE_BACKUP');
                         setActiveTab('SIMULATOR');
                       }}
                     >
-                      Open Full Cost Simulator
+                      Open full cost simulator
                     </button>
                   </div>
                 )}
@@ -1674,6 +1838,7 @@ export const App: React.FC = () => {
           )}
         </>
       )}
+      </main>
     </div>
   );
 };

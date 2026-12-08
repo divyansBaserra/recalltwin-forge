@@ -116,27 +116,27 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
   }
 
   return (
-    <div style={{ display: 'grid', gap: 14 }}>
+    <div style={{ display: 'grid', gap: 16 }}>
       <div className="rt-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
           <div>
-            <h3 style={{ margin: '0 0 4px', fontSize: 15, letterSpacing: '-0.015em', color: '#172b4d' }}>
-              Package &amp; Release Dependency Matrix
+            <h3 style={{ margin: '0 0 4px', fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
+              Package &amp; release dependency matrix
             </h3>
             <p className="rt-subtitle" style={{ margin: 0 }}>
-              Real-time release gate state, upstream registry mapping, and affected production services.
+              Real-time release gate state, upstream registry mapping, and affected production services
             </p>
           </div>
           <input
             className="rt-input"
-            style={{ maxWidth: 250 }}
-            placeholder="Search release, package, registry..."
+            style={{ maxWidth: 240, height: 32 }}
+            placeholder="Search releases"
             aria-label="Search package releases"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
         </div>
-        <div className="rt-actions" style={{ gap: 6, marginBottom: 12 }}>
+        <div className="rt-actions" style={{ gap: 8, marginBottom: 12 }}>
           {(['ALL', 'QUARANTINED', 'AT_RISK', 'CLEARED'] as MatrixStatusFilter[]).map((sf) => (
             <button
               key={sf}
@@ -154,12 +154,12 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
         {checkedIds.length > 0 && onBulkHold && (
           <div className="rt-bulk-bar">
             <span>
-              <strong>{checkedIds.length}</strong> release(s) selected for batch containment
+              <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{checkedIds.length}</span> release(s) selected for batch containment
             </span>
-            <div className="rt-actions" style={{ gap: 6 }}>
+            <div className="rt-actions" style={{ gap: 8 }}>
               <button
                 type="button"
-                className="rt-btn rt-btn-danger"
+                className="rt-btn rt-btn-compact rt-btn-subtle-danger"
                 disabled={busy}
                 onClick={() => {
                   const targets = [...checkedIds];
@@ -167,10 +167,10 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
                   void onBulkHold(targets);
                 }}
               >
-                Hold Selected ({checkedIds.length})
+                Hold selected ({checkedIds.length})
               </button>
-              <button type="button" className="rt-btn" onClick={() => setCheckedIds([])}>
-                Clear Selection
+              <button type="button" className="rt-btn rt-btn-compact" onClick={() => setCheckedIds([])}>
+                Clear selection
               </button>
             </div>
           </div>
@@ -236,8 +236,8 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
                       </button>
                     </td>
                     <td>
-                      <strong>{lot.partName}</strong>
-                      <div style={{ fontSize: 11.5, color: '#626f86' }}>
+                      <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{lot.partName}</span>
+                      <div style={{ fontSize: 12, color: 'var(--rt-ink-muted)', marginTop: 2 }}>
                         {lot.partNumber} {lot.firmwareVersion ? `· ${lot.firmwareVersion}` : ''} · {lot.unitCount.toLocaleString()} nodes
                       </div>
                     </td>
@@ -251,13 +251,12 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
                       <span className={`rt-badge rt-badge-${lot.status}`}>{gateLabel}</span>
                     </td>
                     <td style={{ whiteSpace: 'nowrap' }}>
-                      <div className="rt-actions" style={{ gap: 6, flexWrap: 'nowrap' }}>
-                        <button className="rt-btn" style={{ padding: '4px 10px', fontSize: 12 }} type="button" onClick={() => onFocusLot(lot.id)}>
+                      <div className="rt-actions" style={{ gap: 8, flexWrap: 'nowrap' }}>
+                        <button className="rt-btn rt-btn-compact" type="button" onClick={() => onFocusLot(lot.id)}>
                           {lot.id === selectedLotId ? 'Focused' : 'Inspect'}
                         </button>
                         <button
-                          className={`rt-btn ${nextStatus === 'QUARANTINED' ? 'rt-btn-subtle-danger' : 'rt-btn-subtle-success'}`}
-                          style={{ padding: '4px 10px', fontSize: 12 }}
+                          className={`rt-btn rt-btn-compact ${nextStatus === 'QUARANTINED' ? 'rt-btn-subtle-danger' : 'rt-btn-subtle-success'}`}
                           type="button"
                           disabled={busy}
                           onClick={() => void onQuickStatusChange(lot.id, nextStatus)}
@@ -270,20 +269,20 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
                   {isExpanded && (
                     <tr className="rt-detail-row">
                       <td colSpan={7}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                          <div style={{ fontSize: 12.5, color: '#44546f' }}>
-                            <strong style={{ color: '#172b4d' }}>{lot.partNumber} {lot.firmwareVersion ?? ''}</strong>
-                            {' · '}Deployments: <strong>{lot.unitCount.toLocaleString()}</strong> @ ${lot.unitCostUsd}/node
-                            {' · '}Registry Risk: <strong>{supplier?.riskRating ?? 50}/100</strong>
-                            {' · '}Mirror Capacity: <strong>{supplier?.maxWeeklyCapacityUnits?.toLocaleString() ?? 'N/A'} nodes/wk</strong>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+                          <div style={{ fontSize: 13, color: 'var(--rt-ink-subtle)' }}>
+                            <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{lot.partNumber} {lot.firmwareVersion ?? ''}</span>
+                            {' · '}Deployments: <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{lot.unitCount.toLocaleString()}</span> @ ${lot.unitCostUsd}/node
+                            {' · '}Registry risk: <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{supplier?.riskRating ?? 50}/100</span>
+                            {' · '}Mirror capacity: <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{supplier?.maxWeeklyCapacityUnits?.toLocaleString() ?? 'N/A'} nodes/wk</span>
                           </div>
-                          <div className="rt-actions" style={{ gap: 6 }}>
-                            <button className="rt-btn" type="button" onClick={() => onFocusLot(lot.id)}>
-                              Open Dependency Map
+                          <div className="rt-actions" style={{ gap: 8 }}>
+                            <button className="rt-btn rt-btn-compact" type="button" onClick={() => onFocusLot(lot.id)}>
+                              Open dependency map
                             </button>
                             {onSimulateLot && (
-                              <button className="rt-btn rt-btn-primary" type="button" onClick={() => onSimulateLot(lot.id)}>
-                                Simulate Cost
+                              <button className="rt-btn rt-btn-compact rt-btn-primary" type="button" onClick={() => onSimulateLot(lot.id)}>
+                                Simulate cost
                               </button>
                             )}
                           </div>
@@ -299,12 +298,14 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
       </div>
 
       <div className="rt-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: 15, color: '#172b4d' }}>Link Existing Jira Issues ({projectKey ?? 'Current Project'})</h3>
+            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
+              Link existing Jira issues ({projectKey ?? 'Current project'})
+            </h3>
             <p className="rt-subtitle">
-              Scan this project for issues mentioning release IDs or package names and link them to{' '}
-              <span className="rt-mono-chip">{selectedLotCode}</span>.
+              Scan this project for issues referencing release IDs or package names and link them to{' '}
+              <span className="rt-mono-chip">{selectedLotCode}</span>
             </p>
           </div>
           <button
@@ -313,7 +314,7 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
             disabled={scanning || busy || !projectKey}
             onClick={() => void handleScanIssues()}
           >
-            {scanning ? 'Scanning Jira...' : `Scan Project ${projectKey ?? ''} Issues`}
+            {scanning ? 'Scanning Jira' : `Scan project ${projectKey ?? ''} issues`}
           </button>
         </div>
 
@@ -322,7 +323,9 @@ export const TraceabilityMatrixPanel: React.FC<Props> = ({
         {scanned && (
           <div style={{ marginTop: 12 }}>
             {scanned.length === 0 ? (
-              <p style={{ fontSize: 13, color: '#626f86' }}>No issues returned in this Jira project yet.</p>
+              <p style={{ fontSize: 13, color: 'var(--rt-ink-muted)', margin: 0 }}>
+                No issues returned in this Jira project yet
+              </p>
             ) : (
               <table className="rt-table">
                 <thead>
