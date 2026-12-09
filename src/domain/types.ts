@@ -1,6 +1,12 @@
 export type LotStatus = 'CLEARED' | 'AT_RISK' | 'QUARANTINED';
 
-export type RegulatedStandard = 'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100';
+export type RegulatedStandard =
+  | 'PCI_DSS_4_0'
+  | 'SOC2_TYPE_II'
+  | 'ISO_27001'
+  | 'FDA_21_CFR_820'
+  | 'ISO_26262'
+  | 'AS9100';
 
 export type ActionPriority = 'HIGH' | 'MEDIUM' | 'LOW';
 
@@ -105,6 +111,7 @@ export interface SimulationOptions {
   scenario: 'QUARANTINE_NOW' | 'DELAYED_RECALL' | 'REROUTE_BACKUP';
   targetLotId: string;
   delayDays?: number;
+  containmentScopePct?: number;
 }
 
 export interface SimulationDelta {
@@ -131,4 +138,53 @@ export interface SmeCandidate {
 export interface RankedSme extends SmeCandidate {
   suitabilityScore: number;
   rationale: string;
+}
+
+export interface FmeaTelemetry {
+  severityScore: number;
+  occurrenceScore: number;
+  detectionScore: number;
+  rpn: number;
+  spofRiskPct: number;
+  hasQualifiedBackup: boolean;
+  bufferHours: number;
+  capacityShortfallUnits: number;
+}
+
+export interface ExposureCurvePoint {
+  day: number;
+  rerouteUsd: number;
+  quarantineUsd: number;
+  delayedUsd: number;
+  componentScrapUsd: number;
+  wipLineHoldUsd: number;
+  fieldEscapeUsd: number;
+}
+
+export interface AuditReadinessItem {
+  gate: string;
+  label: string;
+  passed: boolean;
+  remediation: string;
+}
+
+export interface SiblingCorrelation {
+  lotId: string;
+  lotCode: string;
+  partName: string;
+  status: LotStatus;
+  matchReason: 'SHARED_FIRMWARE' | 'SAME_FOUNDRY' | 'SHARED_ASSEMBLY';
+  contaminationProbabilityPct: number;
+  sharedSignals: string[];
+}
+
+export interface PrecisionRecallTelemetry {
+  lotId: string;
+  lotCode: string;
+  fmea: FmeaTelemetry;
+  exposureCurve: ExposureCurvePoint[];
+  breakevenDelayDay: number;
+  readinessPct: number;
+  readinessItems: AuditReadinessItem[];
+  siblingCorrelations: SiblingCorrelation[];
 }

@@ -1,5 +1,7 @@
 import { Assembly, ComponentLot, LinkedArtifact, LotEdge, Supplier } from '../domain/types';
+import { normalizeProjectKey } from '../domain/validation';
 import {
+  clearWorkspaceRecords,
   recordAuditEvent,
   upsertArtifact,
   upsertAssembly,
@@ -12,52 +14,52 @@ import { createCapaJiraIssue, scanProjectJiraIssues } from './atlassianSync';
 import { syncLotsToTeamworkGraph } from './twgService';
 
 const DEMO_SUPPLIERS: Supplier[] = [
-  { id: 'sup-apex', name: 'Apex MicroFab GmbH', tier: 'TIER_1', region: 'Munich, DE', riskRating: 82, backupSupplierId: 'sup-nordic' },
-  { id: 'sup-nordic', name: 'Nordic Precision AB', tier: 'TIER_1', region: 'Gothenburg, SE', riskRating: 18 },
-  { id: 'sup-kanto', name: 'Kanto SolidCell KK', tier: 'TIER_2', region: 'Osaka, JP', riskRating: 54, backupSupplierId: 'sup-nordic' },
+  { id: 'sup-apex', name: 'npm Upstream Registry', tier: 'TIER_1', region: 'us-east-1', riskRating: 82, backupSupplierId: 'sup-nordic', maxWeeklyCapacityUnits: 450 },
+  { id: 'sup-nordic', name: 'Internal Artifact Mirror', tier: 'TIER_1', region: 'eu-central-1', riskRating: 18, maxWeeklyCapacityUnits: 1200 },
+  { id: 'sup-kanto', name: 'PyPI Cloud SDK Registry', tier: 'TIER_2', region: 'ap-northeast-1', riskRating: 54, backupSupplierId: 'sup-nordic', maxWeeklyCapacityUnits: 700 },
 ];
 
 const DEMO_LOTS: ComponentLot[] = [
   {
     id: 'lot-402',
-    lotCode: 'LOT-2026-402B',
-    partNumber: 'SNS-880',
-    partName: 'Optical Flow Sensor Rev-C',
+    lotCode: 'REL-2610-402B',
+    partNumber: '@acme/auth-jwt',
+    partName: 'JWT Signature Verification SDK',
     supplierId: 'sup-apex',
-    firmwareVersion: 'fw-4.2.1',
+    firmwareVersion: 'v4.2.1',
     status: 'QUARANTINED',
     unitCount: 420,
     unitCostUsd: 145,
   },
   {
     id: 'lot-409',
-    lotCode: 'LOT-2026-409A',
-    partNumber: 'SNS-881',
-    partName: 'Optical Flow Sensor Rev-D',
+    lotCode: 'REL-2610-409A',
+    partNumber: '@acme/session-worker',
+    partName: 'OAuth Session Refresh Worker',
     supplierId: 'sup-apex',
-    firmwareVersion: 'fw-4.2.2',
+    firmwareVersion: 'v4.2.2',
     status: 'AT_RISK',
     unitCount: 280,
     unitCostUsd: 145,
   },
   {
     id: 'lot-511',
-    lotCode: 'LOT-2026-511C',
-    partNumber: 'BAT-220',
-    partName: 'Medical LiFePO4 Cell Pack',
+    lotCode: 'REL-2609-511C',
+    partNumber: '@edge/tls-ingress',
+    partName: 'TLS 1.3 Mutual-Auth Ingress Router',
     supplierId: 'sup-kanto',
-    firmwareVersion: 'bms-2.0.4',
+    firmwareVersion: 'v2.4.0',
     status: 'CLEARED',
     unitCount: 600,
     unitCostUsd: 85,
   },
   {
     id: 'lot-604',
-    lotCode: 'LOT-2026-604D',
-    partNumber: 'IGBT-900',
-    partName: 'SiC Traction Gate Driver',
+    lotCode: 'REL-2609-604D',
+    partNumber: '@pay/webhook-signer',
+    partName: 'HMAC Webhook Payload Signer',
     supplierId: 'sup-kanto',
-    firmwareVersion: 'drv-1.9.0',
+    firmwareVersion: 'v1.9.0',
     status: 'AT_RISK',
     unitCount: 190,
     unitCostUsd: 210,
@@ -67,25 +69,25 @@ const DEMO_LOTS: ComponentLot[] = [
 const DEMO_ASSEMBLIES: Assembly[] = [
   {
     id: 'asm-cardio',
-    name: 'CardioPulse ICU Monitor Gen4',
-    productLine: 'MedTech Critical Care',
-    regulatedStandard: 'FDA_21_CFR_820',
+    name: 'Checkout & Billing API',
+    productLine: 'Payments Platform',
+    regulatedStandard: 'PCI_DSS_4_0',
     slaPenaltyPerDayUsd: 18500,
     lotIds: ['lot-402', 'lot-511'],
   },
   {
     id: 'asm-telemetry',
-    name: 'PulseDock Telemetry Gateway',
-    productLine: 'MedTech Connected Ops',
-    regulatedStandard: 'FDA_21_CFR_820',
+    name: 'Enterprise SSO Gateway',
+    productLine: 'Identity & Access',
+    regulatedStandard: 'SOC2_TYPE_II',
     slaPenaltyPerDayUsd: 9200,
     lotIds: ['lot-409', 'lot-511'],
   },
   {
     id: 'asm-ecu',
-    name: 'DriveCore 800V Inverter ECU',
-    productLine: 'Automotive EV Powertrain',
-    regulatedStandard: 'ISO_26262',
+    name: 'Merchant Settlement Engine',
+    productLine: 'Ledger Infrastructure',
+    regulatedStandard: 'ISO_27001',
     slaPenaltyPerDayUsd: 24000,
     lotIds: ['lot-409', 'lot-604'],
   },
@@ -108,6 +110,10 @@ const DEMO_EDGES: LotEdge[] = [
   { sourceId: 'asm-ecu', targetId: 'art-goal-ev', relation: 'BLOCKS_GOAL' },
 ];
 
+function scopeNodeId(id: string, prefix: string): string {
+  return prefix ? `${prefix}-${id}` : id;
+}
+
 export async function seedRecallScenario(params: {
   actorAccountId: string;
   projectKey?: string;
@@ -118,66 +124,90 @@ export async function seedRecallScenario(params: {
   twgSyncMessage: string;
 }> {
   await ensureSchema();
+  const scope = normalizeProjectKey(params.projectKey);
+  const prefix = scope === 'GLOBAL' ? '' : scope.toLowerCase();
+  await clearWorkspaceRecords(scope);
 
-  for (const s of DEMO_SUPPLIERS) {
-    await upsertSupplier(s);
+  const suppliers: Supplier[] = DEMO_SUPPLIERS.map((s) => ({
+    ...s,
+    id: scopeNodeId(s.id, prefix),
+    backupSupplierId: s.backupSupplierId ? scopeNodeId(s.backupSupplierId, prefix) : undefined,
+  }));
+  const lots: ComponentLot[] = DEMO_LOTS.map((l) => ({
+    ...l,
+    id: scopeNodeId(l.id, prefix),
+    supplierId: scopeNodeId(l.supplierId, prefix),
+  }));
+  const assemblies: Assembly[] = DEMO_ASSEMBLIES.map((a) => ({
+    ...a,
+    id: scopeNodeId(a.id, prefix),
+    lotIds: a.lotIds.map((lid) => scopeNodeId(lid, prefix)),
+  }));
+  const edges: LotEdge[] = DEMO_EDGES.map((e) => ({
+    ...e,
+    sourceId: scopeNodeId(e.sourceId, prefix),
+    targetId: scopeNodeId(e.targetId, prefix),
+  }));
+
+  for (const s of suppliers) {
+    await upsertSupplier(s, scope);
   }
-  for (const l of DEMO_LOTS) {
-    await upsertLot(l);
+  for (const l of lots) {
+    await upsertLot(l, scope);
   }
-  for (const a of DEMO_ASSEMBLIES) {
-    await upsertAssembly(a);
+  for (const a of assemblies) {
+    await upsertAssembly(a, scope);
   }
 
   const baseArtifacts: LinkedArtifact[] = [
     {
-      id: 'art-sop-8d',
+      id: scopeNodeId('art-sop-8d', prefix),
       kind: 'CONFLUENCE_SOP',
-      externalKey: 'SOP-8D-MED',
-      title: 'FDA 21 CFR 820 Immediate Lot Containment SOP',
+      externalKey: 'RUN-SEC-104',
+      title: 'CVE Dependency Rollback & Release Hold Runbook (PCI-DSS / SOC 2)',
       status: 'APPROVED',
     },
     {
-      id: 'art-sop-iso',
+      id: scopeNodeId('art-sop-iso', prefix),
       kind: 'CONFLUENCE_SOP',
-      externalKey: 'FMEA-ISO-262',
-      title: 'ISO 26262 Inverter Gate Driver FMEA Matrix',
+      externalKey: 'RUN-PAY-201',
+      title: 'Production Artifact Signing & Checksum Verification Policy',
       status: 'APPROVED',
     },
     {
-      id: 'art-goal-q4',
+      id: scopeNodeId('art-goal-q4', prefix),
       kind: 'ATLASSIAN_GOAL',
-      externalKey: 'GOAL-ICU-01',
-      title: 'Zero Uncontained Field Recalls - MedTech ICU Q4',
+      externalKey: 'GOAL-REL-01',
+      title: 'Zero Uncontained Vulnerable Package Deploys Q4',
       status: 'AT_RISK',
     },
     {
-      id: 'art-goal-ev',
+      id: scopeNodeId('art-goal-ev', prefix),
       kind: 'ATLASSIAN_GOAL',
-      externalKey: 'GOAL-EV-03',
-      title: 'EV Powertrain SOP Readiness Gate',
+      externalKey: 'GOAL-SLA-02',
+      title: 'Checkout & Settlement API 99.99% Uptime SLA',
       status: 'AT_RISK',
     },
   ];
 
   for (const art of baseArtifacts) {
-    await upsertArtifact(art);
+    await upsertArtifact(art, scope);
   }
-  for (const edge of DEMO_EDGES) {
-    await upsertEdge(edge);
+  for (const edge of edges) {
+    await upsertEdge(edge, scope);
   }
 
   let createdIssueKey: string | null = params.issueKey ?? null;
   if (!createdIssueKey && params.projectKey) {
-    const existingIssues = await scanProjectJiraIssues(params.projectKey, DEMO_LOTS);
-    const matchingExisting = existingIssues.find((i) => i.matchedLotCode === 'LOT-2026-402B');
+    const existingIssues = await scanProjectJiraIssues(params.projectKey, lots);
+    const matchingExisting = existingIssues.find((i) => i.matchedLotCode === 'REL-2610-402B');
     if (matchingExisting) {
       createdIssueKey = matchingExisting.key;
     } else {
       const created = await createCapaJiraIssue(
         params.projectKey,
-        '[CAPA-8D] LOT-2026-402B Optical Flow Zero-Offset Drift in ICU Monitors',
-        'IQC & burn-in test flagged 14/125 optical flow sensors (Apex MicroFab GmbH, batch 2026-W41, fw-4.2.1) exceeding +3.4% drift at 37C (AQL 0.65% breach). Lot LOT-2026-402B placed under QUARANTINED hold pending MRB disposition and Nordic Precision AB qualification.',
+        '[Release Hold] REL-2610-402B @acme/auth-jwt v4.2.1 Signature Validation Bypass',
+        'SCA pipeline flagged signature validation bypass CVE-2026-4108 in @acme/auth-jwt (npm Upstream Registry, v4.2.1). Build REL-2610-402B placed on release hold while routing production services to Internal Artifact Mirror.',
         params.actorAccountId,
       );
       if (created) {
@@ -186,38 +216,50 @@ export async function seedRecallScenario(params: {
     }
   }
 
-  const jiraKey = createdIssueKey ?? 'CAPA-402';
-  await upsertArtifact({
-    id: `art-jira-${jiraKey}`,
+  const rootLotId = scopeNodeId('lot-402', prefix);
+  const watchLotId = scopeNodeId('lot-409', prefix);
+  const jiraKey = createdIssueKey ?? (scope !== 'GLOBAL' ? `${scope}-402` : 'SEC-402');
+  const artJiraId = scopeNodeId(`art-jira-${jiraKey.toLowerCase()}`, prefix);
+  const jiraArt: LinkedArtifact = {
+    id: artJiraId,
     kind: 'JIRA_ISSUE',
     externalKey: jiraKey,
-    title: 'CAPA-8D: LOT-2026-402B Sensor Drift Containment',
+    title: 'Release Hold: @acme/auth-jwt v4.2.1 Signature Bypass',
     ownerAccountId: params.actorAccountId,
     status: 'IN_PROGRESS',
     url: createdIssueKey ? `/browse/${createdIssueKey}` : undefined,
-  });
-  await upsertEdge({
-    sourceId: 'lot-402',
-    targetId: `art-jira-${jiraKey}`,
+  };
+  await upsertArtifact(jiraArt, scope);
+  const jiraEdge: LotEdge = {
+    sourceId: rootLotId,
+    targetId: artJiraId,
     relation: 'TRACKED_IN_JIRA',
-  });
+  };
+  await upsertEdge(jiraEdge, scope);
 
   await recordAuditEvent(
-    'lot-409',
+    watchLotId,
     params.actorAccountId,
     'IQC_WATCH_ALERT',
-    'Same wafer foundry line as lot-402; 280 units held for 48h thermal drift verification',
+    'Shared upstream auth dependency tree with REL-2610-402B; 280 deployments flagged for verification',
+    scope,
   );
   await recordAuditEvent(
-    'lot-402',
+    rootLotId,
     params.actorAccountId,
     'QUARANTINE_HOLD_INITIATED',
-    `14/125 failed burn-in @ 37C (+3.4% offset); containment CAPA linked to ${jiraKey}`,
+    `CI/SCA check detected CVE-2026-4108 signature bypass in @acme/auth-jwt v4.2.1; linked to ${jiraKey}`,
+    scope,
   );
 
-  const syncResult = await syncLotsToTeamworkGraph(DEMO_LOTS);
+  const syncResult = await syncLotsToTeamworkGraph(lots, {
+    suppliers,
+    assemblies,
+    artifacts: [...baseArtifacts, jiraArt],
+    edges: [...edges, jiraEdge],
+  });
   return {
-    seededLots: DEMO_LOTS.length,
+    seededLots: lots.length,
     createdIssueKey,
     twgSyncMessage: syncResult.message,
   };

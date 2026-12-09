@@ -1,25 +1,35 @@
 import type {
   Assembly,
+  AuditReadinessItem,
   BlastRadiusInput,
   BlastRadiusResult,
   ComponentLot,
+  ExposureCurvePoint,
+  FmeaTelemetry,
   GraphNodeView,
   LinkedArtifact,
   LotEdge,
+  PrecisionRecallTelemetry,
   RankedSme,
+  SiblingCorrelation,
   SimulationDelta,
   Supplier,
 } from '../../../src/domain/types';
 
 export type {
   Assembly,
+  AuditReadinessItem,
   BlastRadiusInput,
   BlastRadiusResult,
   ComponentLot,
+  ExposureCurvePoint,
+  FmeaTelemetry,
   GraphNodeView,
   LinkedArtifact,
   LotEdge,
+  PrecisionRecallTelemetry,
   RankedSme,
+  SiblingCorrelation,
   SimulationDelta,
   Supplier,
 };
@@ -44,14 +54,25 @@ export interface AuditEventRow {
   created_at: string;
 }
 
+export interface WorkflowGateStatus {
+  validatorKey: string;
+  projectAccessible: boolean;
+  statusCount: number;
+  verifiedRuntimeCheck: boolean;
+}
+
 export interface DashboardState {
   projectKey?: string;
   issueKey?: string;
   issueLinked?: boolean;
+  linkedLotId?: string;
   suggestedLotId?: string;
   suggestedLotCode?: string;
   dataset: BlastRadiusInput;
   blast: BlastRadiusResult | null;
   auditEvents: AuditEventRow[];
+  auditTotalCount?: number;
+  auditHasMore?: boolean;
+  workflowGateStatus?: WorkflowGateStatus;
   twg: TwgContextSnapshot;
 }

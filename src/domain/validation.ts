@@ -30,6 +30,14 @@ export function assertJiraIssueKey(value: unknown): string {
   return value;
 }
 
+export function normalizeProjectKey(value: unknown): string {
+  if (typeof value !== 'string') {
+    return 'GLOBAL';
+  }
+  const cleaned = value.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 20);
+  return cleaned.length > 0 ? cleaned : 'GLOBAL';
+}
+
 export function assertNonEmptyText(
   value: unknown,
   fieldName: string,
@@ -38,11 +46,11 @@ export function assertNonEmptyText(
   if (typeof value !== 'string') {
     throw new ValidationError(`${fieldName} must be a string`);
   }
-  const trimmed = value.trim();
-  if (trimmed.length === 0 || trimmed.length > maxLen) {
+  const cleaned = stripControlChars(value).trim();
+  if (cleaned.length === 0 || cleaned.length > maxLen) {
     throw new ValidationError(`${fieldName} length must be between 1 and ${maxLen}`);
   }
-  return stripControlChars(trimmed);
+  return cleaned;
 }
 
 export function assertLotStatus(value: unknown): LotStatus {

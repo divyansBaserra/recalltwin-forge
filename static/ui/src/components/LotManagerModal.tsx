@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Assembly, Supplier } from '../types';
+import { formatStandard } from '../utils/editorialFormat';
 
 export interface CreateLotFormPayload {
   lotCode: string;
   partNumber: string;
   partName: string;
+  firmwareVersion?: string;
   status: 'AT_RISK' | 'QUARANTINED' | 'CLEARED';
   unitCount: number;
   unitCostUsd: number;
@@ -13,7 +15,7 @@ export interface CreateLotFormPayload {
   newSupplierRegion?: string;
   assemblyId?: string;
   newAssemblyName?: string;
-  newAssemblyStandard?: 'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100';
+  newAssemblyStandard?: 'PCI_DSS_4_0' | 'SOC2_TYPE_II' | 'ISO_27001' | 'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100';
   newAssemblySlaPerDay?: number;
   issueKey?: string;
   autoCreateCapa?: boolean;
@@ -24,80 +26,105 @@ interface Props {
   suppliers: Supplier[];
   assemblies: Assembly[];
   busy: boolean;
+  submitError?: string | null;
   onClose: () => void;
   onSubmit: (payload: CreateLotFormPayload) => Promise<void>;
 }
 
-export const LotManagerModal: React.FC<Props> = ({ suppliers, assemblies, busy, onClose, onSubmit }) => {
-  const [lotCode, setLotCode] = useState('LOT-2026-W44-B');
-  const [partNumber, setPartNumber] = useState('OFM-3120-C');
-  const [partName, setPartName] = useState('Piezo Differential Flow Manifold');
+export const LotManagerModal: React.FC<Props> = ({
+  suppliers,
+  assemblies,
+  busy,
+  submitError,
+  onClose,
+  onSubmit,
+}) => {
+  const [lotCode, setLotCode] = useState('REL-2611-118A');
+  const [partNumber, setPartNumber] = useState('@core/rate-limiter');
+  const [partName, setPartName] = useState('Redis Sliding-Window Rate Limiter');
+  const [firmwareVersion, setFirmwareVersion] = useState('v2.1.0');
   const [status, setStatus] = useState<'AT_RISK' | 'QUARANTINED' | 'CLEARED'>('AT_RISK');
   const [unitCount, setUnitCount] = useState('350');
   const [unitCostUsd, setUnitCostUsd] = useState('160');
 
   const [useNewSupplier, setUseNewSupplier] = useState(suppliers.length === 0);
   const [supplierId, setSupplierId] = useState(suppliers[0]?.id ?? '');
-  const [newSupplierName, setNewSupplierName] = useState('Helvetia MedComponents AG');
-  const [newSupplierRegion, setNewSupplierRegion] = useState('Zurich, CH');
+  const [newSupplierName, setNewSupplierName] = useState('Docker Hub Upstream');
+  const [newSupplierRegion, setNewSupplierRegion] = useState('us-west-2');
 
   const [useNewAssembly, setUseNewAssembly] = useState(assemblies.length === 0);
   const [assemblyId, setAssemblyId] = useState(assemblies[0]?.id ?? '');
-  const [newAssemblyName, setNewAssemblyName] = useState('AeroVent ICU Ventilator X2');
-  const [newAssemblyStandard, setNewAssemblyStandard] = useState<'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100'>('FDA_21_CFR_820');
+  const [newAssemblyName, setNewAssemblyName] = useState('Webhook Dispatch Service');
+  const [newAssemblyStandard, setNewAssemblyStandard] = useState<'PCI_DSS_4_0' | 'SOC2_TYPE_II' | 'ISO_27001'>('PCI_DSS_4_0');
   const [newAssemblySlaPerDay, setNewAssemblySlaPerDay] = useState('14500');
   const [issueKey, setIssueKey] = useState('');
   const [autoCreateCapa, setAutoCreateCapa] = useState(true);
-  const [qaNote, setQaNote] = useState('IQC lot inspection flagged for thermal offset check @ 37C');
+  const [qaNote, setQaNote] = useState('SCA pipeline flagged unauthenticated cache bypass on /v2/webhooks');
   const [localError, setLocalError] = useState<string | null>(null);
+  const firstInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    firstInputRef.current?.focus();
     const onKeyDown = (evt: KeyboardEvent) => {
-      if (evt.key === 'Escape') {
+      if (evt.key === 'Escape' && !busy) {
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [busy, onClose]);
 
   async function handleFormSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const trimmedCode = lotCode.trim();
     const units = Number(unitCount);
     const cost = Number(unitCostUsd);
-    if (!lotCode.trim() || !partNumber.trim() || !partName.trim()) {
-      setLocalError('Lot Code, Part Number, and Part Name are required.');
+    const sla = Number(newAssemblySlaPerDay);
+
+    if (!trimmedCode || !partNumber.trim() || !partName.trim()) {
+      setLocalError('Release Code, Package ID, and Service / SDK Name are required');
+      return;
+    }
+    if (!/^[A-Za-z0-9_.:-]{1,48}$/.test(trimmedCode)) {
+      setLocalError('Release Code may only include letters, numbers, hyphens, underscores, dots, or colons');
       return;
     }
     if (!Number.isFinite(units) || units <= 0 || units > 1000000 || !Number.isFinite(cost) || cost <= 0 || cost > 1000000) {
-      setLocalError('Unit Count and Unit Cost must be between 1 and 1,000,000.');
+      setLocalError('Deployment count and rollback cost must be positive numbers up to 1,000,000');
       return;
     }
     if (useNewSupplier && !newSupplierName.trim()) {
-      setLocalError('New Supplier Name is required.');
+      setLocalError('Upstream registry name is required');
+      return;
+    }
+    if (useNewAssembly && newAssemblyName.trim() && (!Number.isFinite(sla) || sla <= 0 || sla > 500000)) {
+      setLocalError('Daily SLA penalty must be between $1 and $500,000');
       return;
     }
     setLocalError(null);
 
     await onSubmit({
-      lotCode: lotCode.trim(),
+      lotCode: trimmedCode,
       partNumber: partNumber.trim(),
       partName: partName.trim(),
+      firmwareVersion: firmwareVersion.trim() || undefined,
       status,
-      unitCount: units,
-      unitCostUsd: cost,
+      unitCount: Math.round(units),
+      unitCostUsd: Math.round(cost * 100) / 100,
       supplierId: !useNewSupplier && supplierId ? supplierId : undefined,
       newSupplierName: useNewSupplier ? newSupplierName.trim() : undefined,
       newSupplierRegion: useNewSupplier ? newSupplierRegion.trim() : undefined,
       assemblyId: !useNewAssembly && assemblyId ? assemblyId : undefined,
       newAssemblyName: useNewAssembly ? newAssemblyName.trim() : undefined,
       newAssemblyStandard: useNewAssembly ? newAssemblyStandard : undefined,
-      newAssemblySlaPerDay: useNewAssembly ? Number(newAssemblySlaPerDay) || 12000 : undefined,
+      newAssemblySlaPerDay: useNewAssembly ? sla : undefined,
       issueKey: issueKey.trim() || undefined,
       autoCreateCapa: !issueKey.trim() && autoCreateCapa,
       qaNote: qaNote.trim() || undefined,
     });
   }
+
+  const displayedError = localError ?? submitError ?? null;
 
   return (
     <div
@@ -106,61 +133,81 @@ export const LotManagerModal: React.FC<Props> = ({ suppliers, assemblies, busy, 
       aria-modal="true"
       aria-label="Register Component Lot"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
       <div className="rt-modal">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <h2 style={{ margin: 0, fontSize: 17 }}>Register Component Lot &amp; Lineage</h2>
-          <button className="rt-btn" type="button" onClick={onClose}>Close</button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500, color: 'var(--rt-ink)' }}>Register package release</h2>
+          <button className="rt-btn rt-btn-compact" type="button" disabled={busy} onClick={onClose}>Close</button>
         </div>
-        {localError && <div className="rt-banner rt-banner-error">{localError}</div>}
+        {displayedError && <div className="rt-banner rt-banner-error" role="alert">{displayedError}</div>}
 
         <form onSubmit={(e) => void handleFormSubmit(e)} className="rt-form-grid">
           <label className="rt-field">
-            <span>Lot Code *</span>
-            <input className="rt-input" value={lotCode} onChange={(e) => setLotCode(e.target.value)} maxLength={48} />
+            <span>Release Code *</span>
+            <input ref={firstInputRef} className="rt-input" value={lotCode} onChange={(e) => setLotCode(e.target.value)} maxLength={48} />
           </label>
           <label className="rt-field">
-            <span>Part Number *</span>
+            <span>Package ID *</span>
             <input className="rt-input" value={partNumber} onChange={(e) => setPartNumber(e.target.value)} maxLength={48} />
           </label>
-          <label className="rt-field" style={{ gridColumn: '1 / -1' }}>
-            <span>Component Name *</span>
+          <label className="rt-field">
+            <span>Service / SDK Name *</span>
             <input className="rt-input" value={partName} onChange={(e) => setPartName(e.target.value)} maxLength={120} />
           </label>
           <label className="rt-field">
-            <span>Initial Status</span>
-            <select className="rt-select" value={status} onChange={(e) => setStatus(e.target.value as CreateLotFormPayload['status'])}>
-              <option value="AT_RISK">AT_RISK</option>
-              <option value="QUARANTINED">QUARANTINED</option>
-              <option value="CLEARED">CLEARED</option>
-            </select>
+            <span>Version Tag</span>
+            <input className="rt-input" placeholder="e.g. v4.2.1" value={firmwareVersion} onChange={(e) => setFirmwareVersion(e.target.value)} maxLength={48} />
           </label>
           <label className="rt-field">
-            <span>Unit Count / Unit Cost (USD)</span>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input className="rt-input" type="number" min={1} value={unitCount} onChange={(e) => setUnitCount(e.target.value)} />
-              <input className="rt-input" type="number" min={1} value={unitCostUsd} onChange={(e) => setUnitCostUsd(e.target.value)} />
-            </div>
+            <span>Initial Release Gate</span>
+            <select className="rt-select" value={status} onChange={(e) => setStatus(e.target.value as CreateLotFormPayload['status'])}>
+              <option value="AT_RISK">At Risk</option>
+              <option value="QUARANTINED">On Hold</option>
+              <option value="CLEARED">Cleared</option>
+            </select>
           </label>
+          <div className="rt-field">
+            <span>Active Nodes / Rollback Cost (USD)</span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                className="rt-input"
+                type="number"
+                min={1}
+                step={1}
+                aria-label="Unit Count"
+                value={unitCount}
+                onChange={(e) => setUnitCount(e.target.value)}
+              />
+              <input
+                className="rt-input"
+                type="number"
+                min={0.01}
+                step="any"
+                aria-label="Unit Cost USD"
+                value={unitCostUsd}
+                onChange={(e) => setUnitCostUsd(e.target.value)}
+              />
+            </div>
+          </div>
 
           <div className="rt-field" style={{ gridColumn: '1 / -1' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Upstream Supplier</span>
+              <span>Upstream Registry / Source</span>
               {suppliers.length > 0 && (
                 <button type="button" className="rt-link-btn" onClick={() => setUseNewSupplier(!useNewSupplier)}>
-                  {useNewSupplier ? 'Choose Existing Supplier' : '+ Create New Supplier'}
+                  {useNewSupplier ? 'Choose Existing Registry' : '+ Add New Registry'}
                 </button>
               )}
             </div>
             {useNewSupplier ? (
               <div style={{ display: 'flex', gap: 8 }}>
-                <input className="rt-input" placeholder="Supplier Name" value={newSupplierName} onChange={(e) => setNewSupplierName(e.target.value)} />
-                <input className="rt-input" placeholder="Region (e.g. Munich, DE)" value={newSupplierRegion} onChange={(e) => setNewSupplierRegion(e.target.value)} />
+                <input className="rt-input" aria-label="New Registry Name" placeholder="Registry / Vendor Name" value={newSupplierName} onChange={(e) => setNewSupplierName(e.target.value)} />
+                <input className="rt-input" aria-label="New Registry Region" placeholder="Region (e.g. us-east-1)" value={newSupplierRegion} onChange={(e) => setNewSupplierRegion(e.target.value)} />
               </div>
             ) : (
-              <select className="rt-select" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+              <select className="rt-select" aria-label="Existing Upstream Registry" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
                 {suppliers.map((s) => (
                   <option key={s.id} value={s.id}>{s.name} ({s.region})</option>
                 ))}
@@ -170,59 +217,60 @@ export const LotManagerModal: React.FC<Props> = ({ suppliers, assemblies, busy, 
 
           <div className="rt-field" style={{ gridColumn: '1 / -1' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Downstream Regulated Assembly</span>
+              <span>Downstream Production Service</span>
               {assemblies.length > 0 && (
                 <button type="button" className="rt-link-btn" onClick={() => setUseNewAssembly(!useNewAssembly)}>
-                  {useNewAssembly ? 'Choose Existing Assembly' : '+ Create New Assembly'}
+                  {useNewAssembly ? 'Choose Existing Service' : '+ Add New Service'}
                 </button>
               )}
             </div>
             {useNewAssembly ? (
               <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 8 }}>
-                <input className="rt-input" placeholder="Assembly Name" value={newAssemblyName} onChange={(e) => setNewAssemblyName(e.target.value)} />
+                <input className="rt-input" aria-label="New Service Name" placeholder="Service Name" value={newAssemblyName} onChange={(e) => setNewAssemblyName(e.target.value)} />
                 <select
                   className="rt-select"
+                  aria-label="Compliance Framework"
                   value={newAssemblyStandard}
                   onChange={(e) =>
-                    setNewAssemblyStandard(e.target.value as 'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100')
+                    setNewAssemblyStandard(e.target.value as 'PCI_DSS_4_0' | 'SOC2_TYPE_II' | 'ISO_27001')
                   }
                 >
-                  <option value="FDA_21_CFR_820">FDA 21 CFR 820</option>
-                  <option value="ISO_26262">ISO 26262</option>
-                  <option value="AS9100">AS9100</option>
+                  <option value="PCI_DSS_4_0">PCI-DSS 4.0</option>
+                  <option value="SOC2_TYPE_II">SOC 2 Type II</option>
+                  <option value="ISO_27001">ISO 27001</option>
                 </select>
-                <input className="rt-input" type="number" min={100} placeholder="SLA $/day" value={newAssemblySlaPerDay} onChange={(e) => setNewAssemblySlaPerDay(e.target.value)} />
+                <input className="rt-input" type="number" min={1} max={500000} aria-label="Daily SLA Penalty USD" placeholder="SLA $/day" value={newAssemblySlaPerDay} onChange={(e) => setNewAssemblySlaPerDay(e.target.value)} />
               </div>
             ) : (
-              <select className="rt-select" value={assemblyId} onChange={(e) => setAssemblyId(e.target.value)}>
+              <select className="rt-select" aria-label="Existing Downstream Service" value={assemblyId} onChange={(e) => setAssemblyId(e.target.value)}>
                 {assemblies.map((a) => (
-                  <option key={a.id} value={a.id}>{a.name} ({a.regulatedStandard})</option>
+                  <option key={a.id} value={a.id}>{a.name} ({formatStandard(a.regulatedStandard)})</option>
                 ))}
               </select>
             )}
           </div>
 
           <label className="rt-field" style={{ gridColumn: '1 / -1' }}>
-            <span>IQC / QA Lab Observation Note (Optional)</span>
-            <input className="rt-input" placeholder="e.g. 9/100 samples drifted >2.5% after burn-in" value={qaNote} onChange={(e) => setQaNote(e.target.value)} maxLength={200} />
+            <span>Security / CI Finding Note (Optional)</span>
+            <input className="rt-input" placeholder="e.g. SCA scan flagged CVE vulnerability on token parser" value={qaNote} onChange={(e) => setQaNote(e.target.value)} maxLength={200} />
           </label>
 
           <label className="rt-field" style={{ gridColumn: '1 / -1' }}>
-            <span>Link Existing Jira CAPA Issue (Optional, e.g. KAN-1)</span>
-            <input className="rt-input" placeholder="Leave blank to auto-create CAPA issue below" value={issueKey} onChange={(e) => setIssueKey(e.target.value)} maxLength={24} />
+            <span>Link Existing Jira Issue (Optional, e.g. KAN-1)</span>
+            <input className="rt-input" placeholder="Leave blank to create a Jira issue automatically" value={issueKey} onChange={(e) => setIssueKey(e.target.value)} maxLength={24} />
           </label>
 
           {!issueKey.trim() && (
             <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#42526e' }}>
               <input type="checkbox" checked={autoCreateCapa} onChange={(e) => setAutoCreateCapa(e.target.checked)} />
-              <span>Automatically create and link a new Jira CAPA issue in this project</span>
+              <span>Automatically create and link a tracking Jira issue in this project</span>
             </label>
           )}
 
-          <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
-            <button className="rt-btn" type="button" onClick={onClose}>Cancel</button>
+          <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
+            <button className="rt-btn" type="button" disabled={busy} onClick={onClose}>Cancel</button>
             <button className="rt-btn rt-btn-primary" type="submit" disabled={busy}>
-              Save Lot &amp; Sync Lineage
+              Register release
             </button>
           </div>
         </form>

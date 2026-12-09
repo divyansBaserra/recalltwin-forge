@@ -1,5 +1,5 @@
 import api, { route } from '@forge/api';
-import { BlastRadiusResult, ComponentLot } from '../domain/types';
+import { BlastRadiusResult, ComponentLot, PrecisionRecallTelemetry } from '../domain/types';
 import { assertJiraIssueKey, assertNonEmptyText } from '../domain/validation';
 
 export interface CreatedJiraIssue {
@@ -148,20 +148,24 @@ export async function assignJiraIssue(issueKey: string, accountId: string): Prom
 }
 
 export async function postClearanceComment(issueKey: string, commentText: string): Promise<boolean> {
-  const safeKey = assertJiraIssueKey(issueKey);
-  const safeText = assertNonEmptyText(commentText, 'commentText', 1800);
-  const res = await api.asUser().requestJira(route`/rest/api/3/issue/${safeKey}/comment`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      body: {
-        type: 'doc',
-        version: 1,
-        content: [{ type: 'paragraph', content: [{ type: 'text', text: safeText }] }],
-      },
-    }),
-  });
-  return res.ok;
+  try {
+    const safeKey = assertJiraIssueKey(issueKey);
+    const safeText = assertNonEmptyText(commentText, 'commentText', 1800);
+    const res = await api.asUser().requestJira(route`/rest/api/3/issue/${safeKey}/comment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        body: {
+          type: 'doc',
+          version: 1,
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: safeText }] }],
+        },
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 function escapeHtml(text: string): string {
@@ -172,22 +176,58 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function buildDossierStorageHtml(lot: ComponentLot, blast: BlastRadiusResult): string {
+function formatConfluenceEnum(val: string): string {
+  const LABELS: Record<string, string> = {
+    PCI_DSS_4_0: 'PCI-DSS 4.0',
+    SOC2_TYPE_II: 'SOC 2 Type II',
+    ISO_27001: 'ISO 27001',
+    FDA_21_CFR_820: 'FDA 21 CFR 820 (MedTech)',
+    ISO_26262: 'ISO 26262 (Automotive)',
+    AS9100: 'AS9100 (Aerospace)',
+    CLASS_I: 'SEV-1 (Critical)',
+    CLASS_II: 'SEV-2 (High)',
+    CLASS_III: 'SEV-3 (Moderate)',
+    QUARANTINED: 'On Hold',
+    AT_RISK: 'At Risk',
+    CLEARED: 'Cleared',
+    IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Block Release and Start Rollback',
+    ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Place Hold and Audit Dependency',
+    MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor and Log in Confluence',
+  };
+  return LABELS[val] ?? val.replace(/_/g, ' ');
+}
+
+export function buildDossierStorageHtml(
+  lot: ComponentLot,
+  blast: BlastRadiusResult,
+  telemetry?: PrecisionRecallTelemetry,
+): string {
   const asmRows = blast.affectedAssemblies
     .map(
       (a) =>
-        `<tr><td>${escapeHtml(a.name)}</td><td>${escapeHtml(a.regulatedStandard)}</td><td>$${a.slaPenaltyPerDayUsd.toLocaleString()}/day</td></tr>`,
+        `<tr><td>${escapeHtml(a.name)}</td><td>${escapeHtml(formatConfluenceEnum(a.regulatedStandard))}</td><td>$${a.slaPenaltyPerDayUsd.toLocaleString()}/day</td></tr>`,
     )
     .join('');
 
+  const fmeaSection = telemetry
+    ? [
+        `<h2>Risk Priority &amp; Rollback Readiness</h2>`,
+        `<table><thead><tr><th>Severity (S)</th><th>Occurrence (O)</th><th>Detection (D)</th><th>RPN</th><th>Single-Registry Risk</th><th>Rollback Buffer</th><th>Checklist Readiness</th></tr></thead>` +
+          `<tbody><tr><td>${telemetry.fmea.severityScore}/10</td><td>${telemetry.fmea.occurrenceScore}/10</td><td>${telemetry.fmea.detectionScore}/10</td>` +
+          `<td><strong>${telemetry.fmea.rpn}</strong></td><td>${telemetry.fmea.spofRiskPct}%</td><td>${telemetry.fmea.bufferHours} hrs</td><td>${telemetry.readinessPct}%</td></tr></tbody></table>`,
+      ].join('')
+    : '';
+
   return [
-    `<h1>8D CAPA Containment Dossier: ${escapeHtml(lot.lotCode)}</h1>`,
-    `<p><strong>Regulatory Basis:</strong> FDA 21 CFR 820.100 &amp; 7.3(m) (${escapeHtml(blast.fdaRecallClass)}) | <strong>AIAG-VDA Action Priority:</strong> ${escapeHtml(blast.actionPriority)} | <strong>Ripple Index:</strong> ${blast.rippleIndex}</p>`,
-    `<p><strong>D2 Problem Definition:</strong> ${escapeHtml(lot.partNumber)} - ${escapeHtml(lot.partName)} | <strong>Status:</strong> ${escapeHtml(lot.status)} | <strong>Units at Risk:</strong> ${blast.unitsAtRisk}</p>`,
-    `<p><strong>D3 Interim Containment Action (ICA):</strong> ${escapeHtml(blast.recommendedAction)} | <strong>Risk Score:</strong> ${blast.containmentRiskScore}/100 | <strong>Est. Recall Cost:</strong> $${blast.estimatedRecallCostUsd.toLocaleString()}</p>`,
-    `<p><strong>D4-D7 Root Cause &amp; Recurrence Prevention:</strong> Trace upstream supplier batch, validate backup supplier qualification, and update FMEA/SOP controls in Confluence.</p>`,
-    `<h2>Affected Regulated Assemblies</h2>`,
-    `<table><thead><tr><th>Assembly</th><th>Standard</th><th>Daily SLA Exposure</th></tr></thead><tbody>${asmRows}</tbody></table>`,
+    `<h1>8D Incident &amp; Dependency Containment Report: ${escapeHtml(lot.lotCode)}</h1>`,
+    `<p><strong>Severity Classification:</strong> ${escapeHtml(formatConfluenceEnum(blast.fdaRecallClass))} | <strong>Action Priority:</strong> ${escapeHtml(blast.actionPriority)} | <strong>Exposure Index:</strong> ${blast.rippleIndex}</p>`,
+    `<p><strong>D2 Issue Definition:</strong> ${escapeHtml(lot.partNumber)} - ${escapeHtml(lot.partName)} | <strong>Release State:</strong> ${escapeHtml(formatConfluenceEnum(lot.status))} | <strong>Deployments Affected:</strong> ${blast.unitsAtRisk.toLocaleString()}</p>`,
+    `<p><strong>D3 Immediate Containment:</strong> ${escapeHtml(formatConfluenceEnum(blast.recommendedAction))} | <strong>Severity Score:</strong> ${blast.containmentRiskScore}/100 | <strong>Est. SLA Exposure:</strong> $${blast.estimatedRecallCostUsd.toLocaleString()}</p>`,
+    fmeaSection,
+    `<p><strong>D4-D5 Root Cause &amp; Rollback Plan:</strong> Pin verified fallback artifacts from the internal mirror, revoke compromised package tags, and enforce release hold checks in CI/CD.</p>`,
+    `<p><strong>D6-D7 Verification &amp; Prevention:</strong> Confirm workflow release gate blocks in Jira and update dependency scanning rules and service runbooks in Confluence.</p>`,
+    `<h2>D8 Affected Production Services</h2>`,
+    `<table><thead><tr><th>Service</th><th>Compliance Standard</th><th>Daily SLA Penalty</th></tr></thead><tbody>${asmRows}</tbody></table>`,
   ].join('');
 }
 
@@ -195,30 +235,57 @@ export async function publishConfluenceDossier(
   lot: ComponentLot,
   blast: BlastRadiusResult,
   preferredSpaceKey?: string,
-): Promise<{ published: boolean; page?: PublishedConfluencePage; fallbackMarkdown: string }> {
+  telemetry?: PrecisionRecallTelemetry,
+): Promise<{
+  published: boolean;
+  page?: PublishedConfluencePage;
+  errorReason?: string;
+  fallbackMarkdown: string;
+}> {
   const fallbackMarkdown = [
-    `# 8D CAPA Containment Dossier: ${lot.lotCode}`,
-    `- Regulatory Basis: FDA 21 CFR 820.100 (${blast.fdaRecallClass}) | AIAG-VDA AP: ${blast.actionPriority} | Ripple Index: ${blast.rippleIndex}`,
-    `- D2 Problem: ${lot.partNumber} (${lot.partName}) | Status: ${lot.status}`,
-    `- D3 Containment: ${blast.recommendedAction} | Risk Score: ${blast.containmentRiskScore}/100`,
-    `- Units at Risk: ${blast.unitsAtRisk} | Daily SLA Exposure: $${blast.dailySlaExposureUsd}`,
+    `# 8D CAPA Containment Report: ${lot.lotCode}`,
+    `- Regulatory Basis: FDA 21 CFR 820.100 (${formatConfluenceEnum(blast.fdaRecallClass)}) | AIAG-VDA AP: ${blast.actionPriority} | Exposure Index: ${blast.rippleIndex}`,
+    `- D2 Problem: ${lot.partNumber} (${lot.partName}) | Disposition: ${formatConfluenceEnum(lot.status)}`,
+    `- D3 Containment: ${formatConfluenceEnum(blast.recommendedAction)} | Severity Score: ${blast.containmentRiskScore}/100`,
+    `- Units at Risk: ${blast.unitsAtRisk} | Daily Downtime SLA: $${blast.dailySlaExposureUsd}`,
+    ...(telemetry
+      ? [
+          `- AIAG-VDA FMEA: RPN ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore}/O${telemetry.fmea.occurrenceScore}/D${telemetry.fmea.detectionScore}) | Single-Supplier Risk ${telemetry.fmea.spofRiskPct}% | Buffer ${telemetry.fmea.bufferHours}h | Readiness ${telemetry.readinessPct}%`,
+        ]
+      : []),
   ].join('\n');
 
   try {
-    const spacesRes = await api.asUser().requestConfluence(route`/wiki/api/v2/spaces?limit=10`);
+    const cleanSpace = preferredSpaceKey?.trim().replace(/[^A-Za-z0-9_~-]/g, '').slice(0, 32);
+    const spacesRes = await api
+      .asUser()
+      .requestConfluence(
+        cleanSpace
+          ? route`/wiki/api/v2/spaces?keys=${cleanSpace}&limit=5`
+          : route`/wiki/api/v2/spaces?limit=10`,
+      );
     if (!spacesRes.ok) {
-      return { published: false, fallbackMarkdown };
+      return {
+        published: false,
+        errorReason: `Confluence spaces lookup failed (HTTP ${spacesRes.status})`,
+        fallbackMarkdown,
+      };
     }
     const spacesData = (await spacesRes.json()) as { results?: Array<{ id: string; key: string; name: string }> };
     const spaces = spacesData.results ?? [];
-    const targetSpace =
-      (preferredSpaceKey ? spaces.find((s) => s.key === preferredSpaceKey) : undefined) ?? spaces[0];
+    const targetSpace = cleanSpace
+      ? spaces.find((s) => s.key.toUpperCase() === cleanSpace.toUpperCase())
+      : spaces[0];
     if (!targetSpace) {
-      return { published: false, fallbackMarkdown };
+      return {
+        published: false,
+        errorReason: cleanSpace ? `Confluence space ${cleanSpace} not found` : 'No accessible Confluence space found',
+        fallbackMarkdown,
+      };
     }
 
-    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    const title = `8D CAPA Dossier - ${lot.lotCode} (${stamp}Z)`;
+    const stamp = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const title = `8D Incident Report - ${lot.lotCode} (${stamp}Z)`;
     const createRes = await api.asUser().requestConfluence(route`/wiki/api/v2/pages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -226,11 +293,15 @@ export async function publishConfluenceDossier(
         spaceId: targetSpace.id,
         status: 'current',
         title,
-        body: { representation: 'storage', value: buildDossierStorageHtml(lot, blast) },
+        body: { representation: 'storage', value: buildDossierStorageHtml(lot, blast, telemetry) },
       }),
     });
     if (!createRes.ok) {
-      return { published: false, fallbackMarkdown };
+      return {
+        published: false,
+        errorReason: `Confluence page creation failed (HTTP ${createRes.status})`,
+        fallbackMarkdown,
+      };
     }
     const pageData = (await createRes.json()) as { id: string; title: string; _links?: { webui?: string } };
     return {
@@ -242,7 +313,64 @@ export async function publishConfluenceDossier(
       },
       fallbackMarkdown,
     };
+  } catch (err) {
+    return {
+      published: false,
+      errorReason: err instanceof Error ? err.message : 'Confluence request error',
+      fallbackMarkdown,
+    };
+  }
+}
+
+export type JiraPermissionName = 'EDIT_ISSUES' | 'ADMINISTER_PROJECTS' | 'CREATE_ISSUES';
+
+/**
+ * Verifies the calling user holds required Jira permissions via asUser().
+ */
+export async function checkUserJiraPermission(
+  permission: JiraPermissionName,
+  projectKey?: string,
+): Promise<boolean> {
+  try {
+    const cleanProject = projectKey?.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 20);
+    const res = cleanProject
+      ? await api
+          .asUser()
+          .requestJira(route`/rest/api/3/mypermissions?permissions=${permission}&projectKey=${cleanProject}`)
+      : await api.asUser().requestJira(route`/rest/api/3/mypermissions?permissions=${permission}`);
+    if (!res.ok) {
+      return false;
+    }
+    const body = (await res.json()) as {
+      permissions?: Record<string, { havePermission?: boolean }>;
+    };
+    return Boolean(body.permissions?.[permission]?.havePermission);
   } catch {
-    return { published: false, fallbackMarkdown };
+    return false;
+  }
+}
+
+/**
+ * Inspects Jira project status & workflow readiness for administrator guidance.
+ */
+export async function inspectJiraWorkflowReadiness(
+  projectKey?: string,
+): Promise<{ projectAccessible: boolean; statusCount: number }> {
+  const cleanProject = projectKey?.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 20);
+  if (!cleanProject) {
+    return { projectAccessible: false, statusCount: 0 };
+  }
+  try {
+    const res = await api.asUser().requestJira(route`/rest/api/3/project/${cleanProject}/statuses`);
+    if (!res.ok) {
+      return { projectAccessible: false, statusCount: 0 };
+    }
+    const body = (await res.json()) as Array<{ statuses?: unknown[] }>;
+    const count = Array.isArray(body)
+      ? body.reduce((acc, row) => acc + (Array.isArray(row.statuses) ? row.statuses.length : 0), 0)
+      : 0;
+    return { projectAccessible: true, statusCount: count };
+  } catch {
+    return { projectAccessible: false, statusCount: 0 };
   }
 }

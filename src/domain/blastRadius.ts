@@ -28,7 +28,8 @@ interface NodeIndex {
   lots: Map<string, ComponentLot>;
   assemblies: Map<string, Assembly>;
   artifacts: Map<string, LinkedArtifact>;
-  adjacency: Map<string, LotEdge[]>;
+  outgoing: Map<string, LotEdge[]>;
+  incoming: Map<string, LotEdge[]>;
 }
 
 function buildNodeIndex(input: BlastRadiusInput): NodeIndex {
@@ -36,19 +37,41 @@ function buildNodeIndex(input: BlastRadiusInput): NodeIndex {
   const lots = new Map(input.lots.map((l) => [l.id, l]));
   const assemblies = new Map(input.assemblies.map((a) => [a.id, a]));
   const artifacts = new Map(input.artifacts.map((a) => [a.id, a]));
-  const adjacency = new Map<string, LotEdge[]>();
+  const outgoing = new Map<string, LotEdge[]>();
+  const incoming = new Map<string, LotEdge[]>();
 
   const boundedEdges = input.edges.slice(0, MAX_EDGES);
   for (const edge of boundedEdges) {
-    const forward = adjacency.get(edge.sourceId) ?? [];
-    forward.push(edge);
-    adjacency.set(edge.sourceId, forward);
+    const outList = outgoing.get(edge.sourceId) ?? [];
+    outList.push(edge);
+    outgoing.set(edge.sourceId, outList);
 
-    const reverse = adjacency.get(edge.targetId) ?? [];
-    reverse.push(edge);
-    adjacency.set(edge.targetId, reverse);
+    const inList = incoming.get(edge.targetId) ?? [];
+    inList.push(edge);
+    incoming.set(edge.targetId, inList);
   }
-  return { suppliers, lots, assemblies, artifacts, adjacency };
+  return { suppliers, lots, assemblies, artifacts, outgoing, incoming };
+}
+
+function collectDirectedEdges(id: string, hop: number, idx: NodeIndex): LotEdge[] {
+  const out = idx.outgoing.get(id) ?? [];
+  const inc = idx.incoming.get(id) ?? [];
+
+  if (idx.suppliers.has(id)) {
+    return hop === 0 ? out : [];
+  }
+  if (idx.lots.has(id)) {
+    return [...out, ...inc.filter((e) => e.relation === 'SUPPLIES')];
+  }
+  if (idx.assemblies.has(id)) {
+    return hop === 0 ? [...out, ...inc.filter((e) => e.relation === 'INSTALLED_IN')] : out;
+  }
+  if (idx.artifacts.has(id)) {
+    return hop === 0
+      ? [...out, ...inc.filter((e) => e.relation === 'TRACKED_IN_JIRA' || e.relation === 'GOVERNED_BY_SOP')]
+      : [];
+  }
+  return [];
 }
 
 function toNodeView(id: string, hop: number, idx: NodeIndex): GraphNodeView | null {
@@ -72,10 +95,10 @@ function toNodeView(id: string, hop: number, idx: NodeIndex): GraphNodeView | nu
 }
 
 function standardMultiplier(std: RegulatedStandard): number {
-  if (std === 'FDA_21_CFR_820') {
+  if (std === 'PCI_DSS_4_0' || std === 'FDA_21_CFR_820') {
     return 1.35;
   }
-  if (std === 'AS9100') {
+  if (std === 'ISO_27001' || std === 'AS9100') {
     return 1.3;
   }
   return 1.2;
@@ -160,7 +183,7 @@ export function computeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
   const graphNodes: GraphNodeView[] = [];
   const graphEdges: LotEdge[] = [];
   const seenEdgeKeys = new Set<string>();
-  let truncated = false;
+  let truncated = input.edges.length > MAX_EDGES;
 
   for (let head = 0; head < queue.length && head < MAX_VISITED_NODES; head += 1) {
     const current = queue[head];
@@ -171,13 +194,11 @@ export function computeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
     if (current.hop >= maxHops) {
       continue;
     }
-    const neighbors = idx.adjacency.get(current.id) ?? [];
+    const neighbors = collectDirectedEdges(current.id, current.hop, idx);
     for (const edge of neighbors) {
       const nextId = edge.sourceId === current.id ? edge.targetId : edge.sourceId;
-      const edgeKey = `${edge.sourceId}->${edge.targetId}:${edge.relation}`;
-      if (!seenEdgeKeys.has(edgeKey) && graphEdges.length < MAX_EDGES) {
-        seenEdgeKeys.add(edgeKey);
-        graphEdges.push(edge);
+      if (!toNodeView(nextId, current.hop + 1, idx)) {
+        continue;
       }
       if (!visited.has(nextId)) {
         if (visited.size >= MAX_VISITED_NODES) {
@@ -186,6 +207,15 @@ export function computeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
         }
         visited.add(nextId);
         queue.push({ id: nextId, hop: current.hop + 1 });
+      }
+      const edgeKey = `${edge.sourceId}->${edge.targetId}:${edge.relation}`;
+      if (!seenEdgeKeys.has(edgeKey)) {
+        if (graphEdges.length >= MAX_EDGES) {
+          truncated = true;
+          break;
+        }
+        seenEdgeKeys.add(edgeKey);
+        graphEdges.push(edge);
       }
     }
   }
@@ -225,6 +255,81 @@ export function computeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
   };
 }
 
+export interface ScenarioCostsSnapshot {
+  dayZeroUnmitigatedUsd: number;
+  rerouteUsd: number;
+  quarantineUsd: number;
+  delayedUsd: number;
+  componentScrapUsd: number;
+  wipLineHoldUsd: number;
+  fieldEscapeUsd: number;
+  backup?: Supplier;
+  capacityCoveragePct: number;
+}
+
+/**
+ * Single deterministic economic model shared by both the 0-30 day cost curve
+ * and point-in-time mitigation strategy table so numbers always reconcile 1-to-1.
+ */
+export function computeScenarioCostsAtDay(
+  baseline: BlastRadiusResult,
+  targetLot: ComponentLot,
+  suppliers: Supplier[],
+  day: number,
+  containmentScopePct = 100,
+): ScenarioCostsSnapshot {
+  const supplier = suppliers.find((s) => s.id === targetLot.supplierId);
+  const backup = supplier?.backupSupplierId
+    ? suppliers.find((s) => s.id === supplier.backupSupplierId)
+    : undefined;
+
+  const backupCapacity = backup?.maxWeeklyCapacityUnits ?? 500;
+  const capacityCoveragePct = backup
+    ? Math.min(100, Math.round((backupCapacity / Math.max(1, targetLot.unitCount)) * 100))
+    : 0;
+  const shortfallFactor = Math.max(0, 100 - capacityCoveragePct) / 100;
+  const rerouteBaseFactor = backup ? 0.24 + shortfallFactor * 0.2 : 0.38;
+
+  const safeDay = Math.max(0, Math.min(30, Math.round(day)));
+  const rawScope = containmentScopePct;
+  const scopePct =
+    typeof rawScope === 'number' && Number.isFinite(rawScope)
+      ? Math.max(10, Math.min(100, Math.round(rawScope)))
+      : 100;
+  const scopeScale = scopePct / 100;
+  const containedMultiplier = 0.15 + 0.85 * scopeScale;
+
+  const lotValue = targetLot.unitCount * targetLot.unitCostUsd;
+  const baselineCost = Math.max(1, baseline.estimatedRecallCostUsd);
+  const dayZeroUnmitigatedUsd = Math.max(1, Math.round(baselineCost * 0.6 + lotValue * 0.4));
+
+  const escapeRatio = safeDay === 0 ? 0 : 1 - Math.exp(-Math.pow(safeDay / 14, 1.35));
+  const componentScrapUsd = Math.round(lotValue * scopeScale * (0.35 + 0.65 * escapeRatio));
+  const wipLineHoldUsd = Math.round(baseline.dailySlaExposureUsd * Math.min(safeDay, 12) * 0.45);
+  const fieldEscapeUsd = Math.round(baselineCost * 1.45 * escapeRatio);
+
+  const delayedUsd = dayZeroUnmitigatedUsd + wipLineHoldUsd + fieldEscapeUsd;
+  const quarantineUsd = Math.round(
+    (baselineCost * 0.42 + baseline.dailySlaExposureUsd * Math.min(safeDay, 4) * 0.25) * containedMultiplier,
+  );
+  const rerouteUsd = Math.round(
+    (baselineCost * rerouteBaseFactor + baseline.dailySlaExposureUsd * Math.min(safeDay, 2) * 0.15) *
+      containedMultiplier,
+  );
+
+  return {
+    dayZeroUnmitigatedUsd,
+    rerouteUsd,
+    quarantineUsd,
+    delayedUsd,
+    componentScrapUsd,
+    wipLineHoldUsd,
+    fieldEscapeUsd,
+    backup,
+    capacityCoveragePct,
+  };
+}
+
 export function simulateMitigation(
   baseline: BlastRadiusResult,
   lots: ComponentLot[],
@@ -235,36 +340,35 @@ export function simulateMitigation(
   if (!targetLot) {
     throw new ValidationError(`Target lot not found: ${options.targetLotId}`);
   }
-  const supplier = suppliers.find((s) => s.id === targetLot.supplierId);
-  const backup = supplier?.backupSupplierId
-    ? suppliers.find((s) => s.id === supplier.backupSupplierId)
-    : undefined;
 
-  const baselineExposureUsd = Math.max(1, baseline.estimatedRecallCostUsd + baseline.dailySlaExposureUsd * 7);
-  const backupCapacity = backup?.maxWeeklyCapacityUnits ?? 500;
-  const capacityCoveragePct = backup
-    ? Math.min(100, Math.round((backupCapacity / Math.max(1, targetLot.unitCount)) * 100))
-    : 0;
   const delayDays = clampPositiveInt(options.delayDays, 7, 30);
+  const rawScope = options.containmentScopePct;
+  const scopePct =
+    typeof rawScope === 'number' && Number.isFinite(rawScope)
+      ? Math.max(10, Math.min(100, Math.round(rawScope)))
+      : 100;
 
-  let factor = 0.42;
+  const costs = computeScenarioCostsAtDay(baseline, targetLot, suppliers, delayDays, scopePct);
+  const baselineExposureUsd = costs.dayZeroUnmitigatedUsd;
+
+  let simulatedExposureUsd = costs.quarantineUsd;
   let recommendedDisposition: NcrDisposition = 'HOLD_PENDING_MRB';
-  let summary = `Immediate containment on ${targetLot.lotCode} isolates downstream assemblies before field shipment.`;
+  let summary = `Immediate hold on ${targetLot.lotCode} (${scopePct}% batch scope) isolates impacted assemblies before shipment.`;
 
   if (options.scenario === 'DELAYED_RECALL') {
-    factor = Math.round((1 + (delayDays / 7) * 0.45) * 100) / 100;
+    simulatedExposureUsd = costs.delayedUsd;
     recommendedDisposition = 'SCRAP';
-    summary = `Delaying containment ${delayDays} days on ${targetLot.lotCode} propagates defective units across field assemblies (+${Math.round((factor - 1) * 100)}% SLA & recall cost).`;
+    const pctIncrease = Math.round(((simulatedExposureUsd - baselineExposureUsd) / baselineExposureUsd) * 100);
+    summary = `Delaying action ${delayDays} days on ${targetLot.lotCode} compounds field exposure (+${pctIncrease}% cost vs. Day-0 baseline).`;
   } else if (options.scenario === 'REROUTE_BACKUP') {
-    const capacityShortfall = Math.max(0, 100 - capacityCoveragePct) / 100;
-    factor = backup ? 0.24 + capacityShortfall * 0.2 : 0.38;
+    simulatedExposureUsd = costs.rerouteUsd;
     recommendedDisposition = 'RETURN_TO_VENDOR_SCAR';
-    summary = backup
-      ? `Issue SCAR on ${targetLot.lotCode} and reroute supply to ${backup.name} (${backup.region}, ${capacityCoveragePct}% capacity coverage), reducing exposure by ${Math.round((1 - factor) * 100)}%.`
-      : `Quarantine ${targetLot.lotCode} with internal stock reallocation (no pre-qualified backup supplier on file).`;
+    const pctSaved = Math.round(((baselineExposureUsd - simulatedExposureUsd) / baselineExposureUsd) * 100);
+    summary = costs.backup
+      ? `Switch supply from ${targetLot.lotCode} (${scopePct}% scope) to ${costs.backup.name} (${costs.backup.region}, ${costs.capacityCoveragePct}% capacity coverage), saving ${pctSaved}% vs. Day-0 baseline.`
+      : `Quarantine ${targetLot.lotCode} (${scopePct}% scope) with internal stock reallocation (no qualified backup supplier on file).`;
   }
 
-  const simulatedExposureUsd = Math.round(baselineExposureUsd * factor);
   const savingsUsd = baselineExposureUsd - simulatedExposureUsd;
   const exposureReductionPct = Math.round((savingsUsd / baselineExposureUsd) * 100);
 
@@ -275,8 +379,8 @@ export function simulateMitigation(
     simulatedExposureUsd,
     savingsUsd,
     exposureReductionPct,
-    backupSupplierName: backup?.name,
-    capacityCoveragePct,
+    backupSupplierName: costs.backup?.name,
+    capacityCoveragePct: costs.capacityCoveragePct,
     recommendedDisposition,
     summary,
   };
@@ -315,11 +419,28 @@ export function findSiblingExposedLots(
   return siblings;
 }
 
+function containsCodeToken(haystackUpper: string, rawCode: string): boolean {
+  const token = rawCode.trim().toUpperCase();
+  if (!token) return false;
+  let fromIndex = 0;
+  while (fromIndex <= haystackUpper.length) {
+    const idx = haystackUpper.indexOf(token, fromIndex);
+    if (idx === -1) return false;
+    const before = idx > 0 ? haystackUpper.charAt(idx - 1) : '';
+    const after = idx + token.length < haystackUpper.length ? haystackUpper.charAt(idx + token.length) : '';
+    const beforeOk = !/[A-Z0-9_-]/.test(before);
+    const afterOk = !/[A-Z0-9_-]/.test(after);
+    if (beforeOk && afterOk) return true;
+    fromIndex = idx + token.length;
+  }
+  return false;
+}
+
 export function matchLotMentionInText(text: string, lots: ComponentLot[]): ComponentLot | null {
   const upper = text.trim().toUpperCase();
   if (!upper) return null;
   for (const lot of lots.slice(0, MAX_VISITED_NODES)) {
-    if (upper.includes(lot.lotCode.toUpperCase()) || upper.includes(lot.partNumber.toUpperCase())) {
+    if (containsCodeToken(upper, lot.lotCode) || containsCodeToken(upper, lot.partNumber)) {
       return lot;
     }
   }

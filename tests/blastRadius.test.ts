@@ -1,21 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeBlastRadius, findSiblingExposedLots, rankUnloadedSme, simulateMitigation } from '../src/domain/blastRadius';
+import { computeExposureCurve } from '../src/domain/reliabilityEngine';
 import { assertJiraIssueKey, assertLotStatus, ValidationError } from '../src/domain/validation';
 import { BlastRadiusInput } from '../src/domain/types';
 
 const SAMPLE_INPUT: BlastRadiusInput = {
   rootId: 'lot-402',
   suppliers: [
-    { id: 'sup-1', name: 'Apex MicroFab', tier: 'TIER_1', region: 'DE', riskRating: 78, backupSupplierId: 'sup-2' },
-    { id: 'sup-2', name: 'Nordic Precision', tier: 'TIER_1', region: 'SE', riskRating: 20 },
+    { id: 'sup-1', name: 'Keller Sensorik GmbH', tier: 'TIER_1', region: 'DE', riskRating: 78, backupSupplierId: 'sup-2' },
+    { id: 'sup-2', name: 'Bergman Electronics AB', tier: 'TIER_1', region: 'SE', riskRating: 20 },
   ],
   lots: [
     {
       id: 'lot-402',
       lotCode: 'LOT-2026-402B',
-      partNumber: 'SNS-880',
-      partName: 'Optical Flow Sensor',
+      partNumber: 'PRS-410',
+      partName: 'MEMS Pressure Transducer (0-10 kPa)',
       supplierId: 'sup-1',
       status: 'QUARANTINED',
       unitCount: 400,
@@ -25,8 +26,8 @@ const SAMPLE_INPUT: BlastRadiusInput = {
   assemblies: [
     {
       id: 'asm-1',
-      name: 'CardioPulse Monitor Gen4',
-      productLine: 'MedTech ICU',
+      name: 'ICU Patient Monitor PM-400',
+      productLine: 'Critical Care Monitoring',
       regulatedStandard: 'FDA_21_CFR_820',
       slaPenaltyPerDayUsd: 15000,
       lotIds: ['lot-402'],
@@ -70,11 +71,17 @@ test('simulateMitigation compares immediate reroute vs delayed recall', () => {
     scenario: 'DELAYED_RECALL',
     targetLotId: 'lot-402',
   });
-  assert.equal(reroute.backupSupplierName, 'Nordic Precision');
+  assert.equal(reroute.backupSupplierName, 'Bergman Electronics AB');
   assert.equal(reroute.recommendedDisposition, 'RETURN_TO_VENDOR_SCAR');
   assert.equal(reroute.capacityCoveragePct, 100);
   assert.ok(reroute.savingsUsd > 0);
   assert.ok(delayed.savingsUsd < 0);
+
+  const curve = computeExposureCurve(SAMPLE_INPUT.lots[0], baseline, SAMPLE_INPUT.suppliers, 100);
+  const day7Point = curve.find((p) => p.day === 7);
+  assert.ok(day7Point);
+  assert.equal(reroute.simulatedExposureUsd, day7Point.rerouteUsd);
+  assert.equal(delayed.simulatedExposureUsd, day7Point.delayedUsd);
 });
 
 test('rankUnloadedSme prioritizes low Jira workload and strong domain match', () => {
@@ -129,4 +136,87 @@ test('computeBlastRadius respects maxHops = 1 and single-source ripple penalty',
   ]);
   assert.equal(siblings.length, 1);
   assert.equal(siblings[0].matchReason, 'SHARED_SUPPLIER');
+});
+
+test('computePrecisionRecallTelemetry derives bounded FMEA RPN, Weibull curve, and readiness gates', () => {
+  const { computePrecisionRecallTelemetry } = require('../src/domain/reliabilityEngine');
+  const blast = computeBlastRadius(SAMPLE_INPUT);
+  const augmented = {
+    ...SAMPLE_INPUT,
+    lots: [
+      { ...SAMPLE_INPUT.lots[0], firmwareVersion: 'fw-2.1' },
+      { ...SAMPLE_INPUT.lots[0], id: 'lot-sib', lotCode: 'LOT-2026-409A', firmwareVersion: 'fw-2.1', status: 'AT_RISK' as const },
+    ],
+  };
+  const telemetry = computePrecisionRecallTelemetry(augmented.lots[0], augmented, blast, {
+    hasDossierEvent: true,
+    hasAssignedSme: true,
+  });
+
+  assert.equal(telemetry.fmea.severityScore, 10);
+  assert.ok(telemetry.fmea.rpn >= 40 && telemetry.fmea.rpn <= 1000);
+  assert.ok(telemetry.fmea.bufferHours >= 6 && telemetry.fmea.bufferHours <= 360);
+  assert.equal(telemetry.exposureCurve.length, 6);
+  assert.ok(telemetry.exposureCurve[5].delayedUsd > telemetry.exposureCurve[0].delayedUsd);
+  assert.ok(telemetry.exposureCurve[5].rerouteUsd < telemetry.exposureCurve[5].delayedUsd);
+  assert.equal(telemetry.readinessPct, 100);
+  assert.equal(telemetry.siblingCorrelations.length, 1);
+  assert.ok(telemetry.siblingCorrelations[0].contaminationProbabilityPct >= 80);
+
+  const singleSourceSuppliers = [{ ...SAMPLE_INPUT.suppliers[0], backupSupplierId: undefined }];
+  const noBackupTelemetry = computePrecisionRecallTelemetry(
+    augmented.lots[0],
+    { ...augmented, suppliers: singleSourceSuppliers },
+    blast,
+  );
+  assert.equal(noBackupTelemetry.fmea.hasQualifiedBackup, false);
+  assert.equal(noBackupTelemetry.fmea.spofRiskPct, 96);
+  assert.ok(noBackupTelemetry.readinessPct < 100);
+  assert.ok(telemetry.breakevenDelayDay >= 0 && telemetry.breakevenDelayDay <= 30);
+
+  const partialScope = simulateMitigation(blast, augmented.lots, augmented.suppliers, {
+    scenario: 'REROUTE_BACKUP',
+    targetLotId: 'lot-402',
+    containmentScopePct: 25,
+  });
+  const fullScope = simulateMitigation(blast, augmented.lots, augmented.suppliers, {
+    scenario: 'REROUTE_BACKUP',
+    targetLotId: 'lot-402',
+    containmentScopePct: 100,
+  });
+  assert.ok(partialScope.simulatedExposureUsd < fullScope.simulatedExposureUsd);
+
+  // Directed BFS must NOT contaminate a CLEARED sibling lot that shares a downstream assembly with a QUARANTINED lot
+  const isolatedClearedGraph: BlastRadiusInput = {
+    rootId: 'lot-cleared',
+    suppliers: [
+      { id: 'sup-shared', name: 'Shared Fab', tier: 'TIER_1', region: 'DE', riskRating: 50 },
+    ],
+    lots: [
+      { ...SAMPLE_INPUT.lots[0], id: 'lot-cleared', lotCode: 'LOT-CLR', supplierId: 'sup-shared', status: 'CLEARED' },
+      { ...SAMPLE_INPUT.lots[0], id: 'lot-bad', lotCode: 'LOT-BAD', supplierId: 'sup-shared', status: 'QUARANTINED' },
+    ],
+    assemblies: [
+      { ...SAMPLE_INPUT.assemblies[0], id: 'asm-shared', lotIds: ['lot-cleared', 'lot-bad'] },
+    ],
+    artifacts: [],
+    edges: [
+      { sourceId: 'sup-shared', targetId: 'lot-cleared', relation: 'SUPPLIES' },
+      { sourceId: 'sup-shared', targetId: 'lot-bad', relation: 'SUPPLIES' },
+      { sourceId: 'lot-cleared', targetId: 'asm-shared', relation: 'INSTALLED_IN' },
+      { sourceId: 'lot-bad', targetId: 'asm-shared', relation: 'INSTALLED_IN' },
+    ],
+  };
+  const clearedBlast = computeBlastRadius(isolatedClearedGraph);
+  assert.equal(clearedBlast.affectedLots.length, 1);
+  assert.equal(clearedBlast.affectedLots[0].id, 'lot-cleared');
+  assert.equal(clearedBlast.affectedLots.some((l) => l.status === 'QUARANTINED'), false);
+
+  // NaN containmentScopePct must fall back safely rather than producing NaN dollars
+  const nanScope = simulateMitigation(blast, augmented.lots, augmented.suppliers, {
+    scenario: 'REROUTE_BACKUP',
+    targetLotId: 'lot-402',
+    containmentScopePct: Number.NaN,
+  });
+  assert.equal(Number.isFinite(nanScope.simulatedExposureUsd), true);
 });

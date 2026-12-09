@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { invoke } from '@forge/bridge';
 import { AuditEventRow, ComponentLot } from '../types';
+import { formatAuditAction } from '../utils/editorialFormat';
 
 type McpToolKey =
   | 'trace-lot-blast-radius'
@@ -14,6 +15,8 @@ interface Props {
   issueKey?: string;
   projectKey?: string;
   auditEvents: AuditEventRow[];
+  auditTotalCount?: number;
+  auditHasMore?: boolean;
 }
 
 interface McpRunResult {
@@ -22,7 +25,21 @@ interface McpRunResult {
   data?: unknown;
 }
 
-export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey, projectKey, auditEvents }) => {
+interface SbomWebhookInfo {
+  url: string | null;
+  tokenPreview: string;
+  token?: string;
+}
+
+export const McpConsolePanel: React.FC<Props> = ({
+  lots,
+  selectedLotId,
+  issueKey,
+  projectKey,
+  auditEvents,
+  auditTotalCount,
+  auditHasMore,
+}) => {
   const [toolKey, setToolKey] = useState<McpToolKey>('trace-lot-blast-radius');
   const [targetInput, setTargetInput] = useState<string>(selectedLotId || 'lot-402');
   const [scenario, setScenario] = useState<'REROUTE_BACKUP' | 'QUARANTINE_NOW' | 'DELAYED_RECALL'>('REROUTE_BACKUP');
@@ -30,6 +47,80 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
   const [mcpResult, setMcpResult] = useState<McpRunResult | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [auditFilter, setAuditFilter] = useState('');
+  const [extraAudit, setExtraAudit] = useState<AuditEventRow[]>([]);
+  const [hasMoreAudit, setHasMoreAudit] = useState<boolean>(Boolean(auditHasMore));
+  const [loadingAudit, setLoadingAudit] = useState<boolean>(false);
+  const [webhookInfo, setWebhookInfo] = useState<SbomWebhookInfo | null>(null);
+  const [webhookBusy, setWebhookBusy] = useState<boolean>(false);
+  const [webhookMsg, setWebhookMsg] = useState<string | null>(null);
+  const [copiedPrompt, setCopiedPrompt] = useState<'IDLE' | 'COPIED' | 'FAILED'>('IDLE');
+  const [showToolSpec, setShowToolSpec] = useState(false);
+
+  useEffect(() => {
+    setExtraAudit([]);
+    setHasMoreAudit(Boolean(auditHasMore));
+  }, [auditEvents, auditHasMore]);
+
+  useEffect(() => {
+    void invoke('getSbomWebhookAction', { reveal: false })
+      .then((res) => setWebhookInfo(res as SbomWebhookInfo))
+      .catch(() => {});
+  }, []);
+
+  async function loadMoreAuditEvents() {
+    setLoadingAudit(true);
+    try {
+      const nextOffset = auditEvents.length + extraAudit.length;
+      const res = (await invoke('listAuditEventsAction', { limit: 25, offset: nextOffset })) as {
+        events: AuditEventRow[];
+        hasMore: boolean;
+      };
+      setExtraAudit((prev) => [...prev, ...(res.events ?? [])]);
+      setHasMoreAudit(Boolean(res.hasMore));
+    } catch (err) {
+      setMcpError(err instanceof Error ? err.message : 'Unable to load older audit events.');
+    } finally {
+      setLoadingAudit(false);
+    }
+  }
+
+  async function handleWebhookAction(reveal: boolean, rotate: boolean) {
+    setWebhookBusy(true);
+    setWebhookMsg(null);
+    try {
+      const res = (await invoke('getSbomWebhookAction', { reveal, rotate })) as SbomWebhookInfo;
+      setWebhookInfo(res);
+      setWebhookMsg(rotate ? 'Rotated CI/CD webhook secret token.' : 'Loaded webhook secret token.');
+    } catch (err) {
+      setWebhookMsg(err instanceof Error ? err.message : 'Failed to load webhook configuration.');
+    } finally {
+      setWebhookBusy(false);
+    }
+  }
+
+  async function copyRovoPrompt() {
+    const selectedCode = lots.find((l) => l.id === selectedLotId)?.lotCode ?? selectedLotId;
+    const promptText = `Trace service dependency impact for ${selectedCode}, compare verified mirror rollback cost, and recommend an available engineer.`;
+    try {
+      await navigator.clipboard.writeText(promptText);
+      setCopiedPrompt('COPIED');
+    } catch {
+      setCopiedPrompt('FAILED');
+    }
+    window.setTimeout(() => setCopiedPrompt('IDLE'), 2000);
+  }
+
+  useEffect(() => {
+    if (toolKey === 'check-lot-clearance') {
+      if (issueKey) {
+        setTargetInput(issueKey);
+      } else if (!/^[A-Z][A-Z0-9_]{1,15}-\d{1,8}$/.test(targetInput.trim().toUpperCase())) {
+        setTargetInput(projectKey ? `${projectKey}-1` : 'KAN-1');
+      }
+    } else if (selectedLotId) {
+      setTargetInput(selectedLotId);
+    }
+  }, [selectedLotId, issueKey, projectKey, toolKey]);
 
   async function executeMcpTool() {
     setRunning(true);
@@ -53,60 +144,71 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
     }
   }
 
+  const allAudit = extraAudit.length > 0 ? [...auditEvents, ...extraAudit] : auditEvents;
   const normalizedFilter = auditFilter.trim().toLowerCase();
   const filteredAudit = normalizedFilter
-    ? auditEvents.filter((evt) =>
+    ? allAudit.filter((evt) =>
         `${evt.lot_id} ${evt.action_type} ${evt.detail}`.toLowerCase().includes(normalizedFilter),
       )
-    : auditEvents;
+    : allAudit;
 
   return (
-    <div style={{ display: 'grid', gap: 12 }}>
-      <div className="rt-grid-kpis" style={{ marginBottom: 0 }}>
-        <div className="rt-card">
-          <div className="rt-kpi-label">Data Residency</div>
-          <div style={{ fontWeight: 700, marginTop: 4, color: '#1d7a36' }}>Runs on Atlassian (Zero Egress)</div>
-        </div>
-        <div className="rt-card">
-          <div className="rt-kpi-label">Rovo Agent &amp; Skill</div>
-          <div style={{ fontWeight: 700, marginTop: 4 }}>RecallTwin CAPA Agent</div>
-        </div>
-        <div className="rt-card">
-          <div className="rt-kpi-label">Atlassian MCP Server</div>
-          <div style={{ fontWeight: 700, marginTop: 4 }}>recalltwin-mcp (4 tools)</div>
-        </div>
-        <div className="rt-card">
-          <div className="rt-kpi-label">Forge SQL &amp; TWG</div>
-          <div style={{ fontWeight: 700, marginTop: 4 }}>6 MySQL Tables + Graph Sync</div>
-        </div>
-      </div>
-
+    <div style={{ display: 'grid', gap: 16 }}>
       <div className="rt-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <h3 style={{ margin: 0 }}>Live MCP Tool Console (recalltwin-mcp)</h3>
+            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
+              Automation tools &amp; audit trail
+            </h3>
             <p className="rt-subtitle">
-              Invoke the same validated tools exposed via <code>rovo:mcp</code> to external MCP clients and Rovo Studio.
+              Invoke registered <code>recalltwin-mcp</code> server tools and review immutable release gate logs
             </p>
           </div>
-          <button className="rt-btn rt-btn-primary" disabled={running} onClick={() => void executeMcpTool()}>
-            {running ? 'Running MCP Tool...' : 'Execute MCP Tool'}
-          </button>
+          <div className="rt-actions">
+            <button className="rt-btn rt-btn-compact" type="button" onClick={() => setShowToolSpec((prev) => !prev)}>
+              {showToolSpec ? 'Hide contracts' : 'Tool contracts'}
+            </button>
+            <button className="rt-btn rt-btn-compact" type="button" onClick={() => void copyRovoPrompt()}>
+              {copiedPrompt === 'COPIED' ? 'Copied prompt' : copiedPrompt === 'FAILED' ? 'Clipboard blocked' : 'Copy Rovo prompt'}
+            </button>
+            <button className="rt-btn rt-btn-compact rt-btn-primary" disabled={running} onClick={() => void executeMcpTool()}>
+              {running ? 'Running' : 'Execute Tool'}
+            </button>
+          </div>
         </div>
 
+        {showToolSpec && (
+          <pre className="rt-code-block" style={{ marginTop: 10 }}>
+{JSON.stringify(
+  {
+    serverKey: 'recalltwin-mcp',
+    tools: [
+      { key: 'trace-lot-blast-radius', verb: 'GET', required: ['targetId'] },
+      { key: 'simulate-quarantine-hold', verb: 'GET', required: ['lotId', 'scenario'] },
+      { key: 'check-lot-clearance', verb: 'GET', required: ['issueKey'] },
+      { key: 'recommend-unloaded-sme', verb: 'GET', optional: ['projectKey'] },
+    ],
+  },
+  null,
+  2,
+)}
+          </pre>
+        )}
+
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-          <select className="rt-select" value={toolKey} onChange={(e) => setToolKey(e.target.value as McpToolKey)}>
-            <option value="trace-lot-blast-radius">trace-lot-blast-radius</option>
-            <option value="simulate-quarantine-hold">simulate-quarantine-hold</option>
-            <option value="check-lot-clearance">check-lot-clearance</option>
-            <option value="recommend-unloaded-sme">recommend-unloaded-sme</option>
+          <select className="rt-select" aria-label="Select MCP tool" value={toolKey} onChange={(e) => setToolKey(e.target.value as McpToolKey)}>
+            <option value="trace-lot-blast-radius">Trace Dependency Impact (trace-lot-blast-radius)</option>
+            <option value="simulate-quarantine-hold">Simulate Rollback Cost (simulate-quarantine-hold)</option>
+            <option value="check-lot-clearance">Check Release Gate Status (check-lot-clearance)</option>
+            <option value="recommend-unloaded-sme">Recommend On-Call Owner (recommend-unloaded-sme)</option>
           </select>
 
           {toolKey !== 'recommend-unloaded-sme' && (
             <input
               className="rt-input"
+              aria-label="MCP target release ID or Jira key"
               style={{ maxWidth: 220 }}
-              placeholder={toolKey === 'check-lot-clearance' ? 'Issue Key (e.g. KAN-1)' : 'Lot ID or Lot Code'}
+              placeholder={toolKey === 'check-lot-clearance' ? 'Issue Key (e.g. KAN-1)' : 'Release Code or Package ID'}
               value={targetInput}
               list="rt-lot-suggestions"
               onChange={(e) => setTargetInput(e.target.value)}
@@ -121,12 +223,13 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
           {toolKey === 'simulate-quarantine-hold' && (
             <select
               className="rt-select"
+              aria-label="Simulation scenario"
               value={scenario}
               onChange={(e) => setScenario(e.target.value as typeof scenario)}
             >
-              <option value="REROUTE_BACKUP">REROUTE_BACKUP</option>
-              <option value="QUARANTINE_NOW">QUARANTINE_NOW</option>
-              <option value="DELAYED_RECALL">DELAYED_RECALL</option>
+              <option value="REROUTE_BACKUP">Switch to Verified Mirror</option>
+              <option value="QUARANTINE_NOW">Freeze Deployments Now</option>
+              <option value="DELAYED_RECALL">Delay Patch</option>
             </select>
           )}
         </div>
@@ -135,7 +238,7 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
         {mcpResult && (
           <div style={{ marginTop: 10 }}>
             <div className="rt-banner" style={{ marginBottom: 8 }}>
-              <strong>{mcpResult.success ? 'SUCCESS' : 'REJECTED'}:</strong> {mcpResult.message}
+              <strong>{mcpResult.success ? 'Succeeded' : 'Validation Error'}:</strong> {mcpResult.message}
             </div>
             <pre className="rt-code-block">{JSON.stringify(mcpResult.data, null, 2)}</pre>
           </div>
@@ -143,12 +246,65 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
       </div>
 
       <div className="rt-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-          <h3 style={{ margin: 0 }}>Forge SQL Immutable Audit Log</h3>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
+              CI/CD SBOM &amp; CVE webhook ingestion
+            </h3>
+            <p className="rt-subtitle" style={{ margin: '4px 0 0' }}>
+              Post Dependabot, Snyk, or CycloneDX JSON payloads to register vulnerable packages and apply release holds
+            </p>
+          </div>
+          <div className="rt-actions" style={{ gap: 8 }}>
+            <button
+              className="rt-btn rt-btn-compact"
+              type="button"
+              disabled={webhookBusy}
+              onClick={() => void handleWebhookAction(true, false)}
+            >
+              Reveal token
+            </button>
+            <button
+              className="rt-btn rt-btn-compact"
+              type="button"
+              disabled={webhookBusy}
+              onClick={() => void handleWebhookAction(true, true)}
+            >
+              Rotate secret
+            </button>
+          </div>
+        </div>
+        {webhookMsg && <div className="rt-banner">{webhookMsg}</div>}
+        {webhookInfo && (
+          <pre className="rt-code-block" style={{ fontSize: 12 }}>{`POST ${webhookInfo.url ?? '<deploy-to-provision-webtrigger-url>'}
+x-recalltwin-token: ${webhookInfo.token ?? webhookInfo.tokenPreview}
+
+${JSON.stringify(
+  {
+    projectKey: projectKey ?? 'KAN',
+    lotCode: 'REL-CI-842A',
+    packageName: '@acme/crypto-core',
+    version: '3.1.4',
+    status: 'QUARANTINED',
+    registryName: 'npm Upstream Registry',
+    serviceName: 'Checkout & Billing API',
+    cveId: 'CVE-2026-9910',
+  },
+  null,
+  2,
+)}`}</pre>
+        )}
+      </div>
+
+      <div className="rt-card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
+            Audit trail ({allAudit.length}{auditTotalCount && auditTotalCount > allAudit.length ? ` of ${auditTotalCount}` : ''})
+          </h3>
           <input
             className="rt-input"
-            style={{ maxWidth: 240 }}
-            placeholder="Filter by lot, action, or detail..."
+            style={{ maxWidth: 240, height: 32 }}
+            placeholder="Filter audit trail"
             value={auditFilter}
             onChange={(e) => setAuditFilter(e.target.value)}
           />
@@ -157,22 +313,34 @@ export const McpConsolePanel: React.FC<Props> = ({ lots, selectedLotId, issueKey
           <thead>
             <tr>
               <th>Timestamp</th>
-              <th>Lot</th>
-              <th>Action</th>
+              <th>Release</th>
+              <th>Event</th>
               <th>Detail</th>
             </tr>
           </thead>
           <tbody>
             {filteredAudit.map((evt) => (
               <tr key={evt.id}>
-                <td>{evt.created_at}</td>
+                <td style={{ fontVariantNumeric: 'tabular-nums' }}>{evt.created_at}</td>
                 <td><span className="rt-mono-chip">{evt.lot_id}</span></td>
-                <td><span className="rt-mono-chip">{evt.action_type}</span></td>
+                <td style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{formatAuditAction(evt.action_type)}</td>
                 <td>{evt.detail}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        {hasMoreAudit && (
+          <div style={{ marginTop: 12, display: 'flex', justifyContent: 'center' }}>
+            <button
+              className="rt-btn rt-btn-compact"
+              type="button"
+              disabled={loadingAudit}
+              onClick={() => void loadMoreAuditEvents()}
+            >
+              {loadingAudit ? 'Loading' : 'Load older events'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
