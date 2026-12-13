@@ -12,7 +12,6 @@ interface Props {
   projectKey?: string;
   linkedIssues: LinkedIssueOption[];
   busy: boolean;
-  onSyncConnector: () => void;
   onAssignSme: (accountId: string, displayName: string, rationale: string, issueKey: string) => void;
 }
 
@@ -22,7 +21,6 @@ export const TwgContextPanel: React.FC<Props> = ({
   projectKey,
   linkedIssues,
   busy,
-  onSyncConnector,
   onAssignSme,
 }) => {
   const [targetIssueKey, setTargetIssueKey] = useState<string>(linkedIssues[0]?.externalKey ?? '');
@@ -36,23 +34,50 @@ export const TwgContextPanel: React.FC<Props> = ({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <div>
             <h3 style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
-              Atlassian Teamwork Graph sync
+              Atlassian Teamwork Graph integration
             </h3>
             <p className="rt-subtitle">
-              Source: <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{twg.source === 'TEAMWORK_GRAPH' ? 'Teamwork Graph' : 'Jira Project Directory'}</span> · {twg.userGoalsCount} linked goals · {twg.assignedWorkItemsCount} active work items
+              Owner directory source: <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{twg.source === 'TEAMWORK_GRAPH' ? 'Teamwork Graph' : 'Jira Project Directory'}</span> · {twg.userGoalsCount} linked goals · {twg.assignedWorkItemsCount} active work items
             </p>
           </div>
-          <button className="rt-btn rt-btn-primary" disabled={busy} onClick={onSyncConnector}>
-            Sync packages to Teamwork Graph
-          </button>
+          <span className="rt-badge rt-badge-AT_RISK">
+            Object ingestion disabled
+          </span>
         </div>
-        <div style={{ marginTop: 12, fontSize: 13, color: 'var(--rt-ink-subtle)' }}>
-          <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>Connector status:</span>{' '}
-          <span className={`rt-badge ${twg.connectorConnected ? 'rt-badge-CLEARED' : 'rt-badge-AT_RISK'}`}>
-            {twg.connectorConnected ? 'Connected' : 'Pending setup'}
+        <div className="rt-banner rt-banner-warning" role="status" style={{ marginTop: 12, marginBottom: 0 }}>
+          Pushing package release objects into Teamwork Graph is currently disabled pending verified project-level ACL and visibility enforcement. Read-only owner workload routing remains active via Jira/Teamwork Graph queries.
+        </div>
+        <div style={{ marginTop: 12, fontSize: 13, color: 'var(--rt-ink-subtle)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+          <span>
+            <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>Connector status:</span>{' '}
+            <span className={`rt-badge ${twg.connectorConnected ? 'rt-badge-CLEARED' : 'rt-badge-AT_RISK'}`}>
+              {twg.connectorConnected ? 'Connected' : 'Pending setup'}
+            </span>
+          </span>
+          <span>
+            <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>Sync health:</span>{' '}
+            <span
+              className={`rt-badge ${
+                twg.syncHealth === 'SYNCED'
+                  ? 'rt-badge-CLEARED'
+                  : twg.syncHealth === 'FAILED'
+                    ? 'rt-badge-QUARANTINED'
+                    : 'rt-badge-AT_RISK'
+              }`}
+            >
+              {twg.syncHealth === 'SYNCED'
+                ? 'Synced'
+                : twg.syncHealth === 'PARTIAL'
+                  ? 'Partial sync'
+                  : twg.syncHealth === 'DISABLED'
+                    ? 'Ingestion disabled'
+                    : twg.syncHealth === 'FAILED'
+                      ? 'Sync failed'
+                      : 'Disconnected'}
+            </span>
           </span>
           {twg.lastSyncSummary && (
-            <span style={{ marginLeft: 12 }}>{twg.lastSyncSummary}</span>
+            <span>{twg.lastSyncSummary}</span>
           )}
         </div>
         {twg.diagnosticNote && (
@@ -70,7 +95,7 @@ export const TwgContextPanel: React.FC<Props> = ({
                 Jira workflow release gate ({projectKey ?? 'Project'})
               </h3>
               <p className="rt-subtitle" style={{ margin: 0 }}>
-                Module <span className="rt-mono-chip">{workflowGateStatus.validatorKey}</span> blocks Done/Release transitions when linked packages are On Hold
+                Module <span className="rt-mono-chip">{workflowGateStatus.validatorKey}</span> blocks Done/Release transitions when linked packages are On Hold, dependency traversal is incomplete, vulnerability policy is corrupted, or Enforce Gate policy blocks affected CVEs
               </p>
             </div>
             <span className={`rt-badge ${workflowGateStatus.verifiedRuntimeCheck ? 'rt-badge-CLEARED' : 'rt-badge-AT_RISK'}`}>
@@ -113,6 +138,7 @@ export const TwgContextPanel: React.FC<Props> = ({
             No Jira candidates returned for the current project
           </p>
         ) : (
+          <div className="rt-table-scroll">
           <table className="rt-table">
             <thead>
               <tr>
@@ -150,6 +176,7 @@ export const TwgContextPanel: React.FC<Props> = ({
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </div>
     </div>

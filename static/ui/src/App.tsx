@@ -5,10 +5,16 @@ import { computePrecisionRecallTelemetry } from '../../../src/domain/reliability
 import { BlastGraphCanvas } from './components/BlastGraphCanvas';
 import { CreateLotFormPayload, LotManagerModal } from './components/LotManagerModal';
 import { McpConsolePanel } from './components/McpConsolePanel';
+import { SbomImportModal } from './components/SbomImportModal';
 import { SimulationPanel } from './components/SimulationPanel';
 import { TraceabilityMatrixPanel } from './components/TraceabilityMatrixPanel';
 import { TwgContextPanel } from './components/TwgContextPanel';
-import { DashboardState, GraphNodeView, SimulationDelta } from './types';
+import {
+  DashboardState,
+  GraphNodeView,
+  SimulationDelta,
+  VulnerabilityGatePolicy,
+} from './types';
 import {
   formatArtifactKind,
   formatFdaClass,
@@ -17,6 +23,13 @@ import {
   formatRecommendedAction,
   formatStandard,
 } from './utils/editorialFormat';
+import {
+  MAX_BULK_HOLD_SELECTION,
+  parsePartialBulkHoldError,
+  resolveIssueGatePresentation,
+  summarizeBulkHoldOutcome,
+} from './utils/issueGateDisplay';
+import { ManualTriageInput } from './utils/vulnFindingsView';
 
 type TabKey = 'GRAPH' | 'MATRIX' | 'SIMULATOR' | 'TWG' | 'AUDIT';
 type StatusFilter = 'ALL' | 'QUARANTINED' | 'AT_RISK' | 'CLEARED';
@@ -34,12 +47,15 @@ function isSafeAtlassianPath(url: string | undefined): url is string {
 export const App: React.FC = () => {
   const [moduleKey, setModuleKey] = useState<string>('recalltwin-command-center');
   const [state, setState] = useState<DashboardState | null>(null);
-  const [selectedLotId, setSelectedLotId] = useState<string>('lot-402');
-  const [selectedNodeId, setSelectedNodeId] = useState<string>('lot-402');
+  const [selectedLotId, setSelectedLotId] = useState<string>('');
+  const [selectedNodeId, setSelectedNodeId] = useState<string>('');
   const [maxHops, setMaxHops] = useState<number>(4);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
   const [createModalError, setCreateModalError] = useState<string | null>(null);
+  const [showSbomModal, setShowSbomModal] = useState<boolean>(false);
+  const [sbomModalError, setSbomModalError] = useState<string | null>(null);
+  const sbomInFlightRef = useRef<boolean>(false);
   const [showIssueLinkBox, setShowIssueLinkBox] = useState<boolean>(false);
   const [linkLotId, setLinkLotId] = useState<string>('');
   const [actionReason, setActionReason] = useState<string>('');
@@ -50,14 +66,18 @@ export const App: React.FC = () => {
   const [showExportMenu, setShowExportMenu] = useState<boolean>(false);
   const [showComplianceDrawer, setShowComplianceDrawer] = useState<boolean>(false);
   const [busy, setBusy] = useState<boolean>(false);
+  const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
   const [notice, setNotice] = useState<{ text: string; linkUrl?: string; linkLabel?: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
   const [rovoAvailable, setRovoAvailable] = useState<boolean>(false);
   const [sidebarQuery, setSidebarQuery] = useState<string>('');
+  const [diagReportJson, setDiagReportJson] = useState<string | null>(null);
+  const [diagError, setDiagError] = useState<string | null>(null);
+  const [diagBusy, setDiagBusy] = useState<boolean>(false);
   const refreshSeqRef = useRef<number>(0);
   const lastRefreshMsRef = useRef<number>(0);
-  const selectedLotIdRef = useRef<string>('lot-402');
+  const selectedLotIdRef = useRef<string>('');
   const historyRef = useRef<{ replace: (to: string | { search?: string }) => void } | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -274,23 +294,27 @@ export const App: React.FC = () => {
     }
   }
 
-  async function handleSeedDemo() {
+  async function handleSeedDemo(confirmedReset: boolean = false) {
     setBusy(true);
     setErrorMsg(null);
+    setShowResetConfirm(false);
     try {
-      const res = (await invoke('seedDemoWorkspace', {})) as {
+      const payload = confirmedReset
+        ? { confirmReset: true, confirmProjectKey: state?.projectKey }
+        : {};
+      const res = (await invoke('seedDemoWorkspace', payload)) as {
         seededLots: number;
         createdIssueKey: string | null;
         twgSyncMessage: string;
       };
       setSimulation(null);
       setNotice({
-        text: `Seeded ${res.seededLots} lots${res.createdIssueKey ? ` and linked ${res.createdIssueKey}` : ''}. ${res.twgSyncMessage}`,
+        text: `Seeded ${res.seededLots} sample package release(s)${res.createdIssueKey ? ` and linked ${res.createdIssueKey}` : ''}. ${res.twgSyncMessage}`,
         linkUrl: res.createdIssueKey ? `/browse/${res.createdIssueKey}` : undefined,
         linkLabel: res.createdIssueKey ? `Open ${res.createdIssueKey}` : undefined,
       });
       emitLiveUpdate('DEMO_SEEDED', `Seeded ${res.seededLots} package releases`, 'success');
-      await refreshDashboard('lot-402');
+      await refreshDashboard();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Demo seeding failed.');
       setBusy(false);
@@ -311,7 +335,7 @@ export const App: React.FC = () => {
       setShowCreateModal(false);
       setSimulation(null);
       setNotice({
-        text: `Registered lot ${res.lot.lotCode}${res.linkedIssueKey ? ` and linked ${res.linkedIssueKey}` : ''}. ${res.twgSyncMessage}${res.warning ? ` (${res.warning})` : ''}`,
+        text: `Registered package release ${res.lot.lotCode}${res.linkedIssueKey ? ` and linked ${res.linkedIssueKey}` : ''}. ${res.twgSyncMessage}${res.warning ? ` (${res.warning})` : ''}`,
         linkUrl: res.linkedIssueKey ? `/browse/${res.linkedIssueKey}` : undefined,
         linkLabel: res.linkedIssueKey ? `Open ${res.linkedIssueKey}` : undefined,
       });
@@ -319,6 +343,59 @@ export const App: React.FC = () => {
       await refreshDashboard(res.lot.id);
     } catch (err) {
       setCreateModalError(err instanceof Error ? err.message : 'Failed to register lot.');
+      setBusy(false);
+    }
+  }
+
+  async function handleIngestSbom(rawBody: string) {
+    if (sbomInFlightRef.current) return;
+    sbomInFlightRef.current = true;
+    setBusy(true);
+    setErrorMsg(null);
+    setSbomModalError(null);
+    try {
+      const res = (await invoke('ingestCycloneDxAction', { rawBody })) as {
+        status: 'INGESTED' | 'RETRY_COMPLETED' | 'SKIPPED_COMPLETED';
+        sbomId: string;
+        lifecycleState: string;
+        componentCount: number;
+        edgeCount: number;
+        createdLotIds?: string[];
+        reusedLotIds?: string[];
+      };
+      if (res.lifecycleState !== 'COMPLETED') {
+        setSbomModalError(
+          `SBOM ingestion ended in ${res.lifecycleState} state (${res.sbomId}). Review the SBOM documents list below.`,
+        );
+        await refreshDashboard(selectedLotIdRef.current);
+        return;
+      }
+      setShowSbomModal(false);
+      setSimulation(null);
+      const focusLot = res.createdLotIds?.[0] ?? res.reusedLotIds?.[0] ?? selectedLotIdRef.current;
+      const actionVerb =
+        res.status === 'SKIPPED_COMPLETED'
+          ? 'Already ingested CycloneDX SBOM'
+          : res.status === 'RETRY_COMPLETED'
+            ? 'Recovered and completed CycloneDX SBOM'
+            : 'Ingested CycloneDX SBOM';
+      setNotice({
+        text: `${actionVerb} ${res.sbomId}: ${res.componentCount} component(s), ${res.edgeCount} dependency edge(s).`,
+      });
+      emitLiveUpdate('SBOM_INGESTED', `SBOM ${res.sbomId} (${res.componentCount} components)`, 'success');
+      setActiveTab('MATRIX');
+      await refreshDashboard(focusLot || undefined);
+    } catch (err) {
+      const rawMessage = err instanceof Error ? err.message : 'Failed to ingest CycloneDX SBOM.';
+      const cleanMessage = rawMessage.split(/\r?\n/)[0]?.slice(0, 280) || 'Failed to ingest CycloneDX SBOM.';
+      setSbomModalError(cleanMessage);
+      try {
+        await refreshDashboard(selectedLotIdRef.current || undefined);
+      } catch {
+        // Keep primary SBOM error visible if follow-up refresh fails.
+      }
+    } finally {
+      sbomInFlightRef.current = false;
       setBusy(false);
     }
   }
@@ -364,6 +441,49 @@ export const App: React.FC = () => {
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Status update failed.');
       setBusy(false);
+    }
+  }
+
+  async function handleSaveVulnerabilityPolicy(policy: VulnerabilityGatePolicy) {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = (await invoke('setVulnerabilityPolicyAction', { policy })) as {
+        policy: VulnerabilityGatePolicy;
+      };
+      const sevSummary = res.policy.blockOnAffectedSeverities.length > 0
+        ? res.policy.blockOnAffectedSeverities.join(', ')
+        : 'none';
+      setNotice({
+        text:
+          res.policy.mode === 'ENFORCE_POLICY'
+            ? `Vulnerability gate policy saved: Enforce Gate (blocking severities: ${sevSummary}${res.policy.blockOnUnknownApplicability ? ', plus unknown applicability' : ''}).`
+            : 'Vulnerability gate policy saved: Advisory Warning (non-blocking warnings enabled).',
+      });
+      await refreshDashboard(selectedLotId);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save vulnerability policy.');
+      setBusy(false);
+    }
+  }
+
+  async function handleTriageFinding(input: ManualTriageInput): Promise<boolean> {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await invoke('triageFindingAction', {
+        findingId: input.findingId,
+        applicabilityStatus: input.applicabilityStatus,
+        recommendedUpgrade: input.recommendedUpgrade,
+        analysisDetail: input.analysisDetail,
+      });
+      setNotice({ text: `Updated manual finding triage to ${input.applicabilityStatus}.` });
+      await refreshDashboard(selectedLotId);
+      return true;
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to update finding triage.');
+      setBusy(false);
+      return false;
     }
   }
 
@@ -419,8 +539,14 @@ export const App: React.FC = () => {
     .filter((s) => s.status !== 'QUARANTINED')
     .map((s) => s.lotId);
 
-  async function handleBulkHold(targetIds: string[]) {
-    if (targetIds.length === 0) return;
+  async function handleBulkHold(targetIds: string[]): Promise<boolean> {
+    if (targetIds.length === 0) return true;
+    if (targetIds.length > MAX_BULK_HOLD_SELECTION) {
+      setErrorMsg(
+        `Batch hold supports at most ${MAX_BULK_HOLD_SELECTION} releases per request (${targetIds.length} selected). Deselect extra rows before retrying.`,
+      );
+      return false;
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -429,14 +555,26 @@ export const App: React.FC = () => {
         reason: 'Batch containment hold triggered from Release Matrix',
       })) as { quarantinedCount: number; lotCodes: string[] };
       setSimulation(null);
-      setNotice({
-        text: `Placed ${res.quarantinedCount} release(s) on hold: ${res.lotCodes.join(', ')}.`,
-      });
-      emitLiveUpdate('BULK_HOLD', `Release hold placed on ${res.lotCodes.join(', ')}`, 'warning');
+      const outcome = summarizeBulkHoldOutcome(targetIds.length, res);
+      if (outcome.allSucceeded) {
+        setNotice({ text: outcome.message });
+      } else {
+        setErrorMsg(outcome.message);
+      }
+      if (outcome.succeededCount > 0) {
+        emitLiveUpdate('BULK_HOLD', `Release hold placed on ${res.lotCodes.join(', ')}`, 'warning');
+      }
       await refreshDashboard(selectedLotId);
+      return outcome.allSucceeded;
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Batch release hold failed.');
-      setBusy(false);
+      const partial = parsePartialBulkHoldError(targetIds.length, err);
+      setErrorMsg(partial.message);
+      if (partial.succeededCount > 0) {
+        await refreshDashboard(selectedLotId);
+      } else {
+        setBusy(false);
+      }
+      return false;
     }
   }
 
@@ -451,7 +589,7 @@ export const App: React.FC = () => {
       })) as { quarantinedCount: number; lotCodes: string[] };
       setSimulation(null);
       setNotice({
-        text: `Cascade hold applied to ${res.quarantinedCount} correlated sibling lot(s): ${res.lotCodes.join(', ')}.`,
+        text: `Cascade hold applied to ${res.quarantinedCount} correlated sibling release(s): ${res.lotCodes.join(', ')}.`,
       });
       emitLiveUpdate('CASCADE_HOLD', `Cascade hold applied: ${res.lotCodes.join(', ')}`, 'warning');
       await refreshDashboard(selectedLotId);
@@ -470,7 +608,7 @@ export const App: React.FC = () => {
         issueKey: string;
       };
       setNotice({
-        text: `Linked Jira issue ${res.issueKey} to lot ${res.lotCode}.`,
+        text: `Linked Jira issue ${res.issueKey} to package release ${res.lotCode}.`,
         linkUrl: `/browse/${res.issueKey}`,
         linkLabel: `Open ${res.issueKey}`,
       });
@@ -491,7 +629,7 @@ export const App: React.FC = () => {
         assigneeAccountId: topSme?.accountId,
       })) as { lotCode: string; createdKeys: string[] };
       setNotice({
-        text: `Created ${res.createdKeys.length} Jira 8D containment tasks (${res.createdKeys.join(', ')}) for ${res.lotCode}.`,
+        text: `Created ${res.createdKeys.length} Jira remediation tasks (${res.createdKeys.join(', ')}) for ${res.lotCode}.`,
         linkUrl: res.createdKeys[0] ? `/browse/${res.createdKeys[0]}` : undefined,
         linkLabel: res.createdKeys[0] ? `Open ${res.createdKeys[0]}` : undefined,
       });
@@ -508,20 +646,20 @@ export const App: React.FC = () => {
     const content = isJson
       ? JSON.stringify({ lot: currentLot, blast: localBlast, telemetry, scenarios: scenarioComparisons }, null, 2)
       : [
-          `# RecallTwin 8D CAPA Audit Report: ${currentLot.lotCode}`,
+          `# RecallTwin Release Governance Report: ${currentLot.lotCode}`,
           `Generated: ${new Date().toISOString()}`,
           '',
-          `- **Part:** ${currentLot.partNumber} (${currentLot.partName})`,
-          `- **Status:** ${currentLot.status} | **AIAG-VDA AP:** ${localBlast.actionPriority} | **FDA Class:** ${localBlast.fdaRecallClass}`,
+          `- **Package:** ${currentLot.partNumber} (${currentLot.partName})`,
+          `- **Gate Status:** ${currentLot.status} | **Priority:** ${localBlast.actionPriority} | **Severity Class:** ${formatFdaClass(localBlast.fdaRecallClass)}`,
           `- **Risk Score:** ${localBlast.containmentRiskScore}/100 | **Ripple Index:** ${localBlast.rippleIndex}`,
-          `- **Units at Risk:** ${localBlast.unitsAtRisk} | **Est. Exposure:** $${localBlast.estimatedRecallCostUsd.toLocaleString()}`,
+          `- **Est. Deployments:** ${localBlast.unitsAtRisk} | **Modeled SLA Exposure:** $${localBlast.estimatedRecallCostUsd.toLocaleString()}`,
           ...(telemetry
             ? [
-                `- **FMEA S/O/D RPN:** ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore} x O${telemetry.fmea.occurrenceScore} x D${telemetry.fmea.detectionScore}) | **Single-Supplier Risk:** ${telemetry.fmea.spofRiskPct}% | **Line Buffer:** ${telemetry.fmea.bufferHours} hrs | **8D Readiness:** ${telemetry.readinessPct}%`,
+                `- **Risk Index:** ${telemetry.fmea.rpn} (S${telemetry.fmea.severityScore} x O${telemetry.fmea.occurrenceScore} x D${telemetry.fmea.detectionScore}) | **Single-Registry Risk:** ${telemetry.fmea.spofRiskPct}% | **Fallback Buffer:** ${telemetry.fmea.bufferHours} hrs | **Readiness:** ${telemetry.readinessPct}%`,
               ]
             : []),
           '',
-          '## Affected Regulated Assemblies',
+          '## Affected Production Services',
           ...localBlast.affectedAssemblies.map(
             (a) => `- ${a.name} (${a.regulatedStandard}) - $${a.slaPenaltyPerDayUsd.toLocaleString()}/day SLA`,
           ),
@@ -583,7 +721,7 @@ export const App: React.FC = () => {
     if (gate === 'D2') {
       return state?.projectKey ? (
         <button className="rt-link-btn" type="button" disabled={busy} onClick={() => void handleSpawnEightDPlan()}>
-          Create 8D Tasks ({state.projectKey})
+          Create Remediation Tasks ({state.projectKey})
         </button>
       ) : (
         <button className="rt-link-btn" type="button" onClick={() => setActiveTab('MATRIX')}>
@@ -601,7 +739,7 @@ export const App: React.FC = () => {
     if (gate === 'D4-D8') {
       return (
         <button className="rt-link-btn" type="button" disabled={busy} onClick={() => void handlePublishDossier()}>
-          Publish 8D Report
+          Publish Incident Dossier
         </button>
       );
     }
@@ -631,33 +769,20 @@ export const App: React.FC = () => {
       setNotice(
         res.published && res.page
           ? {
-              text: `Published Confluence 8D Report: ${res.page.title}`,
+              text: `Published Confluence Incident Dossier: ${res.page.title}`,
               linkUrl: res.page.id ? `content:${res.page.id}` : res.page.url,
-              linkLabel: 'Open 8D Report',
+              linkLabel: 'Open Dossier',
             }
           : {
-              text: `Confluence publish unavailable${res.errorReason ? ` (${res.errorReason})` : ''}; 8D markdown generated for local export.`,
+              text: `Confluence publish unavailable${res.errorReason ? ` (${res.errorReason})` : ''}; markdown report available for local export.`,
             },
       );
       if (res.published) {
-        emitLiveUpdate('DOSSIER_PUBLISHED', 'Published 8D Report to Confluence', 'success');
+        emitLiveUpdate('DOSSIER_PUBLISHED', 'Published Incident Dossier to Confluence', 'success');
       }
       await refreshDashboard(selectedLotId);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to publish 8D report.');
-      setBusy(false);
-    }
-  }
-
-  async function handleSyncConnector() {
-    setBusy(true);
-    setErrorMsg(null);
-    try {
-      const res = (await invoke('syncTwgConnector', {})) as { message: string };
-      setNotice({ text: res.message });
-      await refreshDashboard(selectedLotId);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Sync failed.');
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to publish incident dossier.');
       setBusy(false);
     }
   }
@@ -699,6 +824,12 @@ export const App: React.FC = () => {
     const asm = state.dataset.assemblies.find((a) => a.id === node.id);
     const art = state.dataset.artifacts.find((a) => a.id === node.id);
 
+    const pkgIdentity = lot ? state.packageIdentities?.find((p) => p.lotId === lot.id) : undefined;
+    const pkgFindings = lot ? (state.packageFindings?.filter((f) => f.lotId === lot.id) ?? []) : [];
+    const pkgSboms = lot ? (state.sbomComponents?.filter((c) => c.lotId === lot.id) ?? []) : [];
+    const pkgEvidenceCount = lot
+      ? (state.edgeEvidence?.filter((e) => e.sourceId === lot.id || e.targetId === lot.id).length ?? 0)
+      : 0;
     const nodeTelemetry = sup
       ? `${sup.region} · Risk ${sup.riskRating}/100`
       : lot
@@ -733,6 +864,104 @@ export const App: React.FC = () => {
         <div style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', marginBottom: 12 }}>
           {nodeTelemetry}
         </div>
+
+        {lot && (
+          <div
+            style={{
+              fontSize: 12,
+              background: 'var(--rt-surface-sunken)',
+              border: '1px solid var(--rt-border)',
+              borderRadius: 8,
+              padding: '10px 12px',
+              marginBottom: 12,
+              display: 'grid',
+              gap: 4,
+            }}
+          >
+            <div className="rt-prop-label">Package identity &amp; provenance</div>
+            <div>
+              <span style={{ color: 'var(--rt-ink-subtle)' }}>PURL:</span>{' '}
+              {pkgIdentity?.canonicalPurl ? (
+                <span className="rt-mono-chip" style={{ fontSize: 11, wordBreak: 'break-all' }}>
+                  {pkgIdentity.canonicalPurl}
+                </span>
+              ) : (
+                <span style={{ color: 'var(--rt-ink-muted)' }}>
+                  {pkgIdentity?.identityKind === 'LEGACY_COMPONENT' ? 'Legacy component (no PURL)' : 'Unverified (no PURL)'}
+                </span>
+              )}
+            </div>
+            {pkgIdentity ? (
+              <>
+                <div>
+                  <span style={{ color: 'var(--rt-ink-subtle)' }}>Coordinates:</span>{' '}
+                  {pkgIdentity.ecosystem}
+                  {pkgIdentity.namespace ? ` / ${pkgIdentity.namespace}` : ''} / {pkgIdentity.packageName}
+                  {pkgIdentity.versionString ? `@${pkgIdentity.versionString}` : ' (unversioned)'}
+                </div>
+                <div>
+                  <span style={{ color: 'var(--rt-ink-subtle)' }}>Digest:</span>{' '}
+                  {pkgIdentity.digestHex ? (
+                    <span className="rt-mono-chip" style={{ fontSize: 11 }}>
+                      {pkgIdentity.digestAlg}:{pkgIdentity.digestHex.slice(0, 20)}...
+                    </span>
+                  ) : (
+                    'None recorded'
+                  )}
+                </div>
+                <div>
+                  <span style={{ color: 'var(--rt-ink-subtle)' }}>Trust:</span> {pkgIdentity.registryTrust} (
+                  {pkgIdentity.registryOrigin})
+                </div>
+                <div>
+                  <span style={{ color: 'var(--rt-ink-subtle)' }}>SBOM source:</span>{' '}
+                  {pkgSboms.length > 0
+                    ? `${pkgSboms.map((s) => `${s.sbomId} (${s.componentRole})`).slice(0, 2).join(', ')} · ${pkgEvidenceCount} observed link(s)`
+                    : 'Manual registration'}
+                </div>
+              </>
+            ) : (
+              <div style={{ color: 'var(--rt-ink-muted)' }}>No rt_package_identities record for this release.</div>
+            )}
+          </div>
+        )}
+
+        {lot && pkgFindings.length > 0 && (
+          <div
+            style={{
+              fontSize: 12,
+              background: 'var(--rt-surface-sunken)',
+              border: '1px solid var(--rt-border)',
+              borderRadius: 8,
+              padding: '10px 12px',
+              marginBottom: 12,
+              display: 'grid',
+              gap: 6,
+            }}
+          >
+            <div className="rt-prop-label">Vulnerability findings ({pkgFindings.length})</div>
+            {pkgFindings.slice(0, 5).map((finding) => {
+              const adv = state.advisories?.find((a) => a.id === finding.advisoryId);
+              return (
+                <div key={finding.id} style={{ borderTop: '1px solid var(--rt-border)', paddingTop: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                    <span className="rt-mono-chip" style={{ fontSize: 11 }}>{adv?.primaryId ?? finding.advisoryId}</span>
+                    <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>
+                      {adv?.primarySeverity ?? 'UNKNOWN'} · {finding.applicabilityStatus}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--rt-ink-muted)', marginTop: 2 }}>
+                    {finding.fixedVersion && finding.fixProvenance === 'VERIFIED_ADVISORY_FIELD'
+                      ? `Verified fix: ${finding.fixedVersion}`
+                      : finding.recommendedUpgrade
+                        ? `Unverified guidance: ${finding.recommendedUpgrade}`
+                        : 'No verified fix version'}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {connectedNodes.length > 0 && (
           <div style={{ marginBottom: 12 }}>
@@ -774,7 +1003,7 @@ export const App: React.FC = () => {
                 setActiveTab('SIMULATOR');
               }}
             >
-              Simulate cost
+              Model impact
             </button>
           )}
           {isLotNode && (
@@ -819,6 +1048,11 @@ export const App: React.FC = () => {
   }
 
   const lots = state.dataset.lots;
+  const hasWorkspaceData =
+    lots.length > 0 ||
+    state.dataset.suppliers.length > 0 ||
+    state.dataset.assemblies.length > 0 ||
+    state.dataset.artifacts.length > 0;
   const filteredLots = statusFilter === 'ALL' ? lots : lots.filter((l) => l.status === statusFilter);
   const queryNorm = sidebarQuery.trim().toLowerCase();
   const visibleSidebarLots = queryNorm
@@ -841,10 +1075,34 @@ export const App: React.FC = () => {
     .map((a) => ({ externalKey: a.externalKey, title: a.title }));
 
   if (moduleKey === 'recalltwin-issue-panel') {
-    const blocked = blast?.affectedLots.some((l) => l.status === 'QUARANTINED') ?? false;
+    const gateView = resolveIssueGatePresentation(state.releaseGateEvaluation);
     return (
       <div className="rt-issue-shell">
         {errorMsg && <div className="rt-banner rt-banner-error">{errorMsg}</div>}
+      {diagError && <div className="rt-banner rt-banner-error">Wave 7.5 Diagnostic Error: {diagError}</div>}
+      {diagReportJson && (
+        <div className="rt-card" style={{ padding: 14, marginBottom: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <strong style={{ fontSize: 12 }}>[DEV ONLY] Wave 7.5 Read-Only SQL &amp; KVS Diagnostic Report</strong>
+            <button className="rt-btn" type="button" onClick={() => setDiagReportJson(null)}>
+              Close
+            </button>
+          </div>
+          <pre
+            style={{
+              margin: 0,
+              maxHeight: 280,
+              overflow: 'auto',
+              fontSize: 11,
+              background: '#f4f5f7',
+              padding: 10,
+              borderRadius: 4,
+            }}
+          >
+            {diagReportJson}
+          </pre>
+        </div>
+      )}
         {notice && (
           <div className="rt-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span>{notice.text}</span>
@@ -858,10 +1116,16 @@ export const App: React.FC = () => {
         {lots.length === 0 ? (
           <div className="rt-empty">
             <p style={{ margin: '0 0 12px', color: 'var(--rt-ink-subtle)' }}>
-              No package releases are registered for this project yet
+              {hasWorkspaceData
+                ? 'This project contains partial workspace records without package releases.'
+                : 'No package releases are registered for this project yet'}
             </p>
-            <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleSeedDemo()}>
-              Initialize Sample Dataset
+            <button
+              className="rt-btn rt-btn-primary"
+              disabled={busy}
+              onClick={() => void handleSeedDemo(hasWorkspaceData)}
+            >
+              {hasWorkspaceData ? 'Reset & Seed Sample Dataset' : 'Initialize Sample Dataset'}
             </button>
           </div>
         ) : !state.issueLinked && state.issueKey ? (
@@ -872,8 +1136,16 @@ export const App: React.FC = () => {
               </span>
               <span className="rt-badge rt-badge-AT_RISK">Unlinked issue</span>
             </div>
+            {state.releaseGateEvaluation &&
+              (state.releaseGateEvaluation.status === 'BLOCKED' ||
+                state.releaseGateEvaluation.status === 'INDETERMINATE') &&
+              state.releaseGateEvaluation.reason && (
+                <div className="rt-banner rt-banner-error" role="alert" style={{ marginBottom: 12 }}>
+                  {state.releaseGateEvaluation.reason}
+                </div>
+              )}
             {state.suggestedLotCode ? (
-              <div className="rt-banner rt-banner-info" style={{ marginBottom: 12 }}>
+              <div className="rt-banner" style={{ marginBottom: 12 }}>
                 Detected {state.suggestedLotCode} reference in {state.issueKey} summary
               </div>
             ) : null}
@@ -893,44 +1165,84 @@ export const App: React.FC = () => {
               </button>
             </div>
           </div>
-        ) : blast ? (
+        ) : (blast || state.releaseGateEvaluation || state.issueLinked) ? (
           <div className="rt-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <div>
                 <div className="rt-kpi-label" style={{ marginBottom: 4 }}>Release clearance gate</div>
                 <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--rt-ink)' }}>
-                  <span className="rt-mono-chip">{currentLot?.lotCode}</span> · {currentLot?.partName}
+                  <span className="rt-mono-chip">{currentLot?.lotCode ?? selectedLotId}</span>
+                  {currentLot?.partName ? ` · ${currentLot.partName}` : ''}
                 </div>
               </div>
-              <span className={`rt-badge ${blocked ? 'rt-badge-QUARANTINED' : 'rt-badge-CLEARED'}`}>
-                {blocked ? 'Blocked · Release on hold' : 'Cleared'}
+              <span className={`rt-badge ${gateView.badgeClass}`}>
+                {gateView.badgeLabel}
               </span>
             </div>
-            <div className="rt-inspector-grid" style={{ margin: '12px 0' }}>
-              <div>
-                <div className="rt-prop-label">Risk score</div>
-                <div className="rt-prop-val">{blast.containmentRiskScore}/100 ({blast.actionPriority})</div>
+            {gateView.reason && (
+              <div
+                className={gateView.isErrorReason ? 'rt-banner rt-banner-error' : 'rt-banner rt-banner-warning'}
+                role="status"
+                style={{ marginTop: 12, marginBottom: 0 }}
+              >
+                {gateView.reason}
               </div>
-              <div>
-                <div className="rt-prop-label">Deployments</div>
-                <div className="rt-prop-val">{blast.unitsAtRisk.toLocaleString()}</div>
+            )}
+            {gateView.warnings.length > 0 && (
+              <div className="rt-banner rt-banner-warning" role="status" style={{ marginTop: 10, marginBottom: 0 }}>
+                {gateView.warnings.join(' · ')}
               </div>
-              <div>
-                <div className="rt-prop-label">SLA exposure</div>
-                <div className="rt-prop-val">${blast.estimatedRecallCostUsd.toLocaleString()}</div>
+            )}
+            {gateView.vulnerabilityCounts && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 12, marginBottom: 12 }}>
+                <span className="rt-mono-chip">
+                  Affected CVEs: {gateView.vulnerabilityCounts.affected}
+                </span>
+                <span className="rt-mono-chip">
+                  Unknown applicability: {gateView.vulnerabilityCounts.unknown}
+                </span>
+                <span className="rt-mono-chip">
+                  Fixed: {gateView.vulnerabilityCounts.fixed}
+                </span>
+                <span className="rt-mono-chip">
+                  Not affected: {gateView.vulnerabilityCounts.notAffected}
+                </span>
+                <span className="rt-mono-chip">
+                  {gateView.policyCorrupt
+                    ? 'Policy: Corrupt (fail closed)'
+                    : gateView.policyMode === 'ENFORCE_POLICY'
+                      ? 'Policy: Enforce gate'
+                      : 'Policy: Advisory warning'}
+                </span>
               </div>
-            </div>
+            )}
+            {blast && (
+              <div className="rt-inspector-grid" style={{ margin: '12px 0' }}>
+                <div>
+                  <div className="rt-prop-label">Risk score</div>
+                  <div className="rt-prop-val">{blast.containmentRiskScore}/100 ({blast.actionPriority})</div>
+                </div>
+                <div>
+                  <div className="rt-prop-label">Deployments</div>
+                  <div className="rt-prop-val">{blast.unitsAtRisk.toLocaleString()}</div>
+                </div>
+                <div>
+                  <div className="rt-prop-label">SLA exposure</div>
+                  <div className="rt-prop-val">${blast.estimatedRecallCostUsd.toLocaleString()}</div>
+                </div>
+              </div>
+            )}
             {telemetry && (
               <div style={{ marginBottom: 12 }}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
                   <span className="rt-mono-chip">
-                    FMEA RPN {telemetry.fmea.rpn} (S{telemetry.fmea.severityScore}·O{telemetry.fmea.occurrenceScore}·D{telemetry.fmea.detectionScore})
+                    Risk Index {telemetry.fmea.rpn} (S{telemetry.fmea.severityScore}·O{telemetry.fmea.occurrenceScore}·D{telemetry.fmea.detectionScore})
                   </span>
-                  <span className="rt-mono-chip">Mirror buffer {telemetry.fmea.bufferHours}h</span>
+                  <span className="rt-mono-chip">Fallback buffer {telemetry.fmea.bufferHours}h</span>
                   <span className="rt-mono-chip">Single-registry risk {telemetry.fmea.spofRiskPct}%</span>
-                  <span className="rt-mono-chip">8D readiness {telemetry.readinessPct}%</span>
+                  <span className="rt-mono-chip">Readiness {telemetry.readinessPct}%</span>
                 </div>
-                <div className="rt-score-track" aria-label={`8D containment readiness ${telemetry.readinessPct} percent`}>
+                <div className="rt-score-track" aria-label={`Release readiness ${telemetry.readinessPct} percent`}>
                   <div
                     className="rt-score-fill"
                     style={{
@@ -946,7 +1258,7 @@ export const App: React.FC = () => {
                 </div>
               </div>
             )}
-            {blast.affectedAssemblies.length > 0 && (
+            {blast && blast.affectedAssemblies.length > 0 && (
               <p style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', margin: '0 0 12px' }}>
                 <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>Affected services:</span>{' '}
                 {blast.affectedAssemblies.map((a) => `${a.name} (${formatStandard(a.regulatedStandard)})`).join(', ')}
@@ -960,7 +1272,7 @@ export const App: React.FC = () => {
                 Release Hold
               </button>
               <button className="rt-btn rt-btn-compact rt-btn-primary" disabled={busy} onClick={() => void handlePublishDossier()}>
-                Publish 8D Report
+                Publish Incident Dossier
               </button>
               {topSme && state.issueKey && (
                 <button
@@ -1056,7 +1368,9 @@ export const App: React.FC = () => {
             value={sidebarQuery}
             onChange={(e) => setSidebarQuery(e.target.value)}
           />
-          <kbd className="rt-kbd">⌘K</kbd>
+          <kbd className="rt-kbd">
+            {typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform ?? '') ? '⌘K' : 'Ctrl+K'}
+          </kbd>
         </div>
 
         <nav className="rt-nav-group" aria-label="Primary views">
@@ -1165,28 +1479,34 @@ export const App: React.FC = () => {
               <option value="CLEARED">Cleared</option>
             </select>
             <div className="rt-sidebar-releases">
-              {(visibleSidebarLots.length > 0 ? visibleSidebarLots : filteredLots).map((l) => (
-                <button
-                  key={l.id}
-                  type="button"
-                  className={`rt-release-item ${l.id === selectedLotId ? 'rt-release-item-active' : ''}`}
-                  onClick={() => {
-                    setSelectedLotId(l.id);
-                    setSelectedNodeId(l.id);
-                    setSimulation(null);
-                  }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                    <span className="rt-dot" style={{ background: STATUS_DOT_COLORS[l.status] ?? 'var(--rt-warning)' }} />
-                    <span style={{ fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontSize: 12, whiteSpace: 'nowrap' }}>
-                      {l.lotCode}
+              {visibleSidebarLots.length === 0 ? (
+                <div style={{ padding: '8px', fontSize: 12, color: 'var(--rt-ink-muted)' }}>
+                  No releases match {sidebarQuery.trim() ? `"${sidebarQuery.trim()}"` : 'the selected filter'}.
+                </div>
+              ) : (
+                visibleSidebarLots.map((l) => (
+                  <button
+                    key={l.id}
+                    type="button"
+                    className={`rt-release-item ${l.id === selectedLotId ? 'rt-release-item-active' : ''}`}
+                    onClick={() => {
+                      setSelectedLotId(l.id);
+                      setSelectedNodeId(l.id);
+                      setSimulation(null);
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                      <span className="rt-dot" style={{ background: STATUS_DOT_COLORS[l.status] ?? 'var(--rt-warning)' }} />
+                      <span style={{ fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontSize: 12, whiteSpace: 'nowrap' }}>
+                        {l.lotCode}
+                      </span>
                     </span>
-                  </span>
-                  <span style={{ fontSize: 12, color: 'var(--rt-ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {l.partName}
-                  </span>
-                </button>
-              ))}
+                    <span style={{ fontSize: 12, color: 'var(--rt-ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {l.partName}
+                    </span>
+                  </button>
+                ))
+              )}
             </div>
           </div>
         )}
@@ -1218,10 +1538,53 @@ export const App: React.FC = () => {
             className="rt-btn rt-btn-compact"
             type="button"
             disabled={busy}
-            onClick={() => void handleSeedDemo()}
+            onClick={() => {
+              setSbomModalError(null);
+              setShowSbomModal(true);
+            }}
           >
-            {lots.length > 0 ? 'Reset Sample Data' : 'Initialize Sample Dataset'}
+            Import CycloneDX SBOM
           </button>
+          {hasWorkspaceData && showResetConfirm ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span style={{ fontSize: 12, color: 'var(--rt-ink-subtle)' }}>
+                Overwrite data in {state?.projectKey ?? 'this project'}?
+              </span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  className="rt-btn rt-btn-compact rt-btn-danger"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleSeedDemo(true)}
+                >
+                  Confirm Reset
+                </button>
+                <button
+                  className="rt-btn rt-btn-compact"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setShowResetConfirm(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              className="rt-btn rt-btn-compact"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (hasWorkspaceData) {
+                  setShowResetConfirm(true);
+                } else {
+                  void handleSeedDemo(false);
+                }
+              }}
+            >
+              {hasWorkspaceData ? 'Reset Sample Data' : 'Initialize Sample Dataset'}
+            </button>
+          )}
         </div>
       </aside>
 
@@ -1240,6 +1603,22 @@ export const App: React.FC = () => {
             </p>
           </div>
           <div className="rt-actions">
+            <button
+              className="rt-btn"
+              type="button"
+              disabled={diagBusy}
+              onClick={() => {
+                setDiagBusy(true);
+                setDiagError(null);
+                setDiagReportJson(null);
+                void invoke('runWave75ReadOnlyDiagnostics', { confirm: 'WAVE_75_READONLY_DIAG' })
+                  .then((res) => setDiagReportJson(JSON.stringify(res, null, 2)))
+                  .catch((err) => setDiagError(err instanceof Error ? err.message : String(err)))
+                  .finally(() => setDiagBusy(false));
+              }}
+            >
+              {diagBusy ? 'Running Dev Diagnostic...' : '[DEV] Wave 7.5 Diag'}
+            </button>
             {rovoAvailable && (
               <button
                 className="rt-btn"
@@ -1258,13 +1637,37 @@ export const App: React.FC = () => {
             )}
             {lots.length > 0 && blast && (
               <button className="rt-btn rt-btn-primary" type="button" disabled={busy} onClick={() => void handlePublishDossier()}>
-                Publish 8D Report
+                Publish Incident Dossier
               </button>
             )}
           </div>
         </header>
 
       {errorMsg && <div className="rt-banner rt-banner-error">{errorMsg}</div>}
+      {diagError && <div className="rt-banner rt-banner-error">Wave 7.5 Diagnostic Error: {diagError}</div>}
+      {diagReportJson && (
+        <div className="rt-card" style={{ padding: 14, marginBottom: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <strong style={{ fontSize: 12 }}>[DEV ONLY] Wave 7.5 Read-Only SQL &amp; KVS Diagnostic Report</strong>
+            <button className="rt-btn" type="button" onClick={() => setDiagReportJson(null)}>
+              Close
+            </button>
+          </div>
+          <pre
+            style={{
+              margin: 0,
+              maxHeight: 280,
+              overflow: 'auto',
+              fontSize: 11,
+              background: '#f4f5f7',
+              padding: 10,
+              borderRadius: 4,
+            }}
+          >
+            {diagReportJson}
+          </pre>
+        </div>
+      )}
       {notice && (
         <div className="rt-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span>{notice.text}</span>
@@ -1290,6 +1693,18 @@ export const App: React.FC = () => {
         />
       )}
 
+      {showSbomModal && state && (
+        <SbomImportModal
+          busy={busy}
+          submitError={sbomModalError}
+          onClose={() => {
+            setSbomModalError(null);
+            setShowSbomModal(false);
+          }}
+          onSubmit={handleIngestSbom}
+        />
+      )}
+
       {lots.length === 0 || !blast ? (
         <div className="rt-card" style={{ padding: 24 }}>
           <h2 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 500, color: 'var(--rt-ink)' }}>
@@ -1309,8 +1724,18 @@ export const App: React.FC = () => {
                 </p>
               </div>
               <div>
-                <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => void handleSeedDemo()}>
-                  Initialize Sample Dataset
+                <button
+                  className="rt-btn rt-btn-primary"
+                  disabled={busy}
+                  onClick={() => {
+                    if (hasWorkspaceData) {
+                      setShowResetConfirm(true);
+                    } else {
+                      void handleSeedDemo(false);
+                    }
+                  }}
+                >
+                  {hasWorkspaceData ? 'Reset Sample Data (Confirm in Sidebar)' : 'Initialize Sample Dataset'}
                 </button>
               </div>
             </div>
@@ -1320,7 +1745,7 @@ export const App: React.FC = () => {
                   Register package release
                 </h3>
                 <p style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', margin: 0 }}>
-                  Add a package identifier, semantic version, upstream registry, active deployments, and impacted production services
+                  Add a package identifier, optional PURL, semantic version, upstream registry, and impacted services
                 </p>
               </div>
               <div>
@@ -1329,7 +1754,72 @@ export const App: React.FC = () => {
                 </button>
               </div>
             </div>
+            <div className="rt-setup-card">
+              <div>
+                <h3 style={{ margin: '0 0 8px', fontSize: 15, fontWeight: 500, color: 'var(--rt-ink)' }}>
+                  Import CycloneDX SBOM
+                </h3>
+                <p style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', margin: 0 }}>
+                  Ingest CycloneDX 1.4-1.6 JSON to verify PURLs, digests, component inventory, and dependencies
+                </p>
+              </div>
+              <div>
+                <button
+                  className="rt-btn"
+                  disabled={busy}
+                  onClick={() => {
+                    setSbomModalError(null);
+                    setShowSbomModal(true);
+                  }}
+                >
+                  Import CycloneDX SBOM
+                </button>
+              </div>
+            </div>
           </div>
+          {(state.sbomDocuments?.length ?? 0) > 0 && (
+            <div style={{ marginTop: 20 }}>
+              <h3 style={{ margin: '0 0 8px', fontSize: 15, fontWeight: 500, color: 'var(--rt-ink)' }}>
+                Recent SBOM ingestion records ({state.sbomDocuments?.length ?? 0})
+              </h3>
+              <div className="rt-table-scroll">
+              <table className="rt-table">
+                <thead>
+                  <tr>
+                    <th>Document ID</th>
+                    <th>Serial / Version</th>
+                    <th>Lifecycle</th>
+                    <th>Summary</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(state.sbomDocuments ?? []).map((doc) => (
+                    <tr key={doc.id}>
+                      <td><span className="rt-mono-chip">{doc.id}</span></td>
+                      <td>{doc.serialNumber ?? 'No serial'} · v{doc.bomVersion}</td>
+                      <td>
+                        <span
+                          className={`rt-badge ${
+                            doc.lifecycleState === 'COMPLETED'
+                              ? 'rt-badge-CLEARED'
+                              : doc.lifecycleState === 'FAILED'
+                                ? 'rt-badge-QUARANTINED'
+                                : 'rt-badge-AT_RISK'
+                          }`}
+                        >
+                          {doc.lifecycleState}
+                        </span>
+                      </td>
+                      <td style={{ fontSize: 12, color: doc.errorSummary ? 'var(--rt-danger-ink)' : 'var(--rt-ink-subtle)' }}>
+                        {doc.errorSummary ?? `${doc.componentCount} component(s), ${doc.edgeCount} edge(s)`}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <>
@@ -1340,10 +1830,19 @@ export const App: React.FC = () => {
                 <span className={`rt-badge rt-badge-${currentLot?.status ?? 'AT_RISK'}`}>
                   {formatLotStatus(currentLot?.status ?? 'AT_RISK')}
                 </span>
+                {blast.truncated && (
+                  <span className="rt-badge rt-badge-AT_RISK" title={blast.truncationReason ?? 'Traversal truncated'}>
+                    Incomplete trace
+                  </span>
+                )}
                 <span className="rt-mono-chip">{currentLot?.lotCode}</span>
               </div>
               <div className="rt-kpi-sub">
-                {telemetry ? `${telemetry.readinessPct}% 8D readiness` : currentLot?.partName}
+                {blast.truncated
+                  ? `Traversal truncated (${blast.truncationReason ?? 'graph limit'}) · gate fail-closed`
+                  : telemetry
+                    ? `${telemetry.readinessPct}% readiness`
+                    : currentLot?.partName}
               </div>
             </div>
             <div className="rt-stat-card">
@@ -1408,7 +1907,7 @@ export const App: React.FC = () => {
                       <span className="rt-mono-chip">Offline compliance report</span>
                       <div className="rt-actions">
                         <button className="rt-btn rt-btn-compact" type="button" onClick={() => handleExportReport('md')}>
-                          Export 8D (.md)
+                          Export Report (.md)
                         </button>
                         <button className="rt-btn rt-btn-compact" type="button" onClick={() => handleExportReport('json')}>
                           Export JSON
@@ -1437,10 +1936,19 @@ export const App: React.FC = () => {
                       {blast.affectedArtifacts.length} linked records
                     </div>
                   </div>
+                  {blast.truncated && (
+                    <div className="rt-banner rt-banner-warning" role="status" style={{ marginBottom: 12 }}>
+                      <strong>Incomplete dependency traversal:</strong> Graph stopped at{' '}
+                      {blast.truncationReason ?? 'the traversal limit'}. Increase traversal depth up to 6 levels or
+                      inspect sub-packages directly; release gates fail closed when dependencies remain unverified.
+                    </div>
+                  )}
                   <BlastGraphCanvas
                     nodes={blast.graphNodes}
                     edges={blast.graphEdges}
                     selectedNodeId={selectedNodeId}
+                    truncated={blast.truncated}
+                    truncationReason={blast.truncationReason}
                     onSelectNode={(id) => setSelectedNodeId(id)}
                     onPivotLot={(lotId) => {
                       setSelectedLotId(lotId);
@@ -1513,7 +2021,7 @@ export const App: React.FC = () => {
                     <div className="rt-actions">
                       {state.projectKey && (
                         <button className="rt-btn rt-btn-compact" type="button" disabled={busy} onClick={() => void handleSpawnEightDPlan()}>
-                          Create 8D tasks ({state.projectKey})
+                          Create tasks ({state.projectKey})
                         </button>
                       )}
                       <button
@@ -1527,7 +2035,7 @@ export const App: React.FC = () => {
                   </div>
 
                   {telemetry && telemetry.readinessItems.length > 0 && (
-                    <div className="rt-scorecard-pills" aria-label="8D release scorecard gates">
+                    <div className="rt-scorecard-pills" aria-label="Release readiness scorecard gates">
                       {telemetry.readinessItems.map((item) =>
                         item.passed ? (
                           <span key={item.gate} className="rt-gate-chip rt-gate-chip-pass">
@@ -1583,7 +2091,7 @@ export const App: React.FC = () => {
                               {currentLot?.status === 'QUARANTINED' ? 'Release hold active' : formatLotStatus(currentLot?.status ?? 'AT_RISK')}
                             </div>
                             <div className="rt-capa-step">
-                              <span style={{ fontWeight: 500 }}>D4-D8 Confluence 8D report:</span> {hasDossierEvent ? 'Published' : 'Ready to publish'}
+                              <span style={{ fontWeight: 500 }}>D4-D8 Confluence dossier:</span> {hasDossierEvent ? 'Published' : 'Ready to publish'}
                             </div>
                           </>
                         )}
@@ -1593,6 +2101,7 @@ export const App: React.FC = () => {
                         <h4 style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 500, color: 'var(--rt-ink-subtle)' }}>
                           Affected Atlassian records &amp; production services
                         </h4>
+                        <div className="rt-table-scroll">
                         <table className="rt-table">
                           <thead>
                             <tr>
@@ -1629,6 +2138,7 @@ export const App: React.FC = () => {
                             ))}
                           </tbody>
                         </table>
+                        </div>
                       </div>
                     </div>
                   )}
@@ -1717,9 +2227,9 @@ export const App: React.FC = () => {
                       return (
                         <div style={{ fontSize: 12, background: 'var(--rt-surface-sunken)', border: '1px solid var(--rt-border)', borderRadius: 8, padding: '8px 12px', marginBottom: 12 }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                            <span style={{ color: 'var(--rt-ink-subtle)' }}>Verified mirror cost</span>
+                            <span style={{ color: 'var(--rt-ink-subtle)' }}>Fallback mirror model</span>
                             <span style={{ fontWeight: 500, color: 'var(--rt-positive-ink)' }}>
-                              ${mirror.simulatedExposureUsd.toLocaleString()} ({mirror.savingsUsd >= 0 ? '+' : '-'}${Math.abs(mirror.savingsUsd).toLocaleString()} saved)
+                              ${mirror.simulatedExposureUsd.toLocaleString()} ({mirror.savingsUsd >= 0 ? '+' : '-'}${Math.abs(mirror.savingsUsd).toLocaleString()} delta)
                             </span>
                           </div>
                           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -1753,6 +2263,21 @@ export const App: React.FC = () => {
               selectedLotCode={currentLot?.lotCode ?? selectedLotId}
               projectKey={state.projectKey}
               busy={busy}
+              packageIdentities={state.packageIdentities}
+              sbomDocuments={state.sbomDocuments}
+              sbomComponents={state.sbomComponents}
+              edgeEvidence={state.edgeEvidence}
+              advisories={state.advisories}
+              packageFindings={state.packageFindings}
+              vulnerabilityPolicy={state.vulnerabilityPolicy}
+              vulnerabilityPolicyCorrupt={state.vulnerabilityPolicyCorrupt}
+              vulnerabilityPolicyError={state.vulnerabilityPolicyError}
+              onSaveVulnerabilityPolicy={handleSaveVulnerabilityPolicy}
+              onTriageFinding={handleTriageFinding}
+              onOpenSbomImport={() => {
+                setSbomModalError(null);
+                setShowSbomModal(true);
+              }}
               onFocusLot={(lotId) => {
                 setSelectedLotId(lotId);
                 setSelectedNodeId(lotId);
@@ -1818,7 +2343,6 @@ export const App: React.FC = () => {
               projectKey={state.projectKey}
               linkedIssues={linkedJiraIssues}
               busy={busy}
-              onSyncConnector={handleSyncConnector}
               onAssignSme={(accountId, displayName, rationale, targetKey) =>
                 void handleAssignSme(accountId, displayName, rationale, targetKey)
               }

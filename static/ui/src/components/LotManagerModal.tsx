@@ -6,6 +6,7 @@ export interface CreateLotFormPayload {
   lotCode: string;
   partNumber: string;
   partName: string;
+  purl?: string;
   firmwareVersion?: string;
   status: 'AT_RISK' | 'QUARANTINED' | 'CLEARED';
   unitCount: number;
@@ -39,27 +40,28 @@ export const LotManagerModal: React.FC<Props> = ({
   onClose,
   onSubmit,
 }) => {
-  const [lotCode, setLotCode] = useState('REL-2611-118A');
-  const [partNumber, setPartNumber] = useState('@core/rate-limiter');
-  const [partName, setPartName] = useState('Redis Sliding-Window Rate Limiter');
-  const [firmwareVersion, setFirmwareVersion] = useState('v2.1.0');
+  const [lotCode, setLotCode] = useState('');
+  const [partNumber, setPartNumber] = useState('');
+  const [partName, setPartName] = useState('');
+  const [purl, setPurl] = useState('');
+  const [firmwareVersion, setFirmwareVersion] = useState('');
   const [status, setStatus] = useState<'AT_RISK' | 'QUARANTINED' | 'CLEARED'>('AT_RISK');
-  const [unitCount, setUnitCount] = useState('350');
-  const [unitCostUsd, setUnitCostUsd] = useState('160');
+  const [unitCount, setUnitCount] = useState('');
+  const [unitCostUsd, setUnitCostUsd] = useState('');
 
   const [useNewSupplier, setUseNewSupplier] = useState(suppliers.length === 0);
   const [supplierId, setSupplierId] = useState(suppliers[0]?.id ?? '');
-  const [newSupplierName, setNewSupplierName] = useState('Docker Hub Upstream');
-  const [newSupplierRegion, setNewSupplierRegion] = useState('us-west-2');
+  const [newSupplierName, setNewSupplierName] = useState('');
+  const [newSupplierRegion, setNewSupplierRegion] = useState('');
 
   const [useNewAssembly, setUseNewAssembly] = useState(assemblies.length === 0);
   const [assemblyId, setAssemblyId] = useState(assemblies[0]?.id ?? '');
-  const [newAssemblyName, setNewAssemblyName] = useState('Webhook Dispatch Service');
+  const [newAssemblyName, setNewAssemblyName] = useState('');
   const [newAssemblyStandard, setNewAssemblyStandard] = useState<'PCI_DSS_4_0' | 'SOC2_TYPE_II' | 'ISO_27001'>('PCI_DSS_4_0');
-  const [newAssemblySlaPerDay, setNewAssemblySlaPerDay] = useState('14500');
+  const [newAssemblySlaPerDay, setNewAssemblySlaPerDay] = useState('');
   const [issueKey, setIssueKey] = useState('');
   const [autoCreateCapa, setAutoCreateCapa] = useState(true);
-  const [qaNote, setQaNote] = useState('SCA pipeline flagged unauthenticated cache bypass on /v2/webhooks');
+  const [qaNote, setQaNote] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
   const firstInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -82,7 +84,12 @@ export const LotManagerModal: React.FC<Props> = ({
     const sla = Number(newAssemblySlaPerDay);
 
     if (!trimmedCode || !partNumber.trim() || !partName.trim()) {
-      setLocalError('Release Code, Package ID, and Service / SDK Name are required');
+      setLocalError('Release Code, Package Name / ID, and Package Display Name are required');
+      return;
+    }
+    const trimmedPurl = purl.trim();
+    if (trimmedPurl && !trimmedPurl.startsWith('pkg:')) {
+      setLocalError('Package PURL must start with "pkg:" (e.g. pkg:npm/%40core/rate-limiter@2.1.0)');
       return;
     }
     if (!/^[A-Za-z0-9_.:-]{1,48}$/.test(trimmedCode)) {
@@ -90,7 +97,7 @@ export const LotManagerModal: React.FC<Props> = ({
       return;
     }
     if (!Number.isFinite(units) || units <= 0 || units > 1000000 || !Number.isFinite(cost) || cost <= 0 || cost > 1000000) {
-      setLocalError('Deployment count and rollback cost must be positive numbers up to 1,000,000');
+      setLocalError('Active deployments and estimated per-node cost must be positive numbers up to 1,000,000');
       return;
     }
     if (useNewSupplier && !newSupplierName.trim()) {
@@ -107,6 +114,7 @@ export const LotManagerModal: React.FC<Props> = ({
       lotCode: trimmedCode,
       partNumber: partNumber.trim(),
       partName: partName.trim(),
+      purl: trimmedPurl || undefined,
       firmwareVersion: firmwareVersion.trim() || undefined,
       status,
       unitCount: Math.round(units),
@@ -115,9 +123,9 @@ export const LotManagerModal: React.FC<Props> = ({
       newSupplierName: useNewSupplier ? newSupplierName.trim() : undefined,
       newSupplierRegion: useNewSupplier ? newSupplierRegion.trim() : undefined,
       assemblyId: !useNewAssembly && assemblyId ? assemblyId : undefined,
-      newAssemblyName: useNewAssembly ? newAssemblyName.trim() : undefined,
-      newAssemblyStandard: useNewAssembly ? newAssemblyStandard : undefined,
-      newAssemblySlaPerDay: useNewAssembly ? sla : undefined,
+      newAssemblyName: useNewAssembly && newAssemblyName.trim() ? newAssemblyName.trim() : undefined,
+      newAssemblyStandard: useNewAssembly && newAssemblyName.trim() ? newAssemblyStandard : undefined,
+      newAssemblySlaPerDay: useNewAssembly && newAssemblyName.trim() ? sla : undefined,
       issueKey: issueKey.trim() || undefined,
       autoCreateCapa: !issueKey.trim() && autoCreateCapa,
       qaNote: qaNote.trim() || undefined,
@@ -131,7 +139,7 @@ export const LotManagerModal: React.FC<Props> = ({
       className="rt-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Register Component Lot"
+      aria-label="Register package release"
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) onClose();
       }}
@@ -146,19 +154,30 @@ export const LotManagerModal: React.FC<Props> = ({
         <form onSubmit={(e) => void handleFormSubmit(e)} className="rt-form-grid">
           <label className="rt-field">
             <span>Release Code *</span>
-            <input ref={firstInputRef} className="rt-input" value={lotCode} onChange={(e) => setLotCode(e.target.value)} maxLength={48} />
+            <input ref={firstInputRef} className="rt-input" placeholder="e.g. REL-2611-118A" value={lotCode} onChange={(e) => setLotCode(e.target.value)} maxLength={48} />
           </label>
           <label className="rt-field">
-            <span>Package ID *</span>
-            <input className="rt-input" value={partNumber} onChange={(e) => setPartNumber(e.target.value)} maxLength={48} />
+            <span>Package Name / ID *</span>
+            <input className="rt-input" placeholder="e.g. @core/rate-limiter" value={partNumber} onChange={(e) => setPartNumber(e.target.value)} maxLength={48} />
           </label>
           <label className="rt-field">
-            <span>Service / SDK Name *</span>
-            <input className="rt-input" value={partName} onChange={(e) => setPartName(e.target.value)} maxLength={120} />
+            <span>Package Display Name *</span>
+            <input className="rt-input" placeholder="e.g. Redis Rate Limiter" value={partName} onChange={(e) => setPartName(e.target.value)} maxLength={120} />
           </label>
           <label className="rt-field">
-            <span>Version Tag</span>
-            <input className="rt-input" placeholder="e.g. v4.2.1" value={firmwareVersion} onChange={(e) => setFirmwareVersion(e.target.value)} maxLength={48} />
+            <span>Version</span>
+            <input className="rt-input" placeholder="e.g. 2.1.0" value={firmwareVersion} onChange={(e) => setFirmwareVersion(e.target.value)} maxLength={48} />
+          </label>
+          <label className="rt-field" style={{ gridColumn: '1 / -1' }}>
+            <span>Package URL / PURL (Optional)</span>
+            <input
+              className="rt-input"
+              placeholder="e.g. pkg:npm/%40core/rate-limiter@2.1.0 (leave blank for non-PURL legacy component)"
+              aria-label="Package URL (PURL)"
+              value={purl}
+              onChange={(e) => setPurl(e.target.value)}
+              maxLength={512}
+            />
           </label>
           <label className="rt-field">
             <span>Initial Release Gate</span>
@@ -169,14 +188,15 @@ export const LotManagerModal: React.FC<Props> = ({
             </select>
           </label>
           <div className="rt-field">
-            <span>Active Nodes / Rollback Cost (USD)</span>
+            <span>Est. Deployments / Node Cost (USD) *</span>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
                 className="rt-input"
                 type="number"
                 min={1}
                 step={1}
-                aria-label="Unit Count"
+                placeholder="e.g. 100"
+                aria-label="Estimated deployed instances"
                 value={unitCount}
                 onChange={(e) => setUnitCount(e.target.value)}
               />
@@ -185,7 +205,8 @@ export const LotManagerModal: React.FC<Props> = ({
                 type="number"
                 min={0.01}
                 step="any"
-                aria-label="Unit Cost USD"
+                placeholder="e.g. 50"
+                aria-label="Estimated cost per node in USD"
                 value={unitCostUsd}
                 onChange={(e) => setUnitCostUsd(e.target.value)}
               />
@@ -251,17 +272,17 @@ export const LotManagerModal: React.FC<Props> = ({
           </div>
 
           <label className="rt-field" style={{ gridColumn: '1 / -1' }}>
-            <span>Security / CI Finding Note (Optional)</span>
-            <input className="rt-input" placeholder="e.g. SCA scan flagged CVE vulnerability on token parser" value={qaNote} onChange={(e) => setQaNote(e.target.value)} maxLength={200} />
+            <span>Release / Triage Note (Optional)</span>
+            <input className="rt-input" placeholder="e.g. Advisory review or release context" value={qaNote} onChange={(e) => setQaNote(e.target.value)} maxLength={200} />
           </label>
 
           <label className="rt-field" style={{ gridColumn: '1 / -1' }}>
-            <span>Link Existing Jira Issue (Optional, e.g. KAN-1)</span>
+            <span>Link Existing Jira Issue (Optional, e.g. PROJ-1)</span>
             <input className="rt-input" placeholder="Leave blank to create a Jira issue automatically" value={issueKey} onChange={(e) => setIssueKey(e.target.value)} maxLength={24} />
           </label>
 
           {!issueKey.trim() && (
-            <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#42526e' }}>
+            <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--rt-ink-subtle)' }}>
               <input type="checkbox" checked={autoCreateCapa} onChange={(e) => setAutoCreateCapa(e.target.checked)} />
               <span>Automatically create and link a tracking Jira issue in this project</span>
             </label>

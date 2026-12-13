@@ -1,14 +1,14 @@
 const ACTION_LABELS: Record<string, string> = {
-  IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Hold release & start 8D postmortem',
+  IMMEDIATE_QUARANTINE_AND_8D_CAPA: 'Hold release & start remediation plan',
   ENGINEERING_HOLD_AND_SUPPLIER_AUDIT: 'Place hold & audit upstream dependency',
   MONITOR_WITH_CONFLUENCE_TRACE: 'Monitor & log in Confluence',
 };
 
 const DISPOSITION_LABELS: Record<string, string> = {
-  RETURN_TO_VENDOR_SCAR: 'Switch to verified mirror',
+  RETURN_TO_VENDOR_SCAR: 'Switch to fallback mirror',
   HOLD_PENDING_MRB: 'Freeze deployments (review)',
-  REWORK: 'Pin verified version',
-  SCRAP: 'Revoke package tag',
+  REWORK: 'Pin alternative version',
+  SCRAP: 'Revoke package release',
 };
 
 const STANDARD_LABELS: Record<string, string> = {
@@ -37,10 +37,10 @@ const AUDIT_LABELS: Record<string, string> = {
   STATUS_QUARANTINED: 'Release Hold Applied',
   STATUS_AT_RISK: 'Flagged At Risk',
   STATUS_CLEARED: 'Release Cleared',
-  DOSSIER_PUBLISHED: '8D Postmortem Published',
+  DOSSIER_PUBLISHED: 'Incident Dossier Published',
   SME_ASSIGNED: 'Incident Owner Assigned',
   JIRA_LINKED: 'Jira Ticket Linked',
-  CAPA_PLAN_SPAWNED: '8D Follow-Ups Created',
+  CAPA_PLAN_SPAWNED: 'Remediation Tasks Created',
   QUARANTINE_HOLD_INITIATED: 'Hold Initiated',
   IQC_WATCH_ALERT: 'Correlated Package Flagged',
   SBOM_INGESTED: 'CI/CD SBOM Ingested',
@@ -48,6 +48,8 @@ const AUDIT_LABELS: Record<string, string> = {
   WORKFLOW_GATE_BLOCKED: 'Workflow Gate Blocked',
   CASCADE_HOLD: 'Cascade Hold Applied',
   TWG_OBJECT_SYNC: 'Teamwork Graph Synced',
+  FINDING_TRIAGE_UPDATED: 'Vulnerability Triage Updated',
+  VULNERABILITY_POLICY_UPDATED: 'Vulnerability Policy Updated',
 };
 
 function titleFallback(raw: string): string {

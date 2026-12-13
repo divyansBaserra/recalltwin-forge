@@ -53,25 +53,92 @@ function buildNodeIndex(input: BlastRadiusInput): NodeIndex {
   return { suppliers, lots, assemblies, artifacts, outgoing, incoming };
 }
 
-function collectDirectedEdges(id: string, hop: number, idx: NodeIndex): LotEdge[] {
+type TraversalMode = 'BOTH' | 'UP' | 'DOWN_DEPS';
+
+interface DirectedStep {
+  edge: LotEdge;
+  nextMode: TraversalMode;
+}
+
+function collectDirectedSteps(
+  id: string,
+  hop: number,
+  idx: NodeIndex,
+  walkMode: TraversalMode,
+): DirectedStep[] {
   const out = idx.outgoing.get(id) ?? [];
   const inc = idx.incoming.get(id) ?? [];
 
   if (idx.suppliers.has(id)) {
-    return hop === 0 ? out : [];
+    return hop === 0 ? out.map((edge) => ({ edge, nextMode: 'UP' })) : [];
   }
   if (idx.lots.has(id)) {
-    return [...out, ...inc.filter((e) => e.relation === 'SUPPLIES')];
+    if (walkMode === 'DOWN_DEPS') {
+      return [
+        ...inc
+          .filter((e) => e.relation === 'INSTALLED_IN')
+          .map((edge) => ({ edge, nextMode: 'DOWN_DEPS' as const })),
+        ...inc
+          .filter((e) => e.relation === 'SUPPLIES')
+          .map((edge) => ({ edge, nextMode: 'UP' as const })),
+      ];
+    }
+    const baseSteps: DirectedStep[] = [
+      ...out.map((edge) => ({ edge, nextMode: 'UP' as const })),
+      ...inc
+        .filter((e) => e.relation === 'SUPPLIES')
+        .map((edge) => ({ edge, nextMode: 'UP' as const })),
+    ];
+    if (hop === 0 || walkMode === 'BOTH') {
+      baseSteps.push(
+        ...inc
+          .filter((e) => e.relation === 'INSTALLED_IN')
+          .map((edge) => ({ edge, nextMode: 'DOWN_DEPS' as const })),
+      );
+    }
+    return baseSteps;
   }
   if (idx.assemblies.has(id)) {
-    return hop === 0 ? [...out, ...inc.filter((e) => e.relation === 'INSTALLED_IN')] : out;
+    if (walkMode === 'DOWN_DEPS') {
+      return [];
+    }
+    if (hop === 0 || walkMode === 'BOTH') {
+      return [
+        ...out.map((edge) => ({ edge, nextMode: 'UP' as const })),
+        ...inc
+          .filter((e) => e.relation === 'INSTALLED_IN')
+          .map((edge) => ({ edge, nextMode: 'DOWN_DEPS' as const })),
+      ];
+    }
+    return out.map((edge) => ({ edge, nextMode: 'UP' as const }));
   }
   if (idx.artifacts.has(id)) {
-    return hop === 0
-      ? [...out, ...inc.filter((e) => e.relation === 'TRACKED_IN_JIRA' || e.relation === 'GOVERNED_BY_SOP')]
-      : [];
+    if (hop > 0) {
+      return [];
+    }
+    return [
+      ...out.map((edge) => ({ edge, nextMode: 'UP' as const })),
+      ...inc
+        .filter((e) => e.relation === 'TRACKED_IN_JIRA' || e.relation === 'GOVERNED_BY_SOP')
+        .map((edge) => ({
+          edge,
+          nextMode: edge.relation === 'TRACKED_IN_JIRA' ? ('BOTH' as const) : ('UP' as const),
+        })),
+    ];
   }
   return [];
+}
+
+/**
+ * Returns directed neighbor edges allowed from a node at the given hop and traversal mode.
+ */
+export function collectDirectedEdges(
+  id: string,
+  hop: number,
+  idx: NodeIndex,
+  walkMode: TraversalMode = hop === 0 ? 'BOTH' : 'UP',
+): LotEdge[] {
+  return collectDirectedSteps(id, hop, idx, walkMode).map((step) => step.edge);
 }
 
 function toNodeView(id: string, hop: number, idx: NodeIndex): GraphNodeView | null {
@@ -179,46 +246,80 @@ export function computeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
   }
 
   const visited = new Set<string>([rootId]);
-  const queue: Array<{ id: string; hop: number }> = [{ id: rootId, hop: 0 }];
+  const emittedNodes = new Set<string>();
+  const expandedStates = new Set<string>([`${rootId}:BOTH`]);
+  const queue: Array<{ id: string; hop: number; walkMode: TraversalMode }> = [
+    { id: rootId, hop: 0, walkMode: 'BOTH' },
+  ];
   const graphNodes: GraphNodeView[] = [];
   const graphEdges: LotEdge[] = [];
   const seenEdgeKeys = new Set<string>();
-  let truncated = input.edges.length > MAX_EDGES;
-
-  for (let head = 0; head < queue.length && head < MAX_VISITED_NODES; head += 1) {
-    const current = queue[head];
-    const view = toNodeView(current.id, current.hop, idx);
-    if (view) {
-      graphNodes.push(view);
+  const truncationReasons: string[] = [];
+  const recordTruncation = (reason: string): void => {
+    if (!truncationReasons.includes(reason)) {
+      truncationReasons.push(reason);
     }
+  };
+  if (input.edges.length > MAX_EDGES) {
+    recordTruncation(`edge input limit (${MAX_EDGES})`);
+  }
+
+  const maxQueueIterations = MAX_VISITED_NODES * 3;
+  for (let head = 0; head < queue.length; head += 1) {
+    if (head >= maxQueueIterations) {
+      recordTruncation(`traversal expansion cap (${MAX_VISITED_NODES} nodes)`);
+      break;
+    }
+    const current = queue[head];
+    if (!emittedNodes.has(current.id)) {
+      const view = toNodeView(current.id, current.hop, idx);
+      if (view) {
+        graphNodes.push(view);
+        emittedNodes.add(current.id);
+      }
+    }
+    const neighbors = collectDirectedSteps(current.id, current.hop, idx, current.walkMode);
     if (current.hop >= maxHops) {
+      for (const step of neighbors) {
+        const nextId = step.edge.sourceId === current.id ? step.edge.targetId : step.edge.sourceId;
+        if (toNodeView(nextId, current.hop + 1, idx) && !visited.has(nextId)) {
+          recordTruncation(`max traversal depth (${maxHops} hops)`);
+          break;
+        }
+      }
       continue;
     }
-    const neighbors = collectDirectedEdges(current.id, current.hop, idx);
-    for (const edge of neighbors) {
+    for (const step of neighbors) {
+      const { edge, nextMode } = step;
       const nextId = edge.sourceId === current.id ? edge.targetId : edge.sourceId;
       if (!toNodeView(nextId, current.hop + 1, idx)) {
         continue;
       }
       if (!visited.has(nextId)) {
         if (visited.size >= MAX_VISITED_NODES) {
-          truncated = true;
+          recordTruncation(`max node limit (${MAX_VISITED_NODES})`);
           break;
         }
         visited.add(nextId);
-        queue.push({ id: nextId, hop: current.hop + 1 });
       }
       const edgeKey = `${edge.sourceId}->${edge.targetId}:${edge.relation}`;
       if (!seenEdgeKeys.has(edgeKey)) {
         if (graphEdges.length >= MAX_EDGES) {
-          truncated = true;
+          recordTruncation(`max edge limit (${MAX_EDGES})`);
           break;
         }
         seenEdgeKeys.add(edgeKey);
         graphEdges.push(edge);
       }
+      const stateKey = `${nextId}:${nextMode}`;
+      if (!expandedStates.has(stateKey)) {
+        expandedStates.add(stateKey);
+        queue.push({ id: nextId, hop: current.hop + 1, walkMode: nextMode });
+      }
     }
   }
+  const truncated = truncationReasons.length > 0;
+  const truncationReason = truncated ? truncationReasons.join('; ') : undefined;
 
   const affectedLots = Array.from(visited)
     .map((id) => idx.lots.get(id))
@@ -252,6 +353,7 @@ export function computeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
     graphNodes,
     graphEdges,
     truncated,
+    ...(truncationReason ? { truncationReason } : {}),
   };
 }
 
@@ -436,7 +538,10 @@ function containsCodeToken(haystackUpper: string, rawCode: string): boolean {
   return false;
 }
 
-export function matchLotMentionInText(text: string, lots: ComponentLot[]): ComponentLot | null {
+export function matchLotMentionInText<T extends Pick<ComponentLot, 'lotCode' | 'partNumber'>>(
+  text: string,
+  lots: T[],
+): T | null {
   const upper = text.trim().toUpperCase();
   if (!upper) return null;
   for (const lot of lots.slice(0, MAX_VISITED_NODES)) {

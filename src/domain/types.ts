@@ -105,6 +105,7 @@ export interface BlastRadiusResult {
   graphNodes: GraphNodeView[];
   graphEdges: LotEdge[];
   truncated: boolean;
+  truncationReason?: string;
 }
 
 export interface SimulationOptions {
@@ -187,4 +188,254 @@ export interface PrecisionRecallTelemetry {
   readinessPct: number;
   readinessItems: AuditReadinessItem[];
   siblingCorrelations: SiblingCorrelation[];
+}
+
+export type PackageIdentityKind = 'PURL' | 'LEGACY_COMPONENT';
+
+export type RegistryTrustLevel =
+  | 'UNKNOWN'
+  | 'CLAIMED_PRIVATE'
+  | 'CLAIMED_PUBLIC'
+  | 'VERIFIED_PUBLIC';
+
+export type SupportedPurlEcosystem =
+  | 'npm'
+  | 'pypi'
+  | 'maven'
+  | 'golang'
+  | 'nuget'
+  | 'cargo'
+  | 'oci';
+
+export interface PackageIdentityRecord {
+  lotId: string;
+  projectKey: string;
+  identityKind: PackageIdentityKind;
+  artifactKeySha256: string;
+  canonicalArtifactIdentity: string;
+  canonicalPurl: string | null;
+  rawPurl: string | null;
+  ecosystem: string;
+  namespace: string | null;
+  packageName: string;
+  versionString: string | null;
+  registryOrigin: string;
+  registryTrust: RegistryTrustLevel;
+  digestAlg: string | null;
+  digestHex: string | null;
+  qualifiersJson: string | null;
+  registryAlias: string | null;
+}
+
+export interface NormalizedPackageIdentityInput {
+  identityKind: PackageIdentityKind;
+  artifactKeySha256: string;
+  canonicalArtifactIdentity: string;
+  canonicalPurl: string | null;
+  rawPurl: string | null;
+  ecosystem: string;
+  namespace: string | null;
+  packageName: string;
+  versionString: string | null;
+  registryOrigin: string;
+  registryTrust: RegistryTrustLevel;
+  digestAlg: string | null;
+  digestHex: string | null;
+  qualifiersJson: string | null;
+  registryAlias: string | null;
+}
+
+export type LotIdentityResolution =
+  | 'CREATED'
+  | 'REUSED_EXISTING'
+  | 'CONCURRENT_WINNER'
+  | 'RECONCILED_PARTIAL';
+
+export interface LotWithIdentityResult {
+  lot: ComponentLot;
+  identity: PackageIdentityRecord;
+  resolution: LotIdentityResolution;
+}
+
+export type SbomLifecycleState = 'RECEIVED' | 'PROCESSING' | 'COMPLETED' | 'PARTIAL' | 'FAILED';
+
+export interface SbomDocumentRecord {
+  id: string;
+  projectKey: string;
+  bomFormat: 'CycloneDX';
+  specVersion: '1.4' | '1.5' | '1.6';
+  serialNumber: string | null;
+  bomVersion: number;
+  payloadSha256: string;
+  lifecycleState: SbomLifecycleState;
+  componentCount: number;
+  edgeCount: number;
+  errorSummary: string | null;
+  ingestedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SbomComponentMembershipRecord {
+  membershipKey: string;
+  projectKey: string;
+  sbomId: string;
+  lotId: string;
+  bomRef: string | null;
+  componentRole: 'ROOT' | 'COMPONENT';
+  componentType: string;
+  rawPurl: string | null;
+}
+
+export interface EdgeEvidenceRecord {
+  evidenceKey: string;
+  projectKey: string;
+  edgeKey: string;
+  sbomId: string;
+  sourceId: string;
+  targetId: string;
+  relation: GraphRelation;
+  observedAt: string;
+}
+
+export type VulnerabilitySeverity =
+  | 'CRITICAL'
+  | 'HIGH'
+  | 'MEDIUM'
+  | 'LOW'
+  | 'INFO'
+  | 'NONE'
+  | 'UNKNOWN';
+
+export type ApplicabilityStatus = 'AFFECTED' | 'NOT_AFFECTED' | 'FIXED' | 'UNKNOWN';
+
+export type MatchConfidence =
+  | 'EXACT_PURL_VERSION'
+  | 'BOM_REF_AFFECTS'
+  | 'RANGE_EVALUATED'
+  | 'UNVERIFIED_CLAIM'
+  | 'INSUFFICIENT_DATA';
+
+export type FindingEvidenceSource =
+  | 'CYCLONEDX_VULNERABILITIES'
+  | 'CYCLONEDX_VEX'
+  | 'WEBHOOK_ALERT'
+  | 'MANUAL_TRIAGE';
+
+export type FixProvenance =
+  | 'VERIFIED_ADVISORY_FIELD'
+  | 'UNVERIFIED_RECOMMENDATION'
+  | 'NONE';
+
+export type CycloneDxAnalysisState =
+  | 'resolved'
+  | 'resolved_with_pedigree'
+  | 'exploitable'
+  | 'in_triage'
+  | 'false_positive'
+  | 'not_affected';
+
+export interface AdvisoryRating {
+  severity: VulnerabilitySeverity;
+  score: number | null;
+  method: string | null;
+  vector: string | null;
+  sourceName: string | null;
+}
+
+export interface AdvisoryReference {
+  id: string | null;
+  url: string | null;
+  sourceName: string | null;
+}
+
+export interface CycloneDxAffectVersion {
+  version: string | null;
+  range: string | null;
+  status: 'affected' | 'unaffected' | 'unknown' | null;
+}
+
+export interface AdvisoryRecord {
+  id: string;
+  projectKey: string;
+  advisoryKeySha256: string;
+  sourceName: string;
+  primaryId: string;
+  sourceUrl: string | null;
+  aliasesJson: string | null;
+  primarySeverity: VulnerabilitySeverity;
+  cvssVersion: string | null;
+  cvssScore: number | null;
+  cvssVector: string | null;
+  ratingsJson: string | null;
+  cwesJson: string | null;
+  summary: string | null;
+  description: string | null;
+  referencesJson: string | null;
+  recommendationText: string | null;
+  publishedAt: string | null;
+  updatedAt: string | null;
+  ingestedUpdatedAt: string;
+}
+
+export interface PackageFindingRecord {
+  id: string;
+  projectKey: string;
+  lotId: string;
+  advisoryId: string;
+  applicabilityStatus: ApplicabilityStatus;
+  matchConfidence: MatchConfidence;
+  evidenceSource: FindingEvidenceSource;
+  analysisState: CycloneDxAnalysisState | null;
+  analysisJustification: string | null;
+  analysisDetail: string | null;
+  affectedRangeRaw: string | null;
+  fixedVersion: string | null;
+  fixProvenance: FixProvenance;
+  recommendedUpgrade: string | null;
+  sourceSbomId: string | null;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FindingObservationRecord {
+  observationKey: string;
+  projectKey: string;
+  findingId: string;
+  sbomId: string;
+  lotId: string;
+  advisoryId: string;
+  applicabilityStatus: ApplicabilityStatus;
+  matchConfidence: MatchConfidence;
+  analysisState: CycloneDxAnalysisState | null;
+  affectedRangeRaw: string | null;
+  fixedVersion: string | null;
+  fixProvenance: FixProvenance;
+  observedAt: string;
+}
+
+export interface VulnerabilityGatePolicy {
+  mode: 'ADVISORY_WARNING' | 'ENFORCE_POLICY';
+  blockOnAffectedSeverities: VulnerabilitySeverity[];
+  blockOnUnknownApplicability: boolean;
+}
+
+export type ReleaseGateDisplayStatus = 'CLEARED' | 'BLOCKED' | 'INDETERMINATE' | 'UNAVAILABLE';
+
+export interface IssueReleaseGateEvaluation {
+  status: ReleaseGateDisplayStatus;
+  reason: string | null;
+  warnings: string[];
+  vulnerabilityCounts: {
+    affected: number;
+    unknown: number;
+    fixed: number;
+    notAffected: number;
+  };
+  findingsTruncated: boolean;
+  policyMode: 'ADVISORY_WARNING' | 'ENFORCE_POLICY';
+  policyCorrupt: boolean;
+  policyError?: string;
 }

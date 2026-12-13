@@ -368,10 +368,23 @@ body {
 .rt-btn:focus-visible,
 .rt-select:focus-visible,
 .rt-input:focus-visible,
-.rt-search-input:focus-visible {
+.rt-search-input:focus-visible,
+.rt-nav-item:focus-visible,
+.rt-release-item:focus-visible,
+.rt-pill-btn:focus-visible,
+.rt-icon-btn:focus-visible,
+.rt-sort-btn:focus-visible,
+.rt-link-btn:focus-visible,
+.rt-chip-btn:focus-visible,
+.rt-gate-chip-warn:focus-visible {
   outline: 2px solid var(--rt-brand);
   outline-offset: 1px;
   border-color: var(--rt-brand);
+}
+
+.rt-canvas-wrap [role='button']:focus-visible {
+  outline: 2px solid var(--rt-brand);
+  outline-offset: 2px;
 }
 
 .rt-btn:disabled {
@@ -671,6 +684,18 @@ body {
   background: var(--rt-danger-bg);
   color: var(--rt-danger-ink);
   border-color: rgba(220, 38, 38, 0.22);
+}
+
+.rt-banner-warning {
+  background: var(--rt-warning-bg);
+  color: var(--rt-warning-ink);
+  border-color: rgba(202, 138, 4, 0.3);
+}
+
+.rt-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .rt-table {

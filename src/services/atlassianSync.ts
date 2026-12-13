@@ -63,24 +63,26 @@ export async function createCapaJiraIssue(
 
 export async function fetchJiraIssueSummary(
   issueKey: string,
-): Promise<{ key: string; summary: string; status: string; url: string } | null> {
+): Promise<{ key: string; summary: string; status: string; url: string; projectKey?: string } | null> {
   const safeKey = assertJiraIssueKey(issueKey);
   const res = await api
     .asUser()
-    .requestJira(route`/rest/api/3/issue/${safeKey}?fields=summary,status`);
+    .requestJira(route`/rest/api/3/issue/${safeKey}?fields=summary,status,project`);
   if (!res.ok) {
     return null;
   }
   const data = (await res.json()) as {
     key?: string;
-    fields?: { summary?: string; status?: { name?: string } };
+    fields?: { summary?: string; status?: { name?: string }; project?: { key?: unknown } };
   };
   const key = data.key ?? safeKey;
+  const rawProj = data.fields?.project?.key;
   return {
     key,
     summary: data.fields?.summary ?? `Linked issue ${key}`,
     status: data.fields?.status?.name ?? 'IN_PROGRESS',
     url: `/browse/${key}`,
+    projectKey: typeof rawProj === 'string' && rawProj.trim() ? rawProj.trim().toUpperCase() : undefined,
   };
 }
 
@@ -322,22 +324,30 @@ export async function publishConfluenceDossier(
   }
 }
 
-export type JiraPermissionName = 'EDIT_ISSUES' | 'ADMINISTER_PROJECTS' | 'CREATE_ISSUES';
+export type JiraPermissionName = 'EDIT_ISSUES' | 'ADMINISTER_PROJECTS' | 'CREATE_ISSUES' | 'ASSIGN_ISSUES';
 
 /**
  * Verifies the calling user holds required Jira permissions via asUser().
+ * Rejects unscoped checks without a target project or issue key.
  */
 export async function checkUserJiraPermission(
   permission: JiraPermissionName,
   projectKey?: string,
+  issueKey?: string,
 ): Promise<boolean> {
   try {
-    const cleanProject = projectKey?.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 20);
-    const res = cleanProject
+    const cleanIssue = issueKey ? assertJiraIssueKey(issueKey.trim().toUpperCase()) : '';
+    const cleanProject = projectKey?.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 20) ?? '';
+    if (!cleanProject && !cleanIssue) {
+      return false;
+    }
+    const res = cleanIssue
       ? await api
           .asUser()
-          .requestJira(route`/rest/api/3/mypermissions?permissions=${permission}&projectKey=${cleanProject}`)
-      : await api.asUser().requestJira(route`/rest/api/3/mypermissions?permissions=${permission}`);
+          .requestJira(route`/rest/api/3/mypermissions?permissions=${permission}&issueKey=${cleanIssue}`)
+      : await api
+          .asUser()
+          .requestJira(route`/rest/api/3/mypermissions?permissions=${permission}&projectKey=${cleanProject}`);
     if (!res.ok) {
       return false;
     }
