@@ -1,6 +1,7 @@
 import Resolver, { Request } from '@forge/resolver';
 import { computeBlastRadius, matchLotMentionInText, simulateMitigation } from '../domain/blastRadius';
 import { computePrecisionRecallTelemetry } from '../domain/reliabilityEngine';
+import { ApplicabilityStatus, FixProvenance } from '../domain/types';
 import {
   assertJiraIssueKey,
   assertLotStatus,
@@ -11,20 +12,33 @@ import {
 } from '../domain/validation';
 import {
   listAuditEventsPage,
+  listProjectAdvisories,
+  listProjectEdgeEvidence,
+  listProjectFindingObservations,
+  listProjectPackageFindings,
+  listProjectPackageIdentities,
+  listProjectSbomComponents,
+  listProjectSbomDocuments,
   loadGraphDataset,
   recordAuditEvent,
   resolveNodeIdByQuery,
   updateLotStatus,
+  updateManualFindingTriage,
 } from '../storage/repository';
 import {
   assignJiraIssue,
-  checkUserJiraPermission,
   fetchJiraIssueSummary,
   inspectJiraWorkflowReadiness,
   postClearanceComment,
   publishConfluenceDossier,
   scanProjectJiraIssues,
 } from '../services/atlassianSync';
+import {
+  JiraPermissionKey,
+  requireJiraProjectPermission,
+  resolveVerifiedUiProjectKey,
+  verifyJiraIssueTarget,
+} from '../services/jiraAuth';
 import { seedRecallScenario } from '../services/demoSeeder';
 import {
   createCustomLotAndLineage,
@@ -34,13 +48,28 @@ import {
   spawnEightDActionPlan,
 } from '../services/lotService';
 import { fetchTeamworkContext, syncLotsToTeamworkGraph } from '../services/twgService';
-import { getSbomWebhookConfig } from './webhookIngest';
+import {
+  ingestCycloneDxSbom,
+  MAX_SBOM_RAW_BODY_BYTES,
+  PartialSbomIngestionError,
+} from '../services/sbomIngestService';
+import {
+  readVulnerabilityGatePolicySafe,
+  setVulnerabilityGatePolicy,
+} from '../services/vulnPolicyService';
+import { getSbomWebhookConfig, peekSbomWebhookConfig } from './webhookIngest';
+import { evaluateIssueReleaseGatePreview } from './jiraGovernance';
 import {
   checkLotClearanceAction,
   recommendUnloadedSmeAction,
   simulateQuarantineAction,
   traceLotBlastRadiusAction,
 } from './rovoActions';
+import {
+  assertDiagnosticConfirmToken,
+  assertStrictAdminContextProjectKey,
+  runWave75ReadOnlyDiagnostics,
+} from '../services/wave75Diagnostics';
 
 const resolver = new Resolver();
 
@@ -70,11 +99,14 @@ function requireUiActor(accountId: string, actionName: string): string {
   return accountId;
 }
 
-async function requireJiraEditAccess(projectKey: string | undefined, actionName: string): Promise<void> {
-  const canEdit = await checkUserJiraPermission('EDIT_ISSUES', projectKey);
-  if (!canEdit) {
-    throw new ValidationError(`Jira EDIT_ISSUES permission is required for ${actionName}`);
+function optionalStringField(value: unknown, fieldName: string): string | undefined {
+  if (value === undefined) {
+    return undefined;
   }
+  if (typeof value !== 'string') {
+    throw new ValidationError(`${fieldName} must be a string`);
+  }
+  return value;
 }
 
 function resolveInDataset(
@@ -91,14 +123,32 @@ function resolveInDataset(
   return artMatch ? artMatch.id : null;
 }
 
+function resolveLotIdFromDataset(
+  requestedId: unknown,
+  dataset: { lots: Array<{ id: string; lotCode: string }> },
+): string | null {
+  if (typeof requestedId === 'string' && requestedId.trim().length > 0) {
+    const trimmed = assertSafeId(requestedId.trim(), 'lotId');
+    const match = dataset.lots.find(
+      (l) => l.id === trimmed || l.lotCode.toLowerCase() === trimmed.toLowerCase(),
+    );
+    return match ? match.id : null;
+  }
+  return dataset.lots[0]?.id ?? null;
+}
+
 resolver.define('getDashboardState', async (req: Request<Record<string, unknown>>) => {
   const { accountId, cloudId, projectKey, issueKey } = extractContextIds(req);
-  requireUiActor(accountId, 'getDashboardState');
-  const payload = (req.payload ?? {}) as { selectedRootId?: string; maxHops?: number };
-  const initialDataset = await loadGraphDataset('lot-402', projectKey);
+  const actorId = requireUiActor(accountId, 'getDashboardState');
+  const payload = (req.payload ?? {}) as { projectKey?: unknown; selectedRootId?: string; maxHops?: number };
+  const clientProject = optionalStringField(payload.projectKey, 'projectKey');
+  const verifiedProject = resolveVerifiedUiProjectKey(projectKey, clientProject, 'getDashboardState');
+  await requireJiraProjectPermission(verifiedProject, ['BROWSE_PROJECTS'], 'getDashboardState');
+  const selectedRoot = optionalStringField(payload.selectedRootId, 'selectedRootId');
+  const initialDataset = await loadGraphDataset('default-root', verifiedProject);
 
   const issueResolvedId = issueKey
-    ? resolveInDataset(issueKey, initialDataset) ?? (await resolveNodeIdByQuery(issueKey, projectKey))
+    ? resolveInDataset(issueKey, initialDataset) ?? (await resolveNodeIdByQuery(issueKey, verifiedProject))
     : null;
   const linkedLotEdge = issueResolvedId
     ? initialDataset.edges.find(
@@ -111,10 +161,28 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
 
   let suggestedLotId: string | undefined;
   let suggestedLotCode: string | undefined;
+  let verifiedIssueSummary: string | undefined;
   if (issueKey && !issueResolvedId && initialDataset.lots.length > 0) {
     try {
       const summaryRow = await fetchJiraIssueSummary(issueKey);
-      const matchedLot = summaryRow ? matchLotMentionInText(summaryRow.summary, initialDataset.lots) : null;
+      const validSummaryProject =
+        typeof summaryRow?.projectKey === 'string' &&
+        summaryRow.projectKey !== 'GLOBAL' &&
+        /^[A-Z][A-Z0-9_]{0,19}$/.test(summaryRow.projectKey) &&
+        summaryRow.projectKey === verifiedProject;
+      if (summaryRow && !validSummaryProject) {
+        console.warn('[RecallTwin] Ignored Jira summary from mismatched or unverified project context', {
+          issueKey,
+          verifiedProject,
+        });
+      }
+      if (summaryRow && validSummaryProject && typeof summaryRow.summary === 'string') {
+        verifiedIssueSummary = summaryRow.summary;
+      }
+      const matchedLot =
+        summaryRow && validSummaryProject
+          ? matchLotMentionInText(summaryRow.summary, initialDataset.lots)
+          : null;
       if (matchedLot) {
         suggestedLotId = matchedLot.id;
         suggestedLotCode = matchedLot.lotCode;
@@ -124,10 +192,10 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
     }
   }
   let rootId: string | null = null;
-  if (payload.selectedRootId) {
+  if (selectedRoot) {
     rootId =
-      resolveInDataset(payload.selectedRootId, initialDataset) ??
-      (await resolveNodeIdByQuery(payload.selectedRootId, projectKey));
+      resolveInDataset(selectedRoot, initialDataset) ??
+      (await resolveNodeIdByQuery(selectedRoot, verifiedProject));
   } else if (linkedLotEdge?.sourceId) {
     rootId = linkedLotEdge.sourceId;
   } else if (issueResolvedId) {
@@ -152,24 +220,69 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
     }
   }
   const linkedLotId = linkedLotEdge?.sourceId ?? blast?.affectedLots[0]?.id;
-  const [auditPage, twg, workflowMeta] = await Promise.all([
-    listAuditEventsPage(25, 0, projectKey),
-    fetchTeamworkContext(accountId, cloudId, projectKey),
-    inspectJiraWorkflowReadiness(projectKey),
-  ]);
+  const [auditPage, twg, workflowMeta, packageIdentities, sbomDocuments, advisories, safePolicyRead] =
+    await Promise.all([
+      listAuditEventsPage(25, 0, verifiedProject),
+      fetchTeamworkContext(actorId, cloudId, verifiedProject, { includeProjectSyncStatus: true }),
+      inspectJiraWorkflowReadiness(verifiedProject),
+      listProjectPackageIdentities(verifiedProject, 500),
+      listProjectSbomDocuments(verifiedProject, 25),
+      listProjectAdvisories(verifiedProject, 200),
+      readVulnerabilityGatePolicySafe(verifiedProject),
+    ]);
+  const [sbomComponents, edgeEvidence] =
+    sbomDocuments.length > 0
+      ? await Promise.all([
+          listProjectSbomComponents(verifiedProject, 500),
+          listProjectEdgeEvidence(verifiedProject, 500),
+        ])
+      : [[], []];
+  const [packageFindings, findingObservations] =
+    advisories.length > 0
+      ? await Promise.all([
+          listProjectPackageFindings(verifiedProject, 200),
+          listProjectFindingObservations(verifiedProject, 300),
+        ])
+      : [[], []];
 
   const gateVerifiedByTrigger = auditPage.events.some(
     (e) => e.action_type === 'WORKFLOW_GATE_PASSED' || e.action_type === 'WORKFLOW_GATE_BLOCKED',
   );
 
+  const releaseGateEvaluation =
+    issueKey && verifiedProject !== 'GLOBAL' && initialDataset.lots.length > 0
+      ? await evaluateIssueReleaseGatePreview({
+          projectKey: verifiedProject,
+          issueKey,
+          dataset: initialDataset,
+          summary: verifiedIssueSummary,
+          safePolicyRead,
+        })
+      : undefined;
+
   return {
-    projectKey,
+    projectKey: verifiedProject,
     issueKey,
     issueLinked: Boolean(issueResolvedId),
     linkedLotId,
     suggestedLotId,
     suggestedLotCode,
     dataset: initialDataset,
+    packageIdentities,
+    sbomDocuments,
+    sbomComponents,
+    edgeEvidence,
+    advisories,
+    packageFindings,
+    findingObservations,
+    vulnerabilityPolicy: safePolicyRead.policy,
+    ...(safePolicyRead.policyCorrupt
+      ? {
+          vulnerabilityPolicyCorrupt: true,
+          vulnerabilityPolicyError: safePolicyRead.policyError,
+        }
+      : {}),
+    ...(releaseGateEvaluation ? { releaseGateEvaluation } : {}),
     blast,
     auditEvents: auditPage.events,
     auditTotalCount: auditPage.totalCount,
@@ -191,19 +304,28 @@ resolver.define('runSimulation', async (req: Request<Record<string, unknown>>) =
     rootId?: string;
     targetLotId?: string;
     scenario?: 'QUARANTINE_NOW' | 'DELAYED_RECALL' | 'REROUTE_BACKUP';
+    projectKey?: string;
   };
-  const rootId = assertSafeId(payload.rootId ?? 'lot-402', 'rootId');
-  const targetLotId = assertSafeId(payload.targetLotId ?? rootId, 'targetLotId');
+  const verifiedProject = resolveVerifiedUiProjectKey(
+    projectKey,
+    optionalStringField(payload.projectKey, 'projectKey'),
+    'runSimulation',
+  );
+  await requireJiraProjectPermission(verifiedProject, ['BROWSE_PROJECTS'], 'runSimulation');
   const scenario = payload.scenario ?? 'REROUTE_BACKUP';
-  const dataset = await loadGraphDataset(rootId, projectKey);
-  const baseline = computeBlastRadius(dataset);
+  const dataset = await loadGraphDataset('default-root', verifiedProject);
+  const targetLotId = resolveLotIdFromDataset(payload.targetLotId ?? payload.rootId, dataset);
+  if (!targetLotId) {
+    throw new ValidationError('Package release not found in current project');
+  }
+  const baseline = computeBlastRadius({ ...dataset, rootId: targetLotId });
   return simulateMitigation(baseline, dataset.lots, dataset.suppliers, { scenario, targetLotId });
 });
 
 resolver.define('updateLotStatusAction', async (req: Request<Record<string, unknown>>) => {
   const { accountId, projectKey, issueKey } = extractContextIds(req);
   const actorId = requireUiActor(accountId, 'updateLotStatusAction');
-  await requireJiraEditAccess(projectKey, 'updateLotStatusAction');
+  const verifiedProject = resolveVerifiedUiProjectKey(projectKey, undefined, 'updateLotStatusAction');
   const payload = (req.payload ?? {}) as {
     lotId?: string;
     status?: string;
@@ -213,38 +335,59 @@ resolver.define('updateLotStatusAction', async (req: Request<Record<string, unkn
   const lotId = assertSafeId(payload.lotId, 'lotId');
   const status = assertLotStatus(payload.status);
   const reason = assertNonEmptyText(payload.reason ?? 'Updated via RecallTwin Command Center', 'reason', 400);
-  const updated = await updateLotStatus(lotId, status, actorId, reason, projectKey);
+  const clientIssueRaw = optionalStringField(payload.issueKey, 'issueKey');
+  const clientIssue = clientIssueRaw && clientIssueRaw.trim().length > 0
+    ? assertJiraIssueKey(clientIssueRaw.trim().toUpperCase())
+    : undefined;
+  const ctxIssue = issueKey && issueKey.trim().length > 0
+    ? assertJiraIssueKey(issueKey.trim().toUpperCase())
+    : undefined;
+  if (ctxIssue && clientIssue && ctxIssue !== clientIssue) {
+    throw new ValidationError(`issueKey ${clientIssue} does not match active Jira issue ${ctxIssue}`);
+  }
+  const targetKey = clientIssue ?? ctxIssue;
+  await requireJiraProjectPermission(verifiedProject, ['EDIT_ISSUES'], 'updateLotStatusAction', targetKey);
+  if (targetKey) {
+    await verifyJiraIssueTarget(targetKey, verifiedProject);
+  }
+  const updated = await updateLotStatus(lotId, status, actorId, reason, verifiedProject);
   if (!updated) {
     throw new Error(`Package release not found: ${lotId}`);
   }
-  const targetKey = payload.issueKey
-    ? assertJiraIssueKey(payload.issueKey.trim().toUpperCase())
-    : issueKey;
+  let commented: boolean | undefined;
   if (targetKey) {
-    await postClearanceComment(
+    commented = await postClearanceComment(
       targetKey,
       `[RecallTwin] Release ${updated.lotCode} gate status changed to ${updated.status}. Reason: ${reason}`,
     );
   }
-  const sync = await syncLotsToTeamworkGraph([updated]);
-  return { lot: updated, sync };
+  const sync = await syncLotsToTeamworkGraph([updated], undefined, verifiedProject);
+  return { lot: updated, sync, ...(commented !== undefined ? { commented } : {}) };
 });
 
 resolver.define('publishDossierAction', async (req: Request<Record<string, unknown>>) => {
   const { accountId, projectKey } = extractContextIds(req);
   const actorId = requireUiActor(accountId, 'publishDossierAction');
-  const payload = (req.payload ?? {}) as { lotId?: string; spaceKey?: string };
-  const lotId = assertSafeId(payload.lotId ?? 'lot-402', 'lotId');
-  const spaceKey =
-    typeof payload.spaceKey === 'string' && payload.spaceKey.trim()
-      ? payload.spaceKey.trim().replace(/[^A-Za-z0-9_~-]/g, '').slice(0, 32)
-      : undefined;
-  const dataset = await loadGraphDataset(lotId, projectKey);
-  const lot = dataset.lots.find((l) => l.id === lotId);
-  if (!lot) {
-    throw new Error(`Package release not found: ${lotId}`);
+  const verifiedProject = resolveVerifiedUiProjectKey(projectKey, undefined, 'publishDossierAction');
+  await requireJiraProjectPermission(verifiedProject, ['EDIT_ISSUES'], 'publishDossierAction');
+  const payload = (req.payload ?? {}) as { lotId?: unknown; spaceKey?: unknown };
+  const requestedLotId = optionalStringField(payload.lotId, 'lotId');
+  const rawSpace = optionalStringField(payload.spaceKey, 'spaceKey');
+  let spaceKey: string | undefined;
+  if (rawSpace !== undefined && rawSpace.trim().length > 0) {
+    const cleaned = rawSpace.trim().replace(/[^A-Za-z0-9_~-]/g, '').slice(0, 32);
+    if (!cleaned) {
+      throw new ValidationError('Invalid Confluence spaceKey');
+    }
+    spaceKey = cleaned;
   }
-  const blast = computeBlastRadius(dataset);
+  const dataset = await loadGraphDataset('default-root', verifiedProject);
+  const lotId = resolveLotIdFromDataset(requestedLotId, dataset);
+  const lot = lotId ? dataset.lots.find((l) => l.id === lotId) : undefined;
+  if (!lot || !lotId) {
+    throw new Error('Package release not found in current project');
+  }
+  const blast = computeBlastRadius({ ...dataset, rootId: lotId });
   const telemetry = computePrecisionRecallTelemetry(lot, dataset, blast);
   const result = await publishConfluenceDossier(lot, blast, spaceKey, telemetry);
   if (result.published && result.page) {
@@ -255,7 +398,7 @@ resolver.define('publishDossierAction', async (req: Request<Record<string, unkno
       pageTitle: result.page.title,
       pageUrl: result.page.url,
       linkedJiraKeys: blast.affectedArtifacts.filter((a) => a.kind === 'JIRA_ISSUE').map((a) => a.externalKey),
-      projectKey,
+      projectKey: verifiedProject,
     });
   }
   return result;
@@ -264,30 +407,49 @@ resolver.define('publishDossierAction', async (req: Request<Record<string, unkno
 resolver.define('seedDemoWorkspace', async (req: Request<Record<string, unknown>>) => {
   const { accountId, projectKey, issueKey } = extractContextIds(req);
   const actorId = requireUiActor(accountId, 'seedDemoWorkspace');
-  const payload = (req.payload ?? {}) as { projectKey?: string };
-  const targetProject = payload.projectKey ?? projectKey;
-  await requireJiraEditAccess(targetProject, 'seedDemoWorkspace');
+  const payload = (req.payload ?? {}) as {
+    projectKey?: string;
+    confirmReset?: boolean;
+    confirmProjectKey?: string;
+  };
+  const verifiedProject = resolveVerifiedUiProjectKey(projectKey, payload.projectKey, 'seedDemoWorkspace');
+  await requireJiraProjectPermission(verifiedProject, ['EDIT_ISSUES'], 'seedDemoWorkspace');
   return seedRecallScenario({
     actorAccountId: actorId,
-    projectKey: targetProject,
+    projectKey: verifiedProject,
     issueKey,
+    confirmReset: payload.confirmReset === true,
+    confirmProjectKey: typeof payload.confirmProjectKey === 'string' ? payload.confirmProjectKey : undefined,
   });
 });
 
 resolver.define('syncTwgConnector', async (req: Request<Record<string, unknown>>) => {
   const { accountId, projectKey } = extractContextIds(req);
   requireUiActor(accountId, 'syncTwgConnector');
-  const dataset = await loadGraphDataset('lot-402', projectKey);
-  return syncLotsToTeamworkGraph(dataset.lots, dataset);
+  const verifiedProject = resolveVerifiedUiProjectKey(projectKey, undefined, 'syncTwgConnector');
+  await requireJiraProjectPermission(verifiedProject, ['EDIT_ISSUES'], 'syncTwgConnector');
+  const dataset = await loadGraphDataset('default-root', verifiedProject);
+  return syncLotsToTeamworkGraph(dataset.lots, dataset, verifiedProject);
 });
 
 resolver.define('createLotAction', async (req: Request<Record<string, unknown>>) => {
   const { accountId, projectKey } = extractContextIds(req);
   const actorId = requireUiActor(accountId, 'createLotAction');
   const payload = (req.payload ?? {}) as Omit<CreateLotInput, 'actorAccountId'>;
+  const verifiedProject = resolveVerifiedUiProjectKey(projectKey, payload.projectKey, 'createLotAction');
+  const requiredPerms: JiraPermissionKey[] = payload.autoCreateCapa
+    ? ['EDIT_ISSUES', 'CREATE_ISSUES']
+    : ['EDIT_ISSUES'];
+  const optionalIssue =
+    typeof payload.issueKey === 'string' && payload.issueKey.trim().length > 0
+      ? assertJiraIssueKey(payload.issueKey.trim().toUpperCase())
+      : undefined;
+  const optionalPurl = optionalStringField(payload.purl, 'purl');
+  await requireJiraProjectPermission(verifiedProject, requiredPerms, 'createLotAction', optionalIssue);
   return createCustomLotAndLineage({
     ...payload,
-    projectKey: payload.projectKey ?? projectKey,
+    purl: optionalPurl,
+    projectKey: verifiedProject,
     actorAccountId: actorId,
   });
 });
@@ -295,27 +457,34 @@ resolver.define('createLotAction', async (req: Request<Record<string, unknown>>)
 resolver.define('linkIssueToLotAction', async (req: Request<Record<string, unknown>>) => {
   const { accountId, projectKey, issueKey: ctxIssueKey } = extractContextIds(req);
   const actorId = requireUiActor(accountId, 'linkIssueToLotAction');
-  const payload = (req.payload ?? {}) as { lotId?: string; issueKey?: string };
+  const verifiedProject = resolveVerifiedUiProjectKey(projectKey, undefined, 'linkIssueToLotAction');
+  const payload = (req.payload ?? {}) as { lotId?: unknown; issueKey?: unknown };
+  const payloadLotId = optionalStringField(payload.lotId, 'lotId');
+  const payloadIssue = optionalStringField(payload.issueKey, 'issueKey');
+  const targetIssueKey = assertJiraIssueKey((payloadIssue ?? ctxIssueKey ?? '').trim().toUpperCase());
+  await requireJiraProjectPermission(verifiedProject, ['EDIT_ISSUES'], 'linkIssueToLotAction', targetIssueKey);
   return linkJiraIssueToLot({
     actorAccountId: actorId,
-    lotId: payload.lotId ?? '',
-    issueKey: payload.issueKey ?? ctxIssueKey ?? '',
-    projectKey,
+    lotId: payloadLotId ?? '',
+    issueKey: targetIssueKey,
+    projectKey: verifiedProject,
   });
 });
 
 resolver.define('assignSmeToIssueAction', async (req: Request<Record<string, unknown>>) => {
   const { accountId, projectKey, issueKey: ctxIssueKey } = extractContextIds(req);
   const actorId = requireUiActor(accountId, 'assignSmeToIssueAction');
+  const verifiedProject = resolveVerifiedUiProjectKey(projectKey, undefined, 'assignSmeToIssueAction');
   const payload = (req.payload ?? {}) as {
-    lotId?: string;
-    issueKey?: string;
-    assigneeAccountId?: string;
-    assigneeName?: string;
-    rationale?: string;
+    lotId?: unknown;
+    issueKey?: unknown;
+    assigneeAccountId?: unknown;
+    assigneeName?: unknown;
+    rationale?: unknown;
   };
-  const safeLotId = assertSafeId(payload.lotId ?? 'lot-402', 'lotId');
-  const safeIssueKey = assertJiraIssueKey((payload.issueKey ?? ctxIssueKey ?? '').trim().toUpperCase());
+  const payloadIssue = optionalStringField(payload.issueKey, 'issueKey');
+  const payloadLotId = optionalStringField(payload.lotId, 'lotId');
+  const safeIssueKey = assertJiraIssueKey((payloadIssue ?? ctxIssueKey ?? '').trim().toUpperCase());
   const safeAssigneeId = assertNonEmptyText(payload.assigneeAccountId, 'assigneeAccountId', 128);
   const safeAssigneeName = assertNonEmptyText(payload.assigneeName ?? safeAssigneeId, 'assigneeName', 120);
   const safeRationale = assertNonEmptyText(
@@ -323,50 +492,85 @@ resolver.define('assignSmeToIssueAction', async (req: Request<Record<string, unk
     'rationale',
     240,
   );
+  await requireJiraProjectPermission(
+    verifiedProject,
+    ['EDIT_ISSUES', 'ASSIGN_ISSUES'],
+    'assignSmeToIssueAction',
+    safeIssueKey,
+  );
+  await verifyJiraIssueTarget(safeIssueKey, verifiedProject);
+
+  const dataset = await loadGraphDataset('default-root', verifiedProject);
+  let safeLotId: string;
+  if (payloadLotId !== undefined && payloadLotId.trim().length > 0) {
+    const resolved = resolveLotIdFromDataset(payloadLotId, dataset);
+    if (!resolved) {
+      throw new ValidationError(`Package release not found: ${payloadLotId}`);
+    }
+    safeLotId = resolved;
+  } else {
+    const issueArt = dataset.artifacts.find(
+      (a) => a.kind === 'JIRA_ISSUE' && a.externalKey.toUpperCase() === safeIssueKey,
+    );
+    const linkedEdge = issueArt
+      ? dataset.edges.find((e) => e.targetId === issueArt.id && e.relation === 'TRACKED_IN_JIRA')
+      : undefined;
+    if (!linkedEdge) {
+      throw new ValidationError(`lotId is required when assigning owner for unlinked Jira issue ${safeIssueKey}`);
+    }
+    safeLotId = linkedEdge.sourceId;
+  }
 
   const ok = await assignJiraIssue(safeIssueKey, safeAssigneeId);
   if (!ok) {
     throw new ValidationError(`Unable to assign ${safeIssueKey}; check Jira Assign Issues permission.`);
   }
-  await postClearanceComment(
+  const commented = await postClearanceComment(
     safeIssueKey,
     `[RecallTwin] Incident Lead assigned to ${safeAssigneeName} (${safeRationale}).`,
   );
-  await recordAuditEvent(
-    safeLotId,
-    actorId,
-    'SME_ASSIGNED',
-    `Assigned ${safeAssigneeName} to ${safeIssueKey} (${safeRationale})`,
-    projectKey,
-  );
-  return { assigned: true, issueKey: safeIssueKey, assigneeName: safeAssigneeName };
+  try {
+    await recordAuditEvent(
+      safeLotId,
+      actorId,
+      'SME_ASSIGNED',
+      `Assigned ${safeAssigneeName} to ${safeIssueKey} (${safeRationale})`,
+      verifiedProject,
+    );
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : 'unexpected persistence error';
+    throw new Error(
+      `Jira issue ${safeIssueKey} was assigned to ${safeAssigneeName}, but SQL audit logging failed: ${reason}`,
+    );
+  }
+  return { assigned: true, commented, issueKey: safeIssueKey, assigneeName: safeAssigneeName };
 });
 
 resolver.define('scanProjectIssuesAction', async (req: Request<Record<string, unknown>>) => {
   const { accountId, projectKey } = extractContextIds(req);
   requireUiActor(accountId, 'scanProjectIssuesAction');
-  const payload = (req.payload ?? {}) as { projectKey?: string };
-  const targetProject = payload.projectKey ?? projectKey ?? '';
-  if (!targetProject) {
-    throw new ValidationError('projectKey is required to scan Jira issues');
-  }
-  const dataset = await loadGraphDataset('lot-402', targetProject);
-  const issues = await scanProjectJiraIssues(targetProject, dataset.lots);
-  return { projectKey: targetProject, issues };
+  const payload = (req.payload ?? {}) as { projectKey?: unknown };
+  const verifiedProject = resolveVerifiedUiProjectKey(
+    projectKey,
+    optionalStringField(payload.projectKey, 'projectKey'),
+    'scanProjectIssuesAction',
+  );
+  await requireJiraProjectPermission(verifiedProject, ['BROWSE_PROJECTS'], 'scanProjectIssuesAction');
+  const dataset = await loadGraphDataset('default-root', verifiedProject);
+  const issues = await scanProjectJiraIssues(verifiedProject, dataset.lots);
+  return { projectKey: verifiedProject, issues };
 });
 
 resolver.define('spawnEightDPlanAction', async (req: Request<Record<string, unknown>>) => {
   const { accountId, projectKey } = extractContextIds(req);
   const actorId = requireUiActor(accountId, 'spawnEightDPlanAction');
   const payload = (req.payload ?? {}) as { lotId?: string; projectKey?: string; assigneeAccountId?: string };
-  const targetProject = payload.projectKey ?? projectKey ?? '';
-  if (!targetProject) {
-    throw new ValidationError('projectKey is required to spawn 8D Jira tasks');
-  }
+  const verifiedProject = resolveVerifiedUiProjectKey(projectKey, payload.projectKey, 'spawnEightDPlanAction');
+  await requireJiraProjectPermission(verifiedProject, ['EDIT_ISSUES', 'CREATE_ISSUES'], 'spawnEightDPlanAction');
   return spawnEightDActionPlan({
     actorAccountId: actorId,
-    projectKey: targetProject,
-    lotId: payload.lotId ?? 'lot-402',
+    projectKey: verifiedProject,
+    lotId: payload.lotId,
     assigneeAccountId: payload.assigneeAccountId,
   });
 });
@@ -391,7 +595,7 @@ resolver.define('runMcpToolPreview', async (req: Request<Record<string, unknown>
     case 'check-lot-clearance':
       return checkLotClearanceAction(actionCtx);
     case 'recommend-unloaded-sme':
-      return recommendUnloadedSmeAction(actionCtx);
+      return recommendUnloadedSmeAction(actionCtx, { principal: { accountId: actorId } });
     default:
       throw new ValidationError('Unsupported MCP tool key');
   }
@@ -400,7 +604,8 @@ resolver.define('runMcpToolPreview', async (req: Request<Record<string, unknown>
 resolver.define('cascadeHoldLotsAction', async (req: Request<Record<string, unknown>>) => {
   const { accountId, projectKey } = extractContextIds(req);
   const actorId = requireUiActor(accountId, 'cascadeHoldLotsAction');
-  await requireJiraEditAccess(projectKey, 'cascadeHoldLotsAction');
+  const verifiedProject = resolveVerifiedUiProjectKey(projectKey, undefined, 'cascadeHoldLotsAction');
+  await requireJiraProjectPermission(verifiedProject, ['EDIT_ISSUES'], 'cascadeHoldLotsAction');
   const payload = (req.payload ?? {}) as { lotIds?: unknown; reason?: string };
   const rawList = Array.isArray(payload.lotIds) ? payload.lotIds : [];
   if (rawList.length === 0) {
@@ -411,18 +616,42 @@ resolver.define('cascadeHoldLotsAction', async (req: Request<Record<string, unkn
     'reason',
     400,
   );
+  if (rawList.length > 50) {
+    throw new ValidationError('Bulk hold supports at most 10 package releases per request.');
+  }
   const boundedIds = Array.from(
-    new Set(rawList.slice(0, 10).map((item) => assertSafeId(typeof item === 'string' ? item : '', 'lotId'))),
+    new Set(rawList.map((item) => assertSafeId(typeof item === 'string' ? item : '', 'lotId'))),
   );
+  if (boundedIds.length > 10) {
+    throw new ValidationError('Bulk hold supports at most 10 unique package releases per request.');
+  }
+  const precheckDataset = await loadGraphDataset('default-root', verifiedProject);
+  const existingLotIds = new Set(precheckDataset.lots.map((l) => l.id));
+  const missingIds = boundedIds.filter((id) => !existingLotIds.has(id));
+  if (missingIds.length > 0) {
+    throw new ValidationError(
+      `No matching package releases found in ${verifiedProject} for cascade hold: ${missingIds.join(', ')}`,
+    );
+  }
 
   const updatedLots = [];
   for (const id of boundedIds) {
-    const updated = await updateLotStatus(id, 'QUARANTINED', actorId, safeReason, projectKey);
-    if (updated) {
-      updatedLots.push(updated);
+    try {
+      const updated = await updateLotStatus(id, 'QUARANTINED', actorId, safeReason, verifiedProject);
+      if (updated) {
+        updatedLots.push(updated);
+      }
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'unexpected persistence error';
+      throw new Error(
+        `Partial cascade hold failure at ${id} (already quarantined: ${updatedLots.map((l) => l.lotCode).join(', ') || 'none'}): ${reason}`,
+      );
     }
   }
-  const sync = updatedLots.length > 0 ? await syncLotsToTeamworkGraph(updatedLots) : null;
+  if (updatedLots.length === 0) {
+    throw new ValidationError('No matching package releases found in current project for cascade hold');
+  }
+  const sync = updatedLots.length > 0 ? await syncLotsToTeamworkGraph(updatedLots, undefined, verifiedProject) : null;
   return {
     quarantinedCount: updatedLots.length,
     lotCodes: updatedLots.map((l) => l.lotCode),
@@ -433,22 +662,201 @@ resolver.define('cascadeHoldLotsAction', async (req: Request<Record<string, unkn
 resolver.define('listAuditEventsAction', async (req: Request<Record<string, unknown>>) => {
   const { accountId, projectKey } = extractContextIds(req);
   requireUiActor(accountId, 'listAuditEventsAction');
-  const payload = (req.payload ?? {}) as { limit?: number; offset?: number };
+  const payload = (req.payload ?? {}) as { limit?: number; offset?: number; projectKey?: string };
+  const verifiedProject = resolveVerifiedUiProjectKey(
+    projectKey,
+    optionalStringField(payload.projectKey, 'projectKey'),
+    'listAuditEventsAction',
+  );
+  await requireJiraProjectPermission(verifiedProject, ['BROWSE_PROJECTS'], 'listAuditEventsAction');
   const limit = clampPositiveInt(payload.limit, 25, 50);
   const offset = typeof payload.offset === 'number' && Number.isFinite(payload.offset)
     ? Math.max(0, Math.min(Math.floor(payload.offset), 5000))
     : 0;
-  return listAuditEventsPage(limit, offset, projectKey);
+  return listAuditEventsPage(limit, offset, verifiedProject);
 });
 
 resolver.define('getSbomWebhookAction', async (req: Request<Record<string, unknown>>) => {
   const { accountId, projectKey } = extractContextIds(req);
   requireUiActor(accountId, 'getSbomWebhookAction');
+  const verifiedProject = resolveVerifiedUiProjectKey(projectKey, undefined, 'getSbomWebhookAction');
   const payload = (req.payload ?? {}) as { reveal?: boolean; rotate?: boolean };
   if (payload.reveal || payload.rotate) {
-    await requireJiraEditAccess(projectKey, 'getSbomWebhookAction');
+    await requireJiraProjectPermission(verifiedProject, ['EDIT_ISSUES'], 'getSbomWebhookAction');
+    return getSbomWebhookConfig(true, Boolean(payload.rotate), verifiedProject);
   }
-  return getSbomWebhookConfig(Boolean(payload.reveal || payload.rotate), Boolean(payload.rotate));
+  return peekSbomWebhookConfig(verifiedProject);
+});
+
+resolver.define('ingestCycloneDxAction', async (req: Request<Record<string, unknown>>) => {
+  const { accountId, projectKey } = extractContextIds(req);
+  requireUiActor(accountId, 'ingestCycloneDxAction');
+  const payload = (req.payload ?? {}) as { projectKey?: unknown; rawBody?: unknown };
+  if (typeof payload.rawBody !== 'string' || payload.rawBody.length === 0) {
+    throw new ValidationError('rawBody must be a non-empty CycloneDX JSON string');
+  }
+  if (Buffer.byteLength(payload.rawBody, 'utf8') > MAX_SBOM_RAW_BODY_BYTES) {
+    throw new ValidationError(
+      `CycloneDX payload exceeds raw UTF-8 limit of ${MAX_SBOM_RAW_BODY_BYTES} bytes`,
+    );
+  }
+  const verifiedProject = resolveVerifiedUiProjectKey(
+    projectKey,
+    optionalStringField(payload.projectKey, 'projectKey'),
+    'ingestCycloneDxAction',
+  );
+  await requireJiraProjectPermission(verifiedProject, ['EDIT_ISSUES'], 'ingestCycloneDxAction');
+  try {
+    return await ingestCycloneDxSbom({
+      projectKey: verifiedProject,
+      actorId: accountId,
+      rawBody: payload.rawBody,
+    });
+  } catch (err) {
+    if (err instanceof ValidationError) {
+      throw err;
+    }
+    if (err instanceof PartialSbomIngestionError) {
+      throw new Error(
+        `CycloneDX SBOM ingestion ${err.lifecycleState} (${err.sbomId}): ${err.committedComponents} component(s) and ${err.committedEdges} edge(s) persisted before interruption. Inspect SBOM documents for details.`,
+      );
+    }
+    throw new Error('CycloneDX SBOM ingestion failed due to a storage error. Inspect SBOM documents before retrying.');
+  }
+});
+
+resolver.define('setVulnerabilityPolicyAction', async (req: Request<Record<string, unknown>>) => {
+  const { accountId, projectKey } = extractContextIds(req);
+  requireUiActor(accountId, 'setVulnerabilityPolicyAction');
+  const payload = (req.payload ?? {}) as { projectKey?: unknown; policy?: unknown };
+  const verifiedProject = resolveVerifiedUiProjectKey(
+    projectKey,
+    optionalStringField(payload.projectKey, 'projectKey'),
+    'setVulnerabilityPolicyAction',
+  );
+  await requireJiraProjectPermission(verifiedProject, ['EDIT_ISSUES'], 'setVulnerabilityPolicyAction');
+  const policy = await setVulnerabilityGatePolicy(verifiedProject, payload.policy);
+  await recordAuditEvent(
+    verifiedProject,
+    accountId,
+    'VULNERABILITY_POLICY_UPDATED',
+    `Updated vulnerability release gate policy: ${policy.mode} (severities: ${policy.blockOnAffectedSeverities.join(', ') || 'NONE'}, blockUnknown=${policy.blockOnUnknownApplicability})`,
+    verifiedProject,
+  );
+  return { policy };
+});
+
+const VALID_APPLICABILITY_STATUSES = new Set<ApplicabilityStatus>([
+  'AFFECTED',
+  'NOT_AFFECTED',
+  'FIXED',
+  'UNKNOWN',
+]);
+const VALID_FIX_PROVENANCE = new Set<FixProvenance>([
+  'VERIFIED_ADVISORY_FIELD',
+  'UNVERIFIED_RECOMMENDATION',
+  'NONE',
+]);
+
+resolver.define('triageFindingAction', async (req: Request<Record<string, unknown>>) => {
+  const { accountId, projectKey } = extractContextIds(req);
+  requireUiActor(accountId, 'triageFindingAction');
+  const payload = (req.payload ?? {}) as {
+    projectKey?: unknown;
+    findingId?: unknown;
+    applicabilityStatus?: unknown;
+    fixedVersion?: unknown;
+    fixProvenance?: unknown;
+    recommendedUpgrade?: unknown;
+    analysisDetail?: unknown;
+  };
+  const verifiedProject = resolveVerifiedUiProjectKey(
+    projectKey,
+    optionalStringField(payload.projectKey, 'projectKey'),
+    'triageFindingAction',
+  );
+  await requireJiraProjectPermission(verifiedProject, ['EDIT_ISSUES'], 'triageFindingAction');
+  const findingId = assertSafeId(assertNonEmptyText(payload.findingId, 'findingId', 64), 'findingId');
+  const rawStatus = assertNonEmptyText(payload.applicabilityStatus, 'applicabilityStatus', 24).toUpperCase() as ApplicabilityStatus;
+  if (!VALID_APPLICABILITY_STATUSES.has(rawStatus)) {
+    throw new ValidationError('applicabilityStatus must be AFFECTED, NOT_AFFECTED, FIXED, or UNKNOWN');
+  }
+  let fixProvenance: FixProvenance | undefined;
+  if (payload.fixProvenance !== undefined && payload.fixProvenance !== null && payload.fixProvenance !== '') {
+    const rawProv = assertNonEmptyText(payload.fixProvenance, 'fixProvenance', 32).toUpperCase() as FixProvenance;
+    if (!VALID_FIX_PROVENANCE.has(rawProv)) {
+      throw new ValidationError('Invalid fixProvenance value');
+    }
+    fixProvenance = rawProv;
+  }
+  const fixedVersion =
+    payload.fixedVersion === null
+      ? null
+      : payload.fixedVersion !== undefined
+        ? assertNonEmptyText(payload.fixedVersion, 'fixedVersion', 128)
+        : undefined;
+  const recommendedUpgrade =
+    payload.recommendedUpgrade === null
+      ? null
+      : typeof payload.recommendedUpgrade === 'string'
+        ? payload.recommendedUpgrade.trim().slice(0, 512) || null
+        : undefined;
+  const analysisDetail =
+    payload.analysisDetail === null
+      ? null
+      : typeof payload.analysisDetail === 'string'
+        ? payload.analysisDetail.trim().slice(0, 1000) || null
+        : undefined;
+
+  const finding = await updateManualFindingTriage(
+    {
+      findingId,
+      applicabilityStatus: rawStatus,
+      fixedVersion,
+      fixProvenance,
+      recommendedUpgrade,
+      analysisDetail,
+      actorId: accountId,
+    },
+    verifiedProject,
+  );
+  await recordAuditEvent(
+    finding.id,
+    accountId,
+    'FINDING_TRIAGE_UPDATED',
+    `Manual finding triage set to ${finding.applicabilityStatus} for advisory ${finding.advisoryId}`,
+    verifiedProject,
+  );
+  return { finding };
+});
+
+resolver.define('runWave75ReadOnlyDiagnostics', async (req: Request<Record<string, unknown>>) => {
+  const { accountId, projectKey } = extractContextIds(req);
+  requireUiActor(accountId, 'runWave75ReadOnlyDiagnostics');
+  const strictProject = assertStrictAdminContextProjectKey(projectKey);
+  const payload = (req.payload ?? {}) as { projectKey?: unknown; confirm?: unknown };
+  const verifiedProject = resolveVerifiedUiProjectKey(
+    strictProject,
+    optionalStringField(payload.projectKey, 'projectKey'),
+    'runWave75ReadOnlyDiagnostics',
+  );
+  assertDiagnosticConfirmToken(payload.confirm);
+  await requireJiraProjectPermission(verifiedProject, ['ADMINISTER_PROJECTS'], 'runWave75ReadOnlyDiagnostics');
+
+  const report = await runWave75ReadOnlyDiagnostics();
+  console.info('[RecallTwin] Wave 7.5 read-only diagnostic completed', {
+    runId: report.runId,
+    createOk: report.kvsDiagnostics.createFailIfExists.passed,
+    dupRejected: report.kvsDiagnostics.duplicateRejected.passed,
+    ownerRenewOk: report.kvsDiagnostics.ownerRenew.passed,
+    staleRenewRejected: report.kvsDiagnostics.staleRenewRejected.passed,
+    staleDeleteRejected: report.kvsDiagnostics.staleDeleteRejected.passed,
+    ownerDeleteOk: report.kvsDiagnostics.ownerDelete.passed,
+    ttlStatus: report.kvsDiagnostics.ttlExpiryReacquire.status,
+    pendingMigrationsCount: report.sqlReadOnlyDiagnostics.pendingMigrations.length,
+    duplicateCheckpointsCount: report.sqlReadOnlyDiagnostics.duplicateCheckpoints.length,
+  });
+  return report;
 });
 
 export const uiResolverHandler = resolver.getDefinitions();

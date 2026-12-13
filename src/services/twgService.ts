@@ -1,4 +1,5 @@
 import api, { route } from '@forge/api';
+import { randomUUID } from 'node:crypto';
 import { kvs } from '@forge/kvs';
 import { graph } from '@forge/teamwork-graph';
 import {
@@ -11,12 +12,103 @@ import {
   Supplier,
 } from '../domain/types';
 import { rankUnloadedSme } from '../domain/blastRadius';
+import { ValidationError } from '../domain/validation';
 
 const CONNECTION_KVS_KEY = 'twg:activeConnectionId';
 const SYNC_STATUS_KVS_KEY = 'twg:lastSyncSummary';
+const CONNECTION_EPOCH_KVS_KEY = 'twg:connectionEpoch';
+const PROJECT_STATUS_KVS_PREFIX = 'twg:projectStatus:';
 const MAX_CONNECTOR_BATCH = 100;
 const MAX_TEAMS_SCAN = 6;
 const MAX_TEAM_MEMBERS = 12;
+
+export type TwgSyncHealth = 'DISCONNECTED' | 'DISABLED' | 'SYNCED' | 'PARTIAL' | 'FAILED';
+
+const VALID_TWG_SYNC_HEALTH: ReadonlySet<TwgSyncHealth> = new Set([
+  'DISCONNECTED',
+  'DISABLED',
+  'SYNCED',
+  'PARTIAL',
+  'FAILED',
+]);
+
+export interface ProjectTwgStatus {
+  connected: boolean;
+  syncHealth: TwgSyncHealth;
+  lastSyncSummary: string | null;
+  updatedAt: string;
+  connectionEpoch?: string | null;
+}
+
+export interface TwgScopedPrincipal {
+  type: 'USER';
+  atlassianAccountId: string;
+}
+
+export interface TwgSyncOptions {
+  scopedPrincipals?: readonly TwgScopedPrincipal[];
+}
+
+function parseStrictTwgProjectKey(projectKey: unknown): string | null {
+  if (typeof projectKey !== 'string') {
+    return null;
+  }
+  const trimmed = projectKey.trim().toUpperCase();
+  if (trimmed.length === 0 || trimmed === 'GLOBAL' || !/^[A-Z][A-Z0-9_]{0,19}$/.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+function requireStrictTwgProjectKey(projectKey: unknown): string {
+  const parsed = parseStrictTwgProjectKey(projectKey);
+  if (!parsed) {
+    throw new ValidationError('Authoritative non-GLOBAL Jira projectKey is required for Teamwork Graph SME lookup');
+  }
+  return parsed;
+}
+
+function projectTwgStatusKvsKey(projectKey: string): string {
+  return `${PROJECT_STATUS_KVS_PREFIX}${projectKey}`;
+}
+
+export async function readProjectTwgStatus(projectKey: unknown): Promise<ProjectTwgStatus> {
+  const safeProject = requireStrictTwgProjectKey(projectKey);
+  const raw = await kvs.get<unknown>(projectTwgStatusKvsKey(safeProject));
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { connected: false, syncHealth: 'DISCONNECTED', lastSyncSummary: null, updatedAt: '' };
+  }
+  const obj = raw as {
+    connected?: unknown;
+    syncHealth?: unknown;
+    lastSyncSummary?: unknown;
+    updatedAt?: unknown;
+    connectionEpoch?: unknown;
+  };
+  const storedConnected = obj.connected === true;
+  if (!storedConnected) {
+    return { connected: false, syncHealth: 'DISCONNECTED', lastSyncSummary: null, updatedAt: '' };
+  }
+  const activeEpoch = await kvs.get<unknown>(CONNECTION_EPOCH_KVS_KEY);
+  const storedEpoch = typeof obj.connectionEpoch === 'string' && obj.connectionEpoch.length > 0
+    ? obj.connectionEpoch
+    : null;
+  if (typeof activeEpoch !== 'string' || activeEpoch.length === 0 || !storedEpoch || storedEpoch !== activeEpoch) {
+    return { connected: false, syncHealth: 'DISCONNECTED', lastSyncSummary: null, updatedAt: '' };
+  }
+  const syncHealth = typeof obj.syncHealth === 'string' && VALID_TWG_SYNC_HEALTH.has(obj.syncHealth as TwgSyncHealth)
+    ? (obj.syncHealth as TwgSyncHealth)
+    : 'DISABLED';
+  const lastSyncSummary = typeof obj.lastSyncSummary === 'string' && obj.lastSyncSummary.trim().length > 0
+    ? obj.lastSyncSummary
+    : null;
+  const updatedAt = typeof obj.updatedAt === 'string' ? obj.updatedAt : '';
+  return { connected: true, syncHealth, lastSyncSummary, updatedAt };
+}
+
+async function writeProjectTwgStatus(projectKey: string, status: ProjectTwgStatus): Promise<void> {
+  await kvs.set(projectTwgStatusKvsKey(projectKey), status);
+}
 
 export interface TwgContextSnapshot {
   source: 'TEAMWORK_GRAPH' | 'JIRA_FALLBACK';
@@ -25,6 +117,7 @@ export interface TwgContextSnapshot {
   assignedWorkItemsCount: number;
   rankedSmes: RankedSme[];
   connectorConnected: boolean;
+  syncHealth?: TwgSyncHealth;
   lastSyncSummary: string | null;
   diagnosticNote?: string;
 }
@@ -130,15 +223,13 @@ async function queryTwg(
   }
 }
 
-async function fetchFallbackJiraCandidates(projectKey?: string): Promise<SmeCandidate[]> {
+async function fetchFallbackJiraCandidates(projectKey: string): Promise<SmeCandidate[]> {
+  const safeProject = requireStrictTwgProjectKey(projectKey);
   try {
-    const endpoint = projectKey
-      ? route`/rest/api/3/user/assignable/search?project=${projectKey}&maxResults=10`
-      : route`/rest/api/3/users/search?maxResults=10`;
     const [usersRes, issuesRes] = await Promise.all([
-      api.asUser().requestJira(endpoint),
+      api.asUser().requestJira(route`/rest/api/3/user/assignable/search?project=${safeProject}&maxResults=10`),
       api.asUser().requestJira(
-        route`/rest/api/3/search/jql?jql=${projectKey ? `project = "${projectKey.replace(/[^A-Za-z0-9_]/g, '')}" AND statusCategory != Done` : 'statusCategory != Done'}&maxResults=50&fields=assignee`,
+        route`/rest/api/3/search/jql?jql=${`project = "${safeProject}" AND statusCategory != Done`}&maxResults=50&fields=assignee`,
       ),
     ]);
     if (!usersRes.ok) {
@@ -173,7 +264,7 @@ async function fetchFallbackJiraCandidates(projectKey?: string): Promise<SmeCand
       return {
         accountId,
         displayName: u.displayName ?? accountId,
-        teamName: projectKey ? `${projectKey} Quality Ops` : 'Atlassian Site Team',
+        teamName: `${safeProject} Quality Ops`,
         activeJiraCount: loadByAccount.get(accountId) ?? 0,
         domainMatchScore: 34 - i * 2,
       };
@@ -190,12 +281,18 @@ export async function fetchTeamworkContext(
   accountId: string,
   _cloudId: string,
   projectKey?: string,
+  options?: { includeProjectSyncStatus?: boolean },
 ): Promise<TwgContextSnapshot> {
+  const safeProject = requireStrictTwgProjectKey(projectKey);
   const cleanAccount = accountId.trim();
-  const activeConnection = (await kvs.get<string>(CONNECTION_KVS_KEY)) ?? null;
-  const lastSyncSummary = (await kvs.get<string>(SYNC_STATUS_KVS_KEY)) ?? null;
+  const projectStatus = options?.includeProjectSyncStatus
+    ? await readProjectTwgStatus(safeProject)
+    : { connected: false, syncHealth: 'DISCONNECTED' as TwgSyncHealth, lastSyncSummary: null, updatedAt: '' };
+  const activeConnection = projectStatus.connected;
+  const syncHealth = projectStatus.syncHealth;
+  const lastSyncSummary = projectStatus.lastSyncSummary;
   if (!cleanAccount || cleanAccount === 'unknown-user') {
-    const fallback = await fetchFallbackJiraCandidates(projectKey);
+    const fallback = await fetchFallbackJiraCandidates(safeProject);
     return {
       source: 'JIRA_FALLBACK',
       userTeams: [],
@@ -203,6 +300,7 @@ export async function fetchTeamworkContext(
       assignedWorkItemsCount: 0,
       rankedSmes: rankUnloadedSme(fallback),
       connectorConnected: Boolean(activeConnection),
+      syncHealth,
       lastSyncSummary,
       diagnosticNote: 'Authenticated accountId missing; using Jira project fallback candidates.',
     };
@@ -212,7 +310,7 @@ export async function fetchTeamworkContext(
   const data = twgResult.data;
 
   if (!data) {
-    const fallback = await fetchFallbackJiraCandidates(projectKey);
+    const fallback = await fetchFallbackJiraCandidates(safeProject);
     return {
       source: 'JIRA_FALLBACK',
       userTeams: [],
@@ -220,6 +318,7 @@ export async function fetchTeamworkContext(
       assignedWorkItemsCount: 0,
       rankedSmes: rankUnloadedSme(fallback),
       connectorConnected: Boolean(activeConnection),
+      syncHealth,
       lastSyncSummary,
       diagnosticNote: twgResult.note,
     };
@@ -263,7 +362,7 @@ export async function fetchTeamworkContext(
     }),
   );
 
-  const finalCandidates = candidates.length > 0 ? candidates : await fetchFallbackJiraCandidates(projectKey);
+  const finalCandidates = candidates.length > 0 ? candidates : await fetchFallbackJiraCandidates(safeProject);
   return {
     source: 'TEAMWORK_GRAPH',
     userTeams,
@@ -271,6 +370,7 @@ export async function fetchTeamworkContext(
     assignedWorkItemsCount: data.atlassianUserAssignedJiraWorkItems?.edges?.length ?? 0,
     rankedSmes: rankUnloadedSme(finalCandidates),
     connectorConnected: Boolean(activeConnection),
+    syncHealth,
     lastSyncSummary,
     diagnosticNote:
       candidates.length === 0
@@ -352,29 +452,120 @@ export function buildTwgLotDocumentPayload(
   };
 }
 
+function validateScopedTwgPrincipals(principals: unknown): TwgScopedPrincipal[] {
+  if (!Array.isArray(principals) || principals.length === 0 || principals.length > 100) {
+    throw new ValidationError('Teamwork Graph object publication requires 1 to 100 explicit USER principals');
+  }
+  const verified: TwgScopedPrincipal[] = [];
+  for (const entry of principals) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new ValidationError('Invalid Teamwork Graph principal object');
+    }
+    const candidate = entry as { type?: unknown; atlassianAccountId?: unknown };
+    if (candidate.type === 'EVERYONE') {
+      throw new ValidationError('EVERYONE Teamwork Graph ACLs are forbidden without verified Jira permission replication');
+    }
+    if (candidate.type !== 'USER') {
+      throw new ValidationError('Only explicit USER principals are permitted for Teamwork Graph objects');
+    }
+    if (typeof candidate.atlassianAccountId !== 'string') {
+      throw new ValidationError('Teamwork Graph USER principal requires atlassianAccountId');
+    }
+    const trimmedAccount = candidate.atlassianAccountId.trim();
+    if (trimmedAccount.length === 0 || trimmedAccount.length > 128 || /\s/.test(trimmedAccount)) {
+      throw new ValidationError('Invalid Teamwork Graph USER principal atlassianAccountId');
+    }
+    verified.push({ type: 'USER', atlassianAccountId: trimmedAccount });
+  }
+  return verified;
+}
+
+async function resolveOrInitConnectionEpoch(): Promise<string> {
+  const existing = await kvs.get<unknown>(CONNECTION_EPOCH_KVS_KEY);
+  if (typeof existing === 'string' && existing.length > 0) {
+    return existing;
+  }
+  const created = randomUUID();
+  await kvs.set(CONNECTION_EPOCH_KVS_KEY, created);
+  return created;
+}
+
 export async function syncLotsToTeamworkGraph(
   lots: ComponentLot[],
   context?: TwgSyncContext,
+  projectKey?: string,
+  options?: TwgSyncOptions,
 ): Promise<{
   synced: boolean;
   accepted: number;
   rejected: number;
+  syncHealth: TwgSyncHealth;
   message: string;
 }> {
+  const safeProject = parseStrictTwgProjectKey(projectKey);
+  const now = new Date().toISOString();
+  const verifiedPrincipals = options?.scopedPrincipals !== undefined
+    ? validateScopedTwgPrincipals(options.scopedPrincipals)
+    : null;
   const connectionId = await kvs.get<string>(CONNECTION_KVS_KEY);
   if (!connectionId) {
+    if (safeProject) {
+      await writeProjectTwgStatus(safeProject, {
+        connected: false,
+        syncHealth: 'DISCONNECTED',
+        lastSyncSummary: null,
+        updatedAt: now,
+      });
+    }
     return {
       synced: false,
       accepted: 0,
       rejected: 0,
+      syncHealth: 'DISCONNECTED',
       message: 'Teamwork Graph connector not yet connected in Atlassian Administration -> Connected apps.',
     };
   }
 
-  const now = new Date().toISOString();
+  const connectionEpoch = await resolveOrInitConnectionEpoch();
   const batch = lots.slice(0, MAX_CONNECTOR_BATCH);
+
+  if (!verifiedPrincipals) {
+    const disabledMsg =
+      'Teamwork Graph object ingestion is disabled pending verified project ACL enforcement (no objects published).';
+    console.warn('[RecallTwin] Teamwork Graph object ingestion skipped (fail-closed): EVERYONE ACL disabled', {
+      projectKey: safeProject ?? 'UNSCOPED',
+      requestedLots: batch.length,
+    });
+    if (safeProject) {
+      await writeProjectTwgStatus(safeProject, {
+        connected: true,
+        syncHealth: 'DISABLED',
+        lastSyncSummary: `${now} | ${disabledMsg}`,
+        updatedAt: now,
+        connectionEpoch,
+      });
+    }
+    return {
+      synced: false,
+      accepted: 0,
+      rejected: 0,
+      syncHealth: 'DISABLED',
+      message: disabledMsg,
+    };
+  }
+
   if (batch.length === 0) {
-    return { synced: true, accepted: 0, rejected: 0, message: 'No component lots available to sync.' };
+    const emptyMsg = 'No component lots available to sync.';
+    if (safeProject) {
+      await writeProjectTwgStatus(safeProject, {
+        connected: true,
+        syncHealth: 'SYNCED',
+        lastSyncSummary: `${now} | ${emptyMsg}`,
+        updatedAt: now,
+        connectionEpoch,
+      });
+    }
+    return { synced: true, accepted: 0, rejected: 0, syncHealth: 'SYNCED', message: emptyMsg };
   }
 
   try {
@@ -391,7 +582,14 @@ export async function syncLotsToTeamworkGraph(
           url: doc.url,
           createdAt: now,
           lastUpdatedAt: now,
-          permissions: [{ accessControls: [{ principals: [{ type: 'EVERYONE' }] }] }],
+          permissions: [{
+            accessControls: [{
+              principals: verifiedPrincipals.map((p) => ({
+                type: 'USER' as const,
+                atlassianAccountId: p.atlassianAccountId,
+              })),
+            }],
+          }],
           'atlassian:document': {
             type: { category: 'DOCUMENT', mimeType: 'text/plain' },
             content: {
@@ -411,21 +609,44 @@ export async function syncLotsToTeamworkGraph(
       });
     }
     const accepted = result.results?.accepted?.length ?? 0;
-    const message =
-      result.success && rejected.length === 0
-        ? `Synced ${accepted} lot lineage records to Teamwork Graph.`
-        : `Partial Teamwork Graph sync: ${accepted} accepted, ${rejected.length} rejected.`;
-    await kvs.set(SYNC_STATUS_KVS_KEY, `${now} | ${message}`);
-    return { synced: result.success && rejected.length === 0, accepted, rejected: rejected.length, message };
+    const allAccepted = Boolean(result.success) && rejected.length === 0;
+    const syncHealth: TwgSyncHealth = allAccepted
+      ? 'SYNCED'
+      : accepted > 0
+        ? 'PARTIAL'
+        : 'FAILED';
+    const message = allAccepted
+      ? `Synced ${accepted} lot lineage records to Teamwork Graph.`
+      : accepted > 0
+        ? `Partial Teamwork Graph sync: ${accepted} accepted, ${rejected.length} rejected.`
+        : `Teamwork Graph sync failed: ${accepted} accepted, ${rejected.length} rejected.`;
+    if (safeProject) {
+      await writeProjectTwgStatus(safeProject, {
+        connected: true,
+        syncHealth,
+        lastSyncSummary: `${now} | ${message}`,
+        updatedAt: now,
+        connectionEpoch,
+      });
+    }
+    return { synced: allAccepted, accepted, rejected: rejected.length, syncHealth, message };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Teamwork Graph connector request failed';
-    const message = `Teamwork Graph sync skipped: ${msg}`;
-    try {
-      await kvs.set(SYNC_STATUS_KVS_KEY, `${now} | ${message}`);
-    } catch {
-      // Non-fatal diagnostic cache failure.
+    const message = `Teamwork Graph sync failed: ${msg}`;
+    if (safeProject) {
+      try {
+        await writeProjectTwgStatus(safeProject, {
+          connected: true,
+          syncHealth: 'FAILED',
+          lastSyncSummary: `${now} | ${message}`,
+          updatedAt: now,
+          connectionEpoch,
+        });
+      } catch {
+        // Non-fatal diagnostic cache failure.
+      }
     }
-    return { synced: false, accepted: 0, rejected: batch.length, message };
+    return { synced: false, accepted: 0, rejected: batch.length, syncHealth: 'FAILED', message };
   }
 }
 
@@ -454,9 +675,10 @@ export async function handleConnectionChange(request: ConnectionChangeRequest): 
   if (request.action === 'DELETED') {
     await kvs.delete(CONNECTION_KVS_KEY);
     await kvs.delete(SYNC_STATUS_KVS_KEY);
+    await kvs.delete(CONNECTION_EPOCH_KVS_KEY);
     return { success: true };
   }
   await kvs.set(CONNECTION_KVS_KEY, request.connectionId);
-  await kvs.set(SYNC_STATUS_KVS_KEY, `${new Date().toISOString()} | Connection ${request.action}`);
+  await kvs.set(CONNECTION_EPOCH_KVS_KEY, randomUUID());
   return { success: true };
 }

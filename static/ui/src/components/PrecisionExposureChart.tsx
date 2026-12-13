@@ -182,7 +182,7 @@ export const PrecisionExposureChart: React.FC<Props> = ({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
         <div>
           <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--rt-ink)' }}>
-            Projected cost over 30 days
+            Modeled financial exposure over 30 days
           </div>
           <div style={{ fontSize: 12, color: 'var(--rt-ink-subtle)', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
             Scope {scopePct}% · Break-even day {breakevenDelayDay} · Net savings at day {activeDay}:{' '}
@@ -316,7 +316,7 @@ export const PrecisionExposureChart: React.FC<Props> = ({
               Freeze deploys: ${quarantineAtDay.toLocaleString()}
             </text>
             <text x="12" y="66" fontSize="11" fontWeight="500" fill="#15803d" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              Verified mirror: ${rerouteAtDay.toLocaleString()}
+              Fallback mirror: ${rerouteAtDay.toLocaleString()}
             </text>
           </g>
         )}
@@ -349,7 +349,7 @@ export const PrecisionExposureChart: React.FC<Props> = ({
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 12, height: 2, background: '#16a34a', display: 'inline-block' }} />
-            Verified mirror (${rerouteAtDay.toLocaleString()})
+            Fallback mirror (${rerouteAtDay.toLocaleString()})
           </span>
         </div>
 

@@ -41,7 +41,7 @@ export const McpConsolePanel: React.FC<Props> = ({
   auditHasMore,
 }) => {
   const [toolKey, setToolKey] = useState<McpToolKey>('trace-lot-blast-radius');
-  const [targetInput, setTargetInput] = useState<string>(selectedLotId || 'lot-402');
+  const [targetInput, setTargetInput] = useState<string>(selectedLotId || lots[0]?.id || '');
   const [scenario, setScenario] = useState<'REROUTE_BACKUP' | 'QUARANTINE_NOW' | 'DELAYED_RECALL'>('REROUTE_BACKUP');
   const [running, setRunning] = useState(false);
   const [mcpResult, setMcpResult] = useState<McpRunResult | null>(null);
@@ -115,7 +115,7 @@ export const McpConsolePanel: React.FC<Props> = ({
       if (issueKey) {
         setTargetInput(issueKey);
       } else if (!/^[A-Z][A-Z0-9_]{1,15}-\d{1,8}$/.test(targetInput.trim().toUpperCase())) {
-        setTargetInput(projectKey ? `${projectKey}-1` : 'KAN-1');
+        setTargetInput(projectKey ? `${projectKey}-1` : 'PROJ-1');
       }
     } else if (selectedLotId) {
       setTargetInput(selectedLotId);
@@ -132,7 +132,7 @@ export const McpConsolePanel: React.FC<Props> = ({
         input.lotId = targetInput.trim() || selectedLotId;
         input.scenario = scenario;
       }
-      if (toolKey === 'check-lot-clearance') input.issueKey = targetInput.trim() || issueKey || 'KAN-1';
+      if (toolKey === 'check-lot-clearance') input.issueKey = targetInput.trim() || issueKey || (projectKey ? `${projectKey}-1` : 'PROJ-1');
       if (toolKey === 'recommend-unloaded-sme' && projectKey) input.projectKey = projectKey;
 
       const res = (await invoke('runMcpToolPreview', { toolKey, input })) as McpRunResult;
@@ -208,7 +208,7 @@ export const McpConsolePanel: React.FC<Props> = ({
               className="rt-input"
               aria-label="MCP target release ID or Jira key"
               style={{ maxWidth: 220 }}
-              placeholder={toolKey === 'check-lot-clearance' ? 'Issue Key (e.g. KAN-1)' : 'Release Code or Package ID'}
+              placeholder={toolKey === 'check-lot-clearance' ? 'Issue Key (e.g. PROJ-1)' : 'Release Code or Package ID'}
               value={targetInput}
               list="rt-lot-suggestions"
               onChange={(e) => setTargetInput(e.target.value)}
@@ -227,7 +227,7 @@ export const McpConsolePanel: React.FC<Props> = ({
               value={scenario}
               onChange={(e) => setScenario(e.target.value as typeof scenario)}
             >
-              <option value="REROUTE_BACKUP">Switch to Verified Mirror</option>
+              <option value="REROUTE_BACKUP">Switch to Fallback Mirror</option>
               <option value="QUARANTINE_NOW">Freeze Deployments Now</option>
               <option value="DELAYED_RECALL">Delay Patch</option>
             </select>
@@ -237,7 +237,11 @@ export const McpConsolePanel: React.FC<Props> = ({
         {mcpError && <div className="rt-banner rt-banner-error" style={{ marginTop: 10 }}>{mcpError}</div>}
         {mcpResult && (
           <div style={{ marginTop: 10 }}>
-            <div className="rt-banner" style={{ marginBottom: 8 }}>
+            <div
+              className={`rt-banner ${mcpResult.success ? '' : 'rt-banner-error'}`}
+              role={mcpResult.success ? 'status' : 'alert'}
+              style={{ marginBottom: 8 }}
+            >
               <strong>{mcpResult.success ? 'Succeeded' : 'Validation Error'}:</strong> {mcpResult.message}
             </div>
             <pre className="rt-code-block">{JSON.stringify(mcpResult.data, null, 2)}</pre>
@@ -249,10 +253,10 @@ export const McpConsolePanel: React.FC<Props> = ({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
           <div>
             <h3 style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
-              CI/CD SBOM &amp; CVE webhook ingestion
+              CI/CD CycloneDX SBOM &amp; alert webhook
             </h3>
             <p className="rt-subtitle" style={{ margin: '4px 0 0' }}>
-              Post Dependabot, Snyk, or CycloneDX JSON payloads to register vulnerable packages and apply release holds
+              Supports CycloneDX 1.4–1.6 JSON documents or RecallTwin’s custom package-alert JSON schema (below). Native Dependabot and Snyk webhook schemas are not supported.
             </p>
           </div>
           <div className="rt-actions" style={{ gap: 8 }}>
@@ -281,7 +285,7 @@ x-recalltwin-token: ${webhookInfo.token ?? webhookInfo.tokenPreview}
 
 ${JSON.stringify(
   {
-    projectKey: projectKey ?? 'KAN',
+    projectKey: projectKey ?? 'PROJ',
     lotCode: 'REL-CI-842A',
     packageName: '@acme/crypto-core',
     version: '3.1.4',
@@ -305,10 +309,12 @@ ${JSON.stringify(
             className="rt-input"
             style={{ maxWidth: 240, height: 32 }}
             placeholder="Filter audit trail"
+            aria-label="Filter audit trail events"
             value={auditFilter}
             onChange={(e) => setAuditFilter(e.target.value)}
           />
         </div>
+        <div className="rt-table-scroll">
         <table className="rt-table">
           <thead>
             <tr>
@@ -329,6 +335,7 @@ ${JSON.stringify(
             ))}
           </tbody>
         </table>
+        </div>
         {hasMoreAudit && (
           <div style={{ marginTop: 12, display: 'flex', justifyContent: 'center' }}>
             <button

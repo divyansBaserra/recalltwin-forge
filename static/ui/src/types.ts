@@ -1,38 +1,74 @@
 import type {
+  AdvisoryRecord,
+  ApplicabilityStatus,
   Assembly,
   AuditReadinessItem,
   BlastRadiusInput,
   BlastRadiusResult,
   ComponentLot,
+  EdgeEvidenceRecord,
   ExposureCurvePoint,
+  FindingEvidenceSource,
+  FindingObservationRecord,
+  FixProvenance,
   FmeaTelemetry,
   GraphNodeView,
+  IssueReleaseGateEvaluation,
   LinkedArtifact,
   LotEdge,
+  MatchConfidence,
+  PackageFindingRecord,
+  PackageIdentityRecord,
   PrecisionRecallTelemetry,
   RankedSme,
+  RegistryTrustLevel,
+  ReleaseGateDisplayStatus,
+  SbomComponentMembershipRecord,
+  SbomDocumentRecord,
+  SbomLifecycleState,
   SiblingCorrelation,
   SimulationDelta,
   Supplier,
+  VulnerabilityGatePolicy,
+  VulnerabilitySeverity,
 } from '../../../src/domain/types';
 
 export type {
+  AdvisoryRecord,
+  ApplicabilityStatus,
   Assembly,
   AuditReadinessItem,
   BlastRadiusInput,
   BlastRadiusResult,
   ComponentLot,
+  EdgeEvidenceRecord,
   ExposureCurvePoint,
+  FindingEvidenceSource,
+  FindingObservationRecord,
+  FixProvenance,
   FmeaTelemetry,
   GraphNodeView,
+  IssueReleaseGateEvaluation,
   LinkedArtifact,
   LotEdge,
+  MatchConfidence,
+  PackageFindingRecord,
+  PackageIdentityRecord,
   PrecisionRecallTelemetry,
   RankedSme,
+  RegistryTrustLevel,
+  ReleaseGateDisplayStatus,
+  SbomComponentMembershipRecord,
+  SbomDocumentRecord,
+  SbomLifecycleState,
   SiblingCorrelation,
   SimulationDelta,
   Supplier,
+  VulnerabilityGatePolicy,
+  VulnerabilitySeverity,
 };
+
+export type TwgSyncHealth = 'DISCONNECTED' | 'DISABLED' | 'SYNCED' | 'PARTIAL' | 'FAILED';
 
 export interface TwgContextSnapshot {
   source: 'TEAMWORK_GRAPH' | 'JIRA_FALLBACK';
@@ -41,6 +77,7 @@ export interface TwgContextSnapshot {
   assignedWorkItemsCount: number;
   rankedSmes: RankedSme[];
   connectorConnected: boolean;
+  syncHealth?: TwgSyncHealth;
   lastSyncSummary: string | null;
   diagnosticNote?: string;
 }
@@ -69,6 +106,17 @@ export interface DashboardState {
   suggestedLotId?: string;
   suggestedLotCode?: string;
   dataset: BlastRadiusInput;
+  packageIdentities?: PackageIdentityRecord[];
+  sbomDocuments?: SbomDocumentRecord[];
+  sbomComponents?: SbomComponentMembershipRecord[];
+  edgeEvidence?: EdgeEvidenceRecord[];
+  advisories?: AdvisoryRecord[];
+  packageFindings?: PackageFindingRecord[];
+  findingObservations?: FindingObservationRecord[];
+  vulnerabilityPolicy?: VulnerabilityGatePolicy;
+  vulnerabilityPolicyCorrupt?: boolean;
+  vulnerabilityPolicyError?: string;
+  releaseGateEvaluation?: IssueReleaseGateEvaluation;
   blast: BlastRadiusResult | null;
   auditEvents: AuditEventRow[];
   auditTotalCount?: number;

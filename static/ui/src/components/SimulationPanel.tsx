@@ -18,7 +18,7 @@ interface Props {
 }
 
 const SCENARIO_LABELS: Record<SimulationDelta['scenario'], string> = {
-  REROUTE_BACKUP: 'Switch to Verified Mirror',
+  REROUTE_BACKUP: 'Switch to Fallback Mirror',
   QUARANTINE_NOW: 'Freeze Deployments Now',
   DELAYED_RECALL: 'Delay Patch',
 };
@@ -44,10 +44,10 @@ export const SimulationPanel: React.FC<Props> = ({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
           <div>
             <h3 style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
-              Outage &amp; rollback cost simulator
+              Rollout &amp; mitigation impact model
             </h3>
             <p className="rt-subtitle">
-              Model patch delay, deployment scope, and verified mirror fallback capacity for <span className="rt-mono-chip">{targetLotCode ?? targetLotId}</span>
+              Model patch delay, deployment scope, and configured fallback capacity parameters for <span className="rt-mono-chip">{targetLotCode ?? targetLotId}</span>
             </p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
@@ -61,7 +61,7 @@ export const SimulationPanel: React.FC<Props> = ({
                 min={1}
                 max={30}
                 value={delayDays}
-                aria-label="Delayed containment days"
+                aria-label="Delay window days"
                 style={{ width: '100%', marginTop: 8, accentColor: '#0052cc' }}
                 onChange={(e) => onDelayDaysChange(Number(e.target.value))}
               />
@@ -77,7 +77,7 @@ export const SimulationPanel: React.FC<Props> = ({
                 max={100}
                 step={5}
                 value={scopePct}
-                aria-label="Batch containment scope percentage"
+                aria-label="Deployment coverage percentage"
                 style={{ width: '100%', marginTop: 8, accentColor: '#16a34a' }}
                 onChange={(e) => onScopePctChange(Number(e.target.value))}
               />
@@ -87,7 +87,7 @@ export const SimulationPanel: React.FC<Props> = ({
 
         <div className="rt-actions" style={{ marginTop: 16, marginBottom: 16 }}>
           <button className="rt-btn rt-btn-primary" disabled={busy} onClick={() => onSimulate('REROUTE_BACKUP')}>
-            Verified Mirror
+            Fallback Mirror
           </button>
           <button className="rt-btn" disabled={busy} onClick={() => onSimulate('QUARANTINE_NOW')}>
             Freeze Deploys
@@ -139,6 +139,7 @@ export const SimulationPanel: React.FC<Props> = ({
           <h3 style={{ marginTop: 0, marginBottom: 12, fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
             Strategy comparison
           </h3>
+          <div className="rt-table-scroll">
           <table className="rt-table">
             <thead>
               <tr>
@@ -204,6 +205,7 @@ export const SimulationPanel: React.FC<Props> = ({
               })}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>

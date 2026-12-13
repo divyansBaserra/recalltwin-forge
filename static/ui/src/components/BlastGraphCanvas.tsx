@@ -5,6 +5,8 @@ interface Props {
   nodes: GraphNodeView[];
   edges: LotEdge[];
   selectedNodeId: string;
+  truncated?: boolean;
+  truncationReason?: string;
   onSelectNode: (nodeId: string) => void;
   onPivotLot?: (lotId: string) => void;
   onOpenNode?: (nodeId: string) => void;
@@ -23,6 +25,7 @@ const COL_GAP = 242;
 const ROW_GAP = 100;
 const TOP_PAD = 44;
 const MAX_VISIBLE_PER_HOP = 5;
+const MAX_CANVAS_NODES = 48;
 
 const SHORT_REL: Record<string, string> = {
   SUPPLIES: 'Publishes',
@@ -84,6 +87,8 @@ export const BlastGraphCanvas: React.FC<Props> = ({
   nodes,
   edges,
   selectedNodeId,
+  truncated = false,
+  truncationReason,
   onSelectNode,
   onPivotLot,
   onOpenNode,
@@ -99,10 +104,11 @@ export const BlastGraphCanvas: React.FC<Props> = ({
   const dragOriginRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
 
   const focusNodeId = hoveredNodeId ?? selectedNodeId;
+  const canvasNodesTruncated = nodes.length > MAX_CANVAS_NODES;
 
   const { positioned, hops, hiddenCounts, svgWidth, svgHeight, connectedIds } = useMemo(() => {
     const byHop = new Map<number, GraphNodeView[]>();
-    for (const node of nodes.slice(0, 48)) {
+    for (const node of nodes.slice(0, MAX_CANVAS_NODES)) {
       const bucket = byHop.get(node.hop) ?? [];
       bucket.push(node);
       byHop.set(node.hop, bucket);
@@ -310,6 +316,22 @@ export const BlastGraphCanvas: React.FC<Props> = ({
         </div>
       </div>
 
+      {(truncated || canvasNodesTruncated) && (
+        <div
+          className="rt-banner rt-banner-warning"
+          role="status"
+          style={{ margin: '10px 12px 0', borderRadius: 6, padding: '8px 12px', fontSize: 12 }}
+        >
+          <strong>Partial dependency graph:</strong>{' '}
+          {truncated
+            ? `Traversal stopped at ${truncationReason ?? 'graph depth/size limit'}; downstream links beyond this boundary were not inspected and release gates fail closed.`
+            : ''}{' '}
+          {canvasNodesTruncated
+            ? `Canvas displays ${MAX_CANVAS_NODES} of ${nodes.length} traced nodes.`
+            : ''}
+        </div>
+      )}
+
       <div
         ref={wrapRef}
         className="rt-canvas-wrap"
@@ -439,7 +461,6 @@ export const BlastGraphCanvas: React.FC<Props> = ({
                 onKeyDown={handleArrowNav}
                 style={{
                   cursor: 'pointer',
-                  outline: 'none',
                   opacity: dimmed ? 0.34 : 1,
                   transition: 'opacity 0.16s ease',
                 }}
@@ -520,6 +541,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({
                 transform={`translate(${20 + col * COL_GAP}, ${yPos})`}
                 role="button"
                 tabIndex={0}
+                aria-label={isExpanded ? `Collapse extra nodes in Level ${hop}` : `Show ${extraCount} more nodes in Level ${hop}`}
                 style={{ cursor: 'pointer' }}
                 onClick={() => setExpandedHops((prev) => ({ ...prev, [hop]: !prev[hop] }))}
                 onKeyDown={(e) => {

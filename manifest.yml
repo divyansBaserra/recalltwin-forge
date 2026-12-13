@@ -9,6 +9,18 @@ app:
       required: true
     confluence:
       required: false
+  storage:
+    entities:
+      - name: migration-lease
+        attributes:
+          owner:
+            type: string
+          acquiredAt:
+            type: string
+          expiresAtMs:
+            type: integer
+          expiresAtIso:
+            type: string
   rovo:
     tag: recalltn
     description: RecallTwin maps software package and release dependencies across Jira, Confluence, and Goals.
