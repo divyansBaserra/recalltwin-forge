@@ -72,9 +72,6 @@ export const App: React.FC = () => {
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
   const [rovoAvailable, setRovoAvailable] = useState<boolean>(false);
   const [sidebarQuery, setSidebarQuery] = useState<string>('');
-  const [diagReportJson, setDiagReportJson] = useState<string | null>(null);
-  const [diagError, setDiagError] = useState<string | null>(null);
-  const [diagBusy, setDiagBusy] = useState<boolean>(false);
   const refreshSeqRef = useRef<number>(0);
   const lastRefreshMsRef = useRef<number>(0);
   const selectedLotIdRef = useRef<string>('');
@@ -1079,30 +1076,6 @@ export const App: React.FC = () => {
     return (
       <div className="rt-issue-shell">
         {errorMsg && <div className="rt-banner rt-banner-error">{errorMsg}</div>}
-      {diagError && <div className="rt-banner rt-banner-error">Wave 7.5 Diagnostic Error: {diagError}</div>}
-      {diagReportJson && (
-        <div className="rt-card" style={{ padding: 14, marginBottom: 12 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-            <strong style={{ fontSize: 12 }}>[DEV ONLY] Wave 7.5 Read-Only SQL &amp; KVS Diagnostic Report</strong>
-            <button className="rt-btn" type="button" onClick={() => setDiagReportJson(null)}>
-              Close
-            </button>
-          </div>
-          <pre
-            style={{
-              margin: 0,
-              maxHeight: 280,
-              overflow: 'auto',
-              fontSize: 11,
-              background: '#f4f5f7',
-              padding: 10,
-              borderRadius: 4,
-            }}
-          >
-            {diagReportJson}
-          </pre>
-        </div>
-      )}
         {notice && (
           <div className="rt-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span>{notice.text}</span>
@@ -1603,22 +1576,6 @@ export const App: React.FC = () => {
             </p>
           </div>
           <div className="rt-actions">
-            <button
-              className="rt-btn"
-              type="button"
-              disabled={diagBusy}
-              onClick={() => {
-                setDiagBusy(true);
-                setDiagError(null);
-                setDiagReportJson(null);
-                void invoke('runWave75ReadOnlyDiagnostics', { confirm: 'WAVE_75_READONLY_DIAG' })
-                  .then((res) => setDiagReportJson(JSON.stringify(res, null, 2)))
-                  .catch((err) => setDiagError(err instanceof Error ? err.message : String(err)))
-                  .finally(() => setDiagBusy(false));
-              }}
-            >
-              {diagBusy ? 'Running Dev Diagnostic...' : '[DEV] Wave 7.5 Diag'}
-            </button>
             {rovoAvailable && (
               <button
                 className="rt-btn"
@@ -1644,30 +1601,6 @@ export const App: React.FC = () => {
         </header>
 
       {errorMsg && <div className="rt-banner rt-banner-error">{errorMsg}</div>}
-      {diagError && <div className="rt-banner rt-banner-error">Wave 7.5 Diagnostic Error: {diagError}</div>}
-      {diagReportJson && (
-        <div className="rt-card" style={{ padding: 14, marginBottom: 12 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-            <strong style={{ fontSize: 12 }}>[DEV ONLY] Wave 7.5 Read-Only SQL &amp; KVS Diagnostic Report</strong>
-            <button className="rt-btn" type="button" onClick={() => setDiagReportJson(null)}>
-              Close
-            </button>
-          </div>
-          <pre
-            style={{
-              margin: 0,
-              maxHeight: 280,
-              overflow: 'auto',
-              fontSize: 11,
-              background: '#f4f5f7',
-              padding: 10,
-              borderRadius: 4,
-            }}
-          >
-            {diagReportJson}
-          </pre>
-        </div>
-      )}
       {notice && (
         <div className="rt-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span>{notice.text}</span>

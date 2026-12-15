@@ -468,6 +468,27 @@ function isKvsKeyExistsConflict(err: unknown): boolean {
   );
 }
 
+function isKvsTransactionConflict(err: unknown): boolean {
+  if (isKvsKeyExistsConflict(err)) {
+    return true;
+  }
+  if (!err || typeof err !== 'object') {
+    return false;
+  }
+  const e = err as {
+    code?: unknown;
+    message?: unknown;
+  };
+  const combined = `${String(e.code ?? '')} ${String(e.message ?? '')}`.toUpperCase();
+  return (
+    combined.includes('CONDITION_FAILED') ||
+    combined.includes('TRANSACTION_CONDITION_FAILED') ||
+    combined.includes('CHECK_FAILED') ||
+    combined.includes('OPTIMISTIC_LOCK') ||
+    combined.includes('PRECONDITION')
+  );
+}
+
 /**
  * Inspects rt_sbom_documents before v019 enforces uniqueness or narrows serial_number.
  * Never deletes or mutates SBOM documents, memberships, or edge evidence automatically;
@@ -532,13 +553,12 @@ async function tryAcquireMigrationLease(leaseOwner: string): Promise<MigrationLe
     acquiredAt: new Date(nowMs).toISOString(),
     expiresAtIso: new Date(expiresAtMs).toISOString(),
   };
+  const entity = kvs.entity<MigrationLeaseRecord>(MIGRATION_LEASE_ENTITY);
   try {
-    await kvs
-      .entity<MigrationLeaseRecord>(MIGRATION_LEASE_ENTITY)
-      .set(MIGRATION_LEASE_KEY, record, {
-        keyPolicy: 'FAIL_IF_EXISTS',
-        ttl: { value: MIGRATION_LEASE_TTL_SECONDS, unit: 'SECONDS' },
-      });
+    await entity.set(MIGRATION_LEASE_KEY, record, {
+      keyPolicy: 'FAIL_IF_EXISTS',
+      ttl: { value: MIGRATION_LEASE_TTL_SECONDS, unit: 'SECONDS' },
+    });
     return {
       owner: record.owner,
       acquiredAt: record.acquiredAt,
@@ -546,10 +566,59 @@ async function tryAcquireMigrationLease(leaseOwner: string): Promise<MigrationLe
       leaseLost: false,
     };
   } catch (err) {
-    if (isKvsKeyExistsConflict(err)) {
+    if (!isKvsKeyExistsConflict(err)) {
+      throw err;
+    }
+  }
+
+  // Forge TTL deletion is asynchronous; reclaim demonstrably expired unswept leases atomically.
+  const existing = await entity.get(MIGRATION_LEASE_KEY);
+  if (
+    !existing ||
+    typeof existing.owner !== 'string' ||
+    existing.owner.length === 0 ||
+    typeof existing.expiresAtIso !== 'string'
+  ) {
+    return null;
+  }
+  const observedExpiresAtMs = Date.parse(existing.expiresAtIso);
+  const takeoverNowMs = Date.now();
+  if (!Number.isFinite(observedExpiresAtMs) || takeoverNowMs < observedExpiresAtMs) {
+    return null;
+  }
+
+  const takeoverExpiresAtMs = takeoverNowMs + MIGRATION_LEASE_TTL_SECONDS * 1000;
+  const takeoverRecord: MigrationLeaseRecord = {
+    owner: leaseOwner,
+    acquiredAt: new Date(takeoverNowMs).toISOString(),
+    expiresAtIso: new Date(takeoverExpiresAtMs).toISOString(),
+  };
+  try {
+    await kvs
+      .transact()
+      .set(
+        MIGRATION_LEASE_KEY,
+        takeoverRecord,
+        {
+          entityName: MIGRATION_LEASE_ENTITY,
+          conditions: new Filter<MigrationLeaseRecord>()
+            .and('owner', FilterConditions.equalTo(existing.owner))
+            .and('expiresAtIso', FilterConditions.equalTo(existing.expiresAtIso)),
+        },
+        { ttl: { value: MIGRATION_LEASE_TTL_SECONDS, unit: 'SECONDS' } },
+      )
+      .execute();
+    return {
+      owner: takeoverRecord.owner,
+      acquiredAt: takeoverRecord.acquiredAt,
+      expiresAtMs: takeoverExpiresAtMs,
+      leaseLost: false,
+    };
+  } catch (takeoverErr) {
+    if (isKvsTransactionConflict(takeoverErr)) {
       return null;
     }
-    throw err;
+    throw takeoverErr;
   }
 }
 

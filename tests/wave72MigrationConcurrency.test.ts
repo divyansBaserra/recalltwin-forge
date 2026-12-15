@@ -28,11 +28,14 @@ class Wave72MockHarness {
   serialMaxLen = 255;
 
   entityStore = new Map<string, TtlEntityEntry>();
+  lazyTtlSweep = false;
+  beforeTransactSetHook?: (scopedKey: string) => Promise<void> | void;
   kvsOps = {
     entityGet: 0,
     entitySet: 0,
     entityDelete: 0,
     transactSet: 0,
+    transactSetRejected: 0,
     transactDelete: 0,
     transactDeleteRejected: 0,
     plainDelete: 0,
@@ -77,7 +80,7 @@ class Wave72MockHarness {
   private getLiveEntry(scopedKey: string): TtlEntityEntry | undefined {
     const entry = this.entityStore.get(scopedKey);
     if (!entry) return undefined;
-    if (entry.expiresAtMs !== undefined && this.simulatedNowMs >= entry.expiresAtMs) {
+    if (!this.lazyTtlSweep && entry.expiresAtMs !== undefined && this.simulatedNowMs >= entry.expiresAtMs) {
       this.entityStore.delete(scopedKey);
       return undefined;
     }
@@ -156,7 +159,7 @@ class Wave72MockHarness {
     }));
 
     const transactMock = mock.method(kvs, 'transact', () => {
-      const checksAndMutations: Array<() => void> = [];
+      const checksAndMutations: Array<() => Promise<void> | void> = [];
       const builder = {
         set: (
           key: string,
@@ -167,15 +170,18 @@ class Wave72MockHarness {
           },
           opts?: { ttl?: { value: number; unit: string } },
         ) => {
-          checksAndMutations.push(() => {
+          checksAndMutations.push(async () => {
             this.kvsOps.transactSet += 1;
             const scopedKey = entity ? `${entity.entityName}:${key}` : key;
+            if (this.beforeTransactSetHook) {
+              await this.beforeTransactSetHook(scopedKey);
+            }
             const cur = this.getLiveEntry(scopedKey);
             if (entity?.conditions) {
               const record = (cur?.value ?? undefined) as Record<string, unknown> | undefined;
               for (const f of entity.conditions.filters()) {
                 if (!record || f.condition !== 'EQUAL_TO' || record[f.property] !== f.values[0]) {
-                  this.kvsOps.transactDeleteRejected += 1;
+                  this.kvsOps.transactSetRejected += 1;
                   const err = new Error('TRANSACTION_CONDITION_FAILED') as Error & {
                     code: string;
                     responseDetails: { status: number };
@@ -226,7 +232,7 @@ class Wave72MockHarness {
         },
         execute: async () => {
           for (const op of checksAndMutations) {
-            op();
+            await op();
           }
         },
       };
@@ -1050,4 +1056,294 @@ test('Wave 7.2B (Gap 2): Two-isolate stalled-DDL across 60s expiry lets Worker B
   );
   assert.equal(h.kvsOps.plainDelete, 0);
   assert.equal(h.entityStore.get('migration-lease:schema:migration:global:lease'), undefined);
+});
+
+test('Crash recovery (1 & 2): Initial acquisition preserves FAIL_IF_EXISTS and active unswept lease cannot be stolen', async (t) => {
+  resetSchemaReadinessCacheForTest();
+  const h = new Wave72MockHarness();
+  h.lazyTtlSweep = true;
+  h.seedUpTo(ALL_24_STEPS.slice(0, 21));
+  const mocks = h.installMocks();
+  t.after(() => {
+    resetSchemaReadinessCacheForTest();
+    mocks.restore();
+  });
+
+  let releaseWorkerADdl!: () => void;
+  let workerAActive!: () => void;
+  const workerAEntered = new Promise<void>((r) => {
+    workerAActive = r;
+  });
+  const workerAGate = new Promise<void>((r) => {
+    releaseWorkerADdl = r;
+  });
+
+  h.beforeDdlHook = async (ddl) => {
+    if (ddl.includes('CREATE TABLE IF NOT EXISTS rt_advisories')) {
+      workerAActive();
+      await workerAGate;
+    }
+  };
+
+  // 1. Initial acquisition uses FAIL_IF_EXISTS (zero transact().set() needed)
+  const workerAPromise = ensureSchema();
+  await workerAEntered;
+  assert.equal(h.kvsOps.entitySet, 1);
+  assert.equal(h.kvsOps.transactSet, 0);
+  const initialLease = h.entityStore.get('migration-lease:schema:migration:global:lease')?.value as {
+    owner: string;
+    expiresAtIso: string;
+  };
+  assert.ok(initialLease?.owner);
+
+  // 2. While lease is still active (only 30s elapsed < 60s expiry), Worker B must NOT steal it
+  h.simulatedNowMs += 30_000;
+  resetSchemaReadinessCacheForTest();
+  await assert.rejects(
+    () => ensureSchema(),
+    (err: unknown) => err instanceof SbomSchemaMigrationError && err.message.includes('another isolate'),
+  );
+  assert.equal(h.kvsOps.transactSet, 0, 'Active lease must never trigger atomic takeover');
+  const leaseAfterReject = h.entityStore.get('migration-lease:schema:migration:global:lease')?.value as {
+    owner: string;
+  };
+  assert.equal(leaseAfterReject.owner, initialLease.owner);
+
+  releaseWorkerADdl();
+  await workerAPromise;
+  assert.equal(h.migrations.length, 24);
+});
+
+test('Crash recovery (3, 6 & 7): Unswept crashed-owner lease is reclaimed atomically after expiry and stale owner cannot renew or delete replacement', async (t) => {
+  resetSchemaReadinessCacheForTest();
+  const h = new Wave72MockHarness();
+  h.lazyTtlSweep = true;
+  h.seedUpTo(ALL_24_STEPS.slice(0, 21)); // v020, v021, v022 pending
+  const mocks = h.installMocks();
+  t.after(() => {
+    resetSchemaReadinessCacheForTest();
+    mocks.restore();
+  });
+
+  // Simulate Worker A completing v020 DDL/checkpoint then crashing without releasing lease (no finally cleanup)
+  const crashedOwner = 'crashed-isolate-owner-a';
+  const crashedAcquiredAt = new Date(h.simulatedNowMs).toISOString();
+  const crashedExpiresAtIso = new Date(h.simulatedNowMs + 60_000).toISOString();
+  h.entityStore.set('migration-lease:schema:migration:global:lease', {
+    value: { owner: crashedOwner, acquiredAt: crashedAcquiredAt, expiresAtIso: crashedExpiresAtIso },
+    expiresAtMs: h.simulatedNowMs + 60_000,
+  });
+  // Advance past 60s expiry; lazyTtlSweep = true leaves the expired record present in KVS
+  h.simulatedNowMs += 65_000;
+
+  let releaseResumedCheck!: () => void;
+  let workerBInV021!: () => void;
+  const workerBEntered = new Promise<void>((r) => {
+    workerBInV021 = r;
+  });
+  const workerBHold = new Promise<void>((r) => {
+    releaseResumedCheck = r;
+  });
+
+  h.beforeDdlHook = async (ddl) => {
+    if (ddl.includes('CREATE TABLE IF NOT EXISTS rt_package_findings')) {
+      workerBInV021();
+      await workerBHold;
+    }
+  };
+
+  // Worker B hits FAIL_IF_EXISTS on unswept key, reads expired lease, and reclaims via atomic transact().set
+  const workerBPromise = ensureSchema();
+  await workerBEntered;
+
+  const reclaimedLease = h.entityStore.get('migration-lease:schema:migration:global:lease')?.value as {
+    owner: string;
+    expiresAtIso: string;
+  };
+  assert.ok(reclaimedLease.owner && reclaimedLease.owner !== crashedOwner);
+  assert.ok(h.kvsOps.transactSet >= 1);
+
+  // Verify crashedOwner cannot overwrite or delete Worker B's replacement lease via FilterConditions.equalTo(crashedOwner)
+  const { Filter, FilterConditions } = await import('@forge/kvs');
+  await assert.rejects(() =>
+    kvs
+      .transact()
+      .set(
+        'schema:migration:global:lease',
+        { owner: crashedOwner, acquiredAt: crashedAcquiredAt, expiresAtIso: new Date(h.simulatedNowMs + 60_000).toISOString() },
+        {
+          entityName: 'migration-lease',
+          conditions: new Filter<{ owner: string; acquiredAt: string; expiresAtIso: string }>().and(
+            'owner',
+            FilterConditions.equalTo(crashedOwner),
+          ),
+        },
+        { ttl: { value: 60, unit: 'SECONDS' } },
+      )
+      .execute(),
+  );
+  await assert.rejects(() =>
+    kvs
+      .transact()
+      .delete('schema:migration:global:lease', {
+        entityName: 'migration-lease',
+        conditions: new Filter<{ owner: string; acquiredAt: string; expiresAtIso: string }>().and(
+          'owner',
+          FilterConditions.equalTo(crashedOwner),
+        ),
+      })
+      .execute(),
+  );
+
+  // Worker B's lease must still be untouched before releasing Worker B to finish
+  const stillWorkerB = h.entityStore.get('migration-lease:schema:migration:global:lease')?.value as { owner: string };
+  assert.equal(stillWorkerB.owner, reclaimedLease.owner);
+
+  releaseResumedCheck();
+  await workerBPromise;
+
+  assert.deepEqual(h.checkpointInserts, [
+    'v020_advisories',
+    'v021_package_findings',
+    'v022_finding_observations',
+  ]);
+  assert.equal(h.migrations.length, 24);
+  assert.equal(new Set(h.migrations.map((m) => m.name)).size, 24);
+  assert.equal(h.kvsOps.plainDelete, 0);
+  assert.equal(h.entityStore.get('migration-lease:schema:migration:global:lease'), undefined);
+});
+
+test('Crash recovery (4 & 5): Concurrent reclaimers allow only one winner, and concurrent renewal aborts takeover on expiresAtIso mismatch', async (t) => {
+  // Part A (Test 4): Two concurrent reclaimers read the same expired unswept lease; only one atomic transact().set wins
+  resetSchemaReadinessCacheForTest();
+  const h1 = new Wave72MockHarness();
+  h1.lazyTtlSweep = true;
+  h1.seedUpTo(ALL_24_STEPS.slice(0, 21));
+  const mocks1 = h1.installMocks();
+  t.after(() => {
+    resetSchemaReadinessCacheForTest();
+    mocks1.restore();
+  });
+
+  const expiredLease = {
+    owner: 'crashed-owner-race',
+    acquiredAt: new Date(h1.simulatedNowMs - 70_000).toISOString(),
+    expiresAtIso: new Date(h1.simulatedNowMs - 10_000).toISOString(),
+  };
+  h1.entityStore.set('migration-lease:schema:migration:global:lease', {
+    value: expiredLease,
+    expiresAtMs: h1.simulatedNowMs - 10_000,
+  });
+
+  // Pause the first reclaimer right before its atomic transact().set condition evaluation so the second reclaimer also reads the expired lease
+  let firstReclaimerAtTransact!: () => void;
+  const firstEnteredTransact = new Promise<void>((r) => {
+    firstReclaimerAtTransact = r;
+  });
+  let allowFirstTransact!: () => void;
+  const firstTransactGate = new Promise<void>((r) => {
+    allowFirstTransact = r;
+  });
+  let transactCallCount = 0;
+  h1.beforeTransactSetHook = async () => {
+    transactCallCount += 1;
+    if (transactCallCount === 1) {
+      firstReclaimerAtTransact();
+      await firstTransactGate;
+    }
+  };
+
+  let holdWinnerInDdl!: () => void;
+  const winnerHeld = new Promise<void>((r) => {
+    holdWinnerInDdl = r;
+  });
+  let winnerStartedDdl!: () => void;
+  const winnerAtDdl = new Promise<void>((r) => {
+    winnerStartedDdl = r;
+  });
+  h1.beforeDdlHook = async (ddl) => {
+    if (ddl.includes('CREATE TABLE IF NOT EXISTS rt_advisories')) {
+      winnerStartedDdl();
+      await winnerHeld;
+    }
+  };
+
+  const reclaimer1 = ensureSchema();
+  await firstEnteredTransact;
+
+  // Reclaimer 2 reads the SAME expired lease while Reclaimer 1 is poised before transact().set, then Reclaimer 2 wins the atomic commit
+  resetSchemaReadinessCacheForTest();
+  const reclaimer2 = ensureSchema();
+  await winnerAtDdl;
+
+  const winnerLease = h1.entityStore.get('migration-lease:schema:migration:global:lease')?.value as { owner: string };
+  assert.ok(winnerLease.owner && winnerLease.owner !== expiredLease.owner);
+
+  // Release Reclaimer 1's blocked transact().set -> its owner+expiresAtIso condition MUST fail cleanly, poll & see active winner, then fail fast
+  allowFirstTransact();
+  await assert.rejects(
+    () => reclaimer1,
+    (err: unknown) => err instanceof SbomSchemaMigrationError && err.message.includes('another isolate'),
+  );
+  assert.ok(h1.kvsOps.transactSetRejected >= 1, 'Losing concurrent reclaimer must fail atomic condition check');
+
+  // Winner still owns the lease and finishes cleanly
+  const stillWinner = h1.entityStore.get('migration-lease:schema:migration:global:lease')?.value as { owner: string };
+  assert.equal(stillWinner.owner, winnerLease.owner);
+  holdWinnerInDdl();
+  await reclaimer2;
+  assert.equal(h1.migrations.length, 24);
+  assert.equal(new Set(h1.migrations.map((m) => m.name)).size, 24);
+
+  // Part B (Test 5): Renewal racing with takeover — same owner changes expiresAtIso while takeover is poised -> takeover rejected
+  resetSchemaReadinessCacheForTest();
+  const h2 = new Wave72MockHarness();
+  h2.lazyTtlSweep = true;
+  h2.seedUpTo(ALL_24_STEPS.slice(0, 21));
+  const mocks2 = h2.installMocks();
+  t.after(() => {
+    resetSchemaReadinessCacheForTest();
+    mocks2.restore();
+  });
+
+  const originalOwner = 'active-renewing-owner';
+  const oldExpiresAtIso = new Date(h2.simulatedNowMs).toISOString();
+  h2.entityStore.set('migration-lease:schema:migration:global:lease', {
+    value: {
+      owner: originalOwner,
+      acquiredAt: new Date(h2.simulatedNowMs - 60_000).toISOString(),
+      expiresAtIso: oldExpiresAtIso,
+    },
+    expiresAtMs: h2.simulatedNowMs,
+  });
+
+  // Before the takeover transact().set evaluates its condition, simulate originalOwner's concurrent renewal updating expiresAtIso (same owner!)
+  let injectedConcurrentRenewal = false;
+  h2.beforeTransactSetHook = () => {
+    if (!injectedConcurrentRenewal) {
+      injectedConcurrentRenewal = true;
+      const renewedIso = new Date(h2.simulatedNowMs + 60_000).toISOString();
+      h2.entityStore.set('migration-lease:schema:migration:global:lease', {
+        value: {
+          owner: originalOwner,
+          acquiredAt: new Date(h2.simulatedNowMs - 60_000).toISOString(),
+          expiresAtIso: renewedIso,
+        },
+        expiresAtMs: h2.simulatedNowMs + 60_000,
+      });
+    }
+  };
+
+  await assert.rejects(
+    () => ensureSchema(),
+    (err: unknown) => err instanceof SbomSchemaMigrationError && err.message.includes('another isolate'),
+  );
+  assert.equal(h2.kvsOps.transactSetRejected, 1, 'Takeover must reject when expiresAtIso changed via concurrent renewal');
+  const survivedOwner = h2.entityStore.get('migration-lease:schema:migration:global:lease')?.value as {
+    owner: string;
+    expiresAtIso: string;
+  };
+  assert.equal(survivedOwner.owner, originalOwner);
+  assert.notEqual(survivedOwner.expiresAtIso, oldExpiresAtIso);
+  assert.equal(h2.executedDdls.length, 0);
 });
