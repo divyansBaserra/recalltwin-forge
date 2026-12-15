@@ -65,11 +65,6 @@ import {
   simulateQuarantineAction,
   traceLotBlastRadiusAction,
 } from './rovoActions';
-import {
-  assertDiagnosticConfirmToken,
-  assertStrictAdminContextProjectKey,
-  runWave75ReadOnlyDiagnostics,
-} from '../services/wave75Diagnostics';
 
 const resolver = new Resolver();
 
@@ -828,35 +823,6 @@ resolver.define('triageFindingAction', async (req: Request<Record<string, unknow
     verifiedProject,
   );
   return { finding };
-});
-
-resolver.define('runWave75ReadOnlyDiagnostics', async (req: Request<Record<string, unknown>>) => {
-  const { accountId, projectKey } = extractContextIds(req);
-  requireUiActor(accountId, 'runWave75ReadOnlyDiagnostics');
-  const strictProject = assertStrictAdminContextProjectKey(projectKey);
-  const payload = (req.payload ?? {}) as { projectKey?: unknown; confirm?: unknown };
-  const verifiedProject = resolveVerifiedUiProjectKey(
-    strictProject,
-    optionalStringField(payload.projectKey, 'projectKey'),
-    'runWave75ReadOnlyDiagnostics',
-  );
-  assertDiagnosticConfirmToken(payload.confirm);
-  await requireJiraProjectPermission(verifiedProject, ['ADMINISTER_PROJECTS'], 'runWave75ReadOnlyDiagnostics');
-
-  const report = await runWave75ReadOnlyDiagnostics();
-  console.info('[RecallTwin] Wave 7.5 read-only diagnostic completed', {
-    runId: report.runId,
-    createOk: report.kvsDiagnostics.createFailIfExists.passed,
-    dupRejected: report.kvsDiagnostics.duplicateRejected.passed,
-    ownerRenewOk: report.kvsDiagnostics.ownerRenew.passed,
-    staleRenewRejected: report.kvsDiagnostics.staleRenewRejected.passed,
-    staleDeleteRejected: report.kvsDiagnostics.staleDeleteRejected.passed,
-    ownerDeleteOk: report.kvsDiagnostics.ownerDelete.passed,
-    ttlStatus: report.kvsDiagnostics.ttlExpiryReacquire.status,
-    pendingMigrationsCount: report.sqlReadOnlyDiagnostics.pendingMigrations.length,
-    duplicateCheckpointsCount: report.sqlReadOnlyDiagnostics.duplicateCheckpoints.length,
-  });
-  return report;
 });
 
 export const uiResolverHandler = resolver.getDefinitions();
