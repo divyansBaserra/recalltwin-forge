@@ -11,6 +11,10 @@ import {
 } from '../domain/types';
 import { buildLegacyPackageIdentity, normalizePurlPackageIdentity } from '../domain/packageIdentity';
 import {
+  buildPackageTrackingTaskTemplate,
+  buildRemediationTaskTemplates,
+} from '../domain/jiraIssueTemplates';
+import {
   assertJiraIssueKey,
   assertLotStatus,
   assertNonEmptyText,
@@ -471,10 +475,33 @@ export async function createCustomLotAndLineage(input: CreateLotInput): Promise<
       }
     } else if (input.autoCreateCapa && scope !== 'GLOBAL') {
       currentStage = 'createCapaJiraIssue';
+      const sourceName =
+        supplierPlan.newSupplier?.name ??
+        dataset.suppliers.find((s) => s.id === supplierPlan.id)?.name;
+      const serviceName =
+        assemblyPlan.newAssembly?.name ??
+        (assemblyPlan.id
+          ? dataset.assemblies.find((a) => a.id === assemblyPlan.id)?.name
+          : undefined);
+      const trackingTask = buildPackageTrackingTaskTemplate({
+        lotCode: lot.lotCode,
+        partNumber: lot.partNumber,
+        partName: lot.partName,
+        firmwareVersion: lot.firmwareVersion,
+        packageName: savedIdentity?.packageName,
+        namespace: savedIdentity?.namespace,
+        versionString: savedIdentity?.versionString,
+        status: lot.status,
+        unitCount: lot.unitCount,
+        sourceName,
+        serviceNames: serviceName ? [serviceName] : [],
+        purl: savedIdentity?.canonicalPurl,
+        note: qaNoteInput?.trim(),
+      });
       const created = await createCapaJiraIssue(
         scope,
-        `[Release Gate] ${partNumber} (${lotCode})`,
-        `Registered package release ${lotCode} (${partNumber} - ${partName}) with status ${status}. Active deployments: ${unitCount}.`,
+        trackingTask.title,
+        trackingTask.description,
         actorId,
       );
       if (created) {
@@ -486,7 +513,7 @@ export async function createCustomLotAndLineage(input: CreateLotInput): Promise<
             id: artId,
             kind: 'JIRA_ISSUE',
             externalKey: created.key,
-            title: `[Release Gate] ${partNumber} (${lotCode})`.slice(0, 140),
+            title: trackingTask.title.slice(0, 140),
             ownerAccountId: actorId,
             status: 'TO_DO',
             url: created.url,
@@ -529,27 +556,6 @@ export async function createCustomLotAndLineage(input: CreateLotInput): Promise<
   };
 }
 
-function buildEightDTasks(
-  lot: ComponentLot,
-  supplierName: string,
-  backupName: string,
-): Array<{ title: string; desc: string }> {
-  return [
-    {
-      title: `[8D-D3 Release Hold] Block deploys for ${lot.lotCode} (${lot.partNumber})`,
-      desc: `Quarantine all ${lot.unitCount} active deployments of ${lot.partNumber} (${lot.partName}) across production CI/CD gates.`,
-    },
-    {
-      title: `[8D-D4 Root Cause] Trace CVE & SBOM checksums for ${lot.partNumber} ${lot.firmwareVersion ?? ''}`.trim(),
-      desc: `Audit upstream artifact from ${supplierName} and inspect sibling services sharing transitive dependencies.`,
-    },
-    {
-      title: `[8D-D5/D6 Rollback] Fail over to ${backupName} & verify SLA`,
-      desc: `Pin verified mirror build for ${lot.lotCode} and validate green health checks before lifting the Jira release hold.`,
-    },
-  ];
-}
-
 export async function spawnEightDActionPlan(params: {
   actorAccountId: string;
   projectKey: string;
@@ -560,7 +566,7 @@ export async function spawnEightDActionPlan(params: {
   const safeProject = assertNonEmptyText(params.projectKey, 'projectKey', 20);
   const scope = normalizeProjectKey(safeProject);
   if (scope === 'GLOBAL') {
-    throw new ValidationError('Authoritative Jira projectKey is required to spawn 8D tasks');
+    throw new ValidationError('Authoritative Jira projectKey is required to create remediation tasks');
   }
   const rawAssignee = optionalStringField(params.assigneeAccountId, 'assigneeAccountId');
   const safeAssigneeAccountId =
@@ -583,7 +589,21 @@ export async function spawnEightDActionPlan(params: {
   const backup = supplier?.backupSupplierId
     ? dataset.suppliers.find((s) => s.id === supplier.backupSupplierId)
     : undefined;
-  const tasks = buildEightDTasks(lot, supplier?.name ?? lot.supplierId, backup?.name ?? 'verified artifact mirror');
+  const affectedAssemblies = dataset.assemblies.filter((a) => a.lotIds.includes(lot.id));
+  const affectedAsmIds = new Set(affectedAssemblies.map((a) => a.id));
+  const relatedPackageCount = dataset.lots.filter(
+    (other) =>
+      other.id !== lot.id &&
+      (other.supplierId === lot.supplierId ||
+        dataset.assemblies.some((a) => affectedAsmIds.has(a.id) && a.lotIds.includes(other.id))),
+  ).length;
+  const tasks = buildRemediationTaskTemplates({
+    lot,
+    supplierName: supplier?.name,
+    backupSupplierName: backup?.name,
+    affectedServices: affectedAssemblies.map((a) => a.name),
+    relatedPackageCount,
+  });
 
   const createdKeys: string[] = [];
   const committed: string[] = [];
@@ -591,7 +611,7 @@ export async function spawnEightDActionPlan(params: {
   try {
     for (const task of tasks) {
       currentStage = 'createCapaJiraIssue';
-      const created = await createCapaJiraIssue(scope, task.title, task.desc, safeAssigneeAccountId);
+      const created = await createCapaJiraIssue(scope, task.title, task.description, safeAssigneeAccountId);
       if (created) {
         createdKeys.push(created.key);
         committed.push(`jiraIssue:${created.key}`);
@@ -618,7 +638,7 @@ export async function spawnEightDActionPlan(params: {
     }
 
     if (createdKeys.length === 0) {
-      throw new ValidationError(`Unable to create 8D tasks in project ${scope}; check Create Issues permission.`);
+      throw new ValidationError(`Unable to create remediation tasks in project ${scope}; check Create Issues permission.`);
     }
 
     currentStage = 'recordAuditEvent';
@@ -626,7 +646,7 @@ export async function spawnEightDActionPlan(params: {
       safeLotId,
       actorId,
       'CAPA_PLAN_SPAWNED',
-      `Spawned ${createdKeys.length} 8D Jira tasks (${createdKeys.join(', ')}) for ${lot.lotCode}`,
+      `Created ${createdKeys.length} remediation Jira task(s) (${createdKeys.join(', ')}) for ${lot.lotCode}`,
       scope,
     );
     committed.push('auditEvent');
@@ -639,7 +659,7 @@ export async function spawnEightDActionPlan(params: {
 
   const warning =
     createdKeys.length < tasks.length
-      ? `Created ${createdKeys.length} of ${tasks.length} 8D Jira tasks in ${scope}; remaining task creations failed.`
+      ? `Created ${createdKeys.length} of ${tasks.length} Jira remediation tasks in ${scope}; remaining task creations failed.`
       : undefined;
   return { lotCode: lot.lotCode, createdKeys, ...(warning ? { warning } : {}) };
 }

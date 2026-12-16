@@ -145,8 +145,13 @@ export const LotManagerModal: React.FC<Props> = ({
       }}
     >
       <div className="rt-modal">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500, color: 'var(--rt-ink)' }}>Register package release</h2>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500, color: 'var(--rt-ink)' }}>Add package release</h2>
+            <p className="rt-subtitle" style={{ margin: '4px 0 0' }}>
+              Manually track a package when a software bill of materials (SBOM) is unavailable. Deployment counts help estimate service impact.
+            </p>
+          </div>
           <button className="rt-btn rt-btn-compact" type="button" disabled={busy} onClick={onClose}>Close</button>
         </div>
         {displayedError && <div className="rt-banner rt-banner-error" role="alert">{displayedError}</div>}
@@ -169,10 +174,10 @@ export const LotManagerModal: React.FC<Props> = ({
             <input className="rt-input" placeholder="e.g. 2.1.0" value={firmwareVersion} onChange={(e) => setFirmwareVersion(e.target.value)} maxLength={48} />
           </label>
           <label className="rt-field" style={{ gridColumn: '1 / -1' }}>
-            <span>Package URL / PURL (Optional)</span>
+            <span>Package URL / PURL (optional)</span>
             <input
               className="rt-input"
-              placeholder="e.g. pkg:npm/%40core/rate-limiter@2.1.0 (leave blank for non-PURL legacy component)"
+              placeholder="e.g. pkg:npm/%40core/rate-limiter@2.1.0 (optional)"
               aria-label="Package URL (PURL)"
               value={purl}
               onChange={(e) => setPurl(e.target.value)}
@@ -180,7 +185,7 @@ export const LotManagerModal: React.FC<Props> = ({
             />
           </label>
           <label className="rt-field">
-            <span>Initial Release Gate</span>
+            <span>Initial release status</span>
             <select className="rt-select" value={status} onChange={(e) => setStatus(e.target.value as CreateLotFormPayload['status'])}>
               <option value="AT_RISK">At Risk</option>
               <option value="QUARANTINED">On Hold</option>
@@ -188,14 +193,14 @@ export const LotManagerModal: React.FC<Props> = ({
             </select>
           </label>
           <div className="rt-field">
-            <span>Est. Deployments / Node Cost (USD) *</span>
+            <span>Deployments &amp; hourly/unit cost model (USD) *</span>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
                 className="rt-input"
                 type="number"
                 min={1}
                 step={1}
-                placeholder="e.g. 100"
+                placeholder="Qty (e.g. 100)"
                 aria-label="Estimated deployed instances"
                 value={unitCount}
                 onChange={(e) => setUnitCount(e.target.value)}
@@ -205,12 +210,15 @@ export const LotManagerModal: React.FC<Props> = ({
                 type="number"
                 min={0.01}
                 step="any"
-                placeholder="e.g. 50"
+                placeholder="USD (e.g. 50)"
                 aria-label="Estimated cost per node in USD"
                 value={unitCostUsd}
                 onChange={(e) => setUnitCostUsd(e.target.value)}
               />
             </div>
+            <span style={{ fontSize: 11, color: 'var(--rt-ink-muted)', fontWeight: 400 }}>
+              Required by the SLA exposure calculator; enter positive values (&gt; 0).
+            </span>
           </div>
 
           <div className="rt-field" style={{ gridColumn: '1 / -1' }}>
@@ -260,7 +268,7 @@ export const LotManagerModal: React.FC<Props> = ({
                   <option value="SOC2_TYPE_II">SOC 2 Type II</option>
                   <option value="ISO_27001">ISO 27001</option>
                 </select>
-                <input className="rt-input" type="number" min={1} max={500000} aria-label="Daily SLA Penalty USD" placeholder="SLA $/day" value={newAssemblySlaPerDay} onChange={(e) => setNewAssemblySlaPerDay(e.target.value)} />
+                <input className="rt-input" type="number" min={1} max={500000} aria-label="Daily SLA Penalty USD" placeholder="Downtime SLA $/day (required for new service)" value={newAssemblySlaPerDay} onChange={(e) => setNewAssemblySlaPerDay(e.target.value)} />
               </div>
             ) : (
               <select className="rt-select" aria-label="Existing Downstream Service" value={assemblyId} onChange={(e) => setAssemblyId(e.target.value)}>

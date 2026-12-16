@@ -21,6 +21,25 @@ export const POLICY_SEVERITY_OPTIONS: ReadonlyArray<{
 
 export type SeverityFilter = 'ALL' | VulnerabilitySeverity;
 export type ApplicabilityFilter = 'ALL' | ApplicabilityStatus;
+export type FindingSortField = 'NONE' | 'SEVERITY' | 'APPLICABILITY' | 'PACKAGE' | 'ADVISORY';
+export type SortDirection = 'asc' | 'desc';
+
+const SEVERITY_RANK: Record<VulnerabilitySeverity, number> = {
+  CRITICAL: 0,
+  HIGH: 1,
+  MEDIUM: 2,
+  LOW: 3,
+  INFO: 4,
+  NONE: 5,
+  UNKNOWN: 6,
+};
+
+const APPLICABILITY_RANK: Record<ApplicabilityStatus, number> = {
+  AFFECTED: 0,
+  UNKNOWN: 1,
+  FIXED: 2,
+  NOT_AFFECTED: 3,
+};
 
 export interface ManualTriageInput {
   findingId: string;
@@ -46,6 +65,8 @@ export function filterAndPaginateFindings(params: {
   severityFilter: SeverityFilter;
   applicabilityFilter: ApplicabilityFilter;
   searchQuery?: string;
+  sortBy?: FindingSortField;
+  sortDir?: SortDirection;
   page: number;
   pageSize?: number;
 }): PaginatedFindingsResult {
@@ -79,12 +100,41 @@ export function filterAndPaginateFindings(params: {
     return haystack.includes(q);
   });
 
+  const sortBy = params.sortBy ?? 'NONE';
+  const dirMult = params.sortDir === 'desc' ? -1 : 1;
+  const sorted =
+    sortBy === 'NONE'
+      ? filtered
+      : [...filtered].sort((a, b) => {
+          const advA = params.advisoriesById.get(a.advisoryId);
+          const advB = params.advisoriesById.get(b.advisoryId);
+          let cmp = 0;
+          if (sortBy === 'SEVERITY') {
+            const rankA = SEVERITY_RANK[advA?.primarySeverity ?? 'UNKNOWN'] ?? 9;
+            const rankB = SEVERITY_RANK[advB?.primarySeverity ?? 'UNKNOWN'] ?? 9;
+            cmp = rankA - rankB;
+          } else if (sortBy === 'APPLICABILITY') {
+            cmp =
+              (APPLICABILITY_RANK[a.applicabilityStatus] ?? 9) -
+              (APPLICABILITY_RANK[b.applicabilityStatus] ?? 9);
+          } else if (sortBy === 'PACKAGE') {
+            const pkgA = params.lotNamesById.get(a.lotId) ?? a.lotId;
+            const pkgB = params.lotNamesById.get(b.lotId) ?? b.lotId;
+            cmp = pkgA.localeCompare(pkgB);
+          } else if (sortBy === 'ADVISORY') {
+            const idA = advA?.primaryId ?? a.advisoryId;
+            const idB = advB?.primaryId ?? b.advisoryId;
+            cmp = idA.localeCompare(idB);
+          }
+          return cmp * dirMult;
+        });
+
   const totalCount = params.findings.length;
-  const filteredCount = filtered.length;
+  const filteredCount = sorted.length;
   const totalPages = Math.max(1, Math.ceil(filteredCount / pageSize));
   const currentPage = Math.max(1, Math.min(Math.floor(params.page) || 1, totalPages));
   const startIdx = (currentPage - 1) * pageSize;
-  const visibleFindings = filtered.slice(startIdx, startIdx + pageSize);
+  const visibleFindings = sorted.slice(startIdx, startIdx + pageSize);
 
   return {
     totalCount,
@@ -174,5 +224,112 @@ export function buildManualTriagePayload(input: {
     applicabilityStatus: input.applicabilityStatus,
     recommendedUpgrade: cleanUpgrade.length > 0 ? cleanUpgrade : null,
     analysisDetail: cleanDetail.length > 0 ? cleanDetail : null,
+  };
+}
+
+export interface SeverityBreakdownBucket {
+  severity: VulnerabilitySeverity;
+  label: string;
+  count: number;
+  openCount: number;
+  affectedCount: number;
+  unknownCount: number;
+  fixedCount: number;
+  notAffectedCount: number;
+  pct: number;
+}
+
+export interface SeverityBreakdownResult {
+  total: number;
+  openCount: number;
+  affectedCount: number;
+  unknownCount: number;
+  buckets: SeverityBreakdownBucket[];
+}
+
+const ORDERED_BREAKDOWN_SEVERITIES: ReadonlyArray<{ severity: VulnerabilitySeverity; label: string }> = [
+  { severity: 'CRITICAL', label: 'Critical' },
+  { severity: 'HIGH', label: 'High' },
+  { severity: 'MEDIUM', label: 'Medium' },
+  { severity: 'LOW', label: 'Low' },
+];
+
+export function computeSeverityBreakdown(
+  findings: ReadonlyArray<PackageFindingRecord>,
+  advisoriesById: ReadonlyMap<string, AdvisoryRecord>,
+  lotIdFilter?: string,
+): SeverityBreakdownResult {
+  const scoped = lotIdFilter ? findings.filter((f) => f.lotId === lotIdFilter) : findings;
+  const map = new Map<VulnerabilitySeverity, SeverityBreakdownBucket>();
+  const ensure = (severity: VulnerabilitySeverity, label: string): SeverityBreakdownBucket => {
+    const existing = map.get(severity);
+    if (existing) return existing;
+    const created: SeverityBreakdownBucket = {
+      severity,
+      label,
+      count: 0,
+      openCount: 0,
+      affectedCount: 0,
+      unknownCount: 0,
+      fixedCount: 0,
+      notAffectedCount: 0,
+      pct: 0,
+    };
+    map.set(severity, created);
+    return created;
+  };
+
+  for (const item of ORDERED_BREAKDOWN_SEVERITIES) {
+    ensure(item.severity, item.label);
+  }
+
+  let openCount = 0;
+  let affectedCount = 0;
+  let unknownCount = 0;
+
+  for (const f of scoped) {
+    const rawSev = advisoriesById.get(f.advisoryId)?.primarySeverity ?? 'UNKNOWN';
+    const normalizedSev: VulnerabilitySeverity =
+      rawSev === 'CRITICAL' || rawSev === 'HIGH' || rawSev === 'MEDIUM' || rawSev === 'LOW'
+        ? rawSev
+        : 'UNKNOWN';
+    const bucket = ensure(
+      normalizedSev,
+      normalizedSev === 'UNKNOWN' ? 'Unrated' : normalizedSev.charAt(0) + normalizedSev.slice(1).toLowerCase(),
+    );
+    bucket.count += 1;
+    if (f.applicabilityStatus === 'AFFECTED') {
+      bucket.openCount += 1;
+      bucket.affectedCount += 1;
+      openCount += 1;
+      affectedCount += 1;
+    } else if (f.applicabilityStatus === 'UNKNOWN') {
+      bucket.openCount += 1;
+      bucket.unknownCount += 1;
+      openCount += 1;
+      unknownCount += 1;
+    } else if (f.applicabilityStatus === 'FIXED') {
+      bucket.fixedCount += 1;
+    } else if (f.applicabilityStatus === 'NOT_AFFECTED') {
+      bucket.notAffectedCount += 1;
+    }
+  }
+
+  const total = scoped.length;
+  const baseOrder: SeverityBreakdownBucket[] = ORDERED_BREAKDOWN_SEVERITIES.map((item) => {
+    const b = map.get(item.severity)!;
+    return { ...b, pct: total > 0 ? Math.round((b.count / total) * 100) : 0 };
+  });
+  const unknownBucket = map.get('UNKNOWN');
+  if (unknownBucket && unknownBucket.count > 0) {
+    baseOrder.push({ ...unknownBucket, pct: total > 0 ? Math.round((unknownBucket.count / total) * 100) : 0 });
+  }
+
+  return {
+    total,
+    openCount,
+    affectedCount,
+    unknownCount,
+    buckets: baseOrder,
   };
 }

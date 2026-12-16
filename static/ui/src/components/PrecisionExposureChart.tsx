@@ -190,13 +190,19 @@ export const PrecisionExposureChart: React.FC<Props> = ({
           </div>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 12, color: 'var(--rt-ink-subtle)', fontVariantNumeric: 'tabular-nums' }}>
-          <span>Single-registry risk <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{fmea.spofRiskPct}%</span></span>
+          <span>Single-source dependency risk <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{fmea.spofRiskPct}%</span></span>
           <span>·</span>
-          <span>Mirror buffer <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{fmea.bufferHours}h</span></span>
+          <span>
+            {fmea.hasQualifiedBackup ? (
+              <>Fallback buffer <span style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>{fmea.bufferHours}h</span></>
+            ) : (
+              'No qualified backup source'
+            )}
+          </span>
           {fmea.capacityShortfallUnits > 0 && (
             <>
               <span>·</span>
-              <span style={{ color: 'var(--rt-danger-ink)', fontWeight: 500 }}>Mirror shortfall {fmea.capacityShortfallUnits}/wk</span>
+              <span style={{ color: 'var(--rt-danger-ink)', fontWeight: 500 }}>Capacity gap {fmea.capacityShortfallUnits}/wk</span>
             </>
           )}
         </div>
@@ -240,7 +246,7 @@ export const PrecisionExposureChart: React.FC<Props> = ({
                 y={y + 4}
                 textAnchor="end"
                 fontSize="11"
-                fill="#64748b"
+                fill="#526074"
                 style={{ fontVariantNumeric: 'tabular-nums' }}
               >
                 {formatAxisUsd(tickVal)}
@@ -265,7 +271,7 @@ export const PrecisionExposureChart: React.FC<Props> = ({
                 textAnchor="middle"
                 fontSize="11"
                 fontWeight={isFocused ? '500' : '400'}
-                fill={isFocused ? '#0f172a' : '#64748b'}
+                fill={isFocused ? '#0f172a' : '#526074'}
                 style={{ fontVariantNumeric: 'tabular-nums' }}
               >
                 D{p.day}
@@ -310,13 +316,13 @@ export const PrecisionExposureChart: React.FC<Props> = ({
               Day {activeDay} exposure
             </text>
             <text x="12" y="34" fontSize="11" fill="#475569" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              Delay patch: ${delayedAtDay.toLocaleString()}
+              Wait for update: ${delayedAtDay.toLocaleString()}
             </text>
             <text x="12" y="50" fontSize="11" fill="#475569" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              Freeze deploys: ${quarantineAtDay.toLocaleString()}
+              Hold deployments: ${quarantineAtDay.toLocaleString()}
             </text>
             <text x="12" y="66" fontSize="11" fontWeight="500" fill="#15803d" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              Fallback mirror: ${rerouteAtDay.toLocaleString()}
+              Use backup source: ${rerouteAtDay.toLocaleString()}
             </text>
           </g>
         )}
@@ -341,20 +347,20 @@ export const PrecisionExposureChart: React.FC<Props> = ({
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 12, height: 2, background: '#dc2626', display: 'inline-block' }} />
-            Delay patch (${delayedAtDay.toLocaleString()})
+            Wait for update (${delayedAtDay.toLocaleString()})
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 12, height: 0, borderTop: '2px dashed #0052cc', display: 'inline-block' }} />
-            Freeze deploys (${quarantineAtDay.toLocaleString()})
+            Hold deployments (${quarantineAtDay.toLocaleString()})
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 12, height: 2, background: '#16a34a', display: 'inline-block' }} />
-            Fallback mirror (${rerouteAtDay.toLocaleString()})
+            Use backup source (${rerouteAtDay.toLocaleString()})
           </span>
         </div>
 
         <div style={{ fontSize: 12, color: 'var(--rt-ink-muted)' }}>
-          Day {activeDay} mix: Rollback ${scrapAtDay.toLocaleString()} ({scrapPct}%) · Freeze ${wipAtDay.toLocaleString()} ({wipPct}%) · SLA ${fieldAtDay.toLocaleString()} ({fieldPct}%)
+          Modeled Day {activeDay} mix: Rollback ${scrapAtDay.toLocaleString()} ({scrapPct}%) · Hold ${wipAtDay.toLocaleString()} ({wipPct}%) · SLA ${fieldAtDay.toLocaleString()} ({fieldPct}%)
         </div>
       </div>
     </div>
