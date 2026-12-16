@@ -21,7 +21,7 @@ type CategoryFilter = 'ALL' | 'PACKAGE' | 'SERVICE' | 'GOVERNANCE';
 
 const NODE_W = 186;
 const NODE_H = 68;
-const COL_GAP = 242;
+const COL_GAP = 304;
 const ROW_GAP = 100;
 const TOP_PAD = 44;
 const MAX_VISIBLE_PER_HOP = 5;
@@ -70,9 +70,9 @@ function statusStroke(status: string): string {
 }
 
 function hopHeading(hop: number): string {
-  if (hop === 0) return 'Level 0 · Source package';
-  if (hop === 1) return 'Level 1 · Affected services';
-  if (hop === 2) return 'Level 2 · Runbooks & goals';
+  if (hop === 0) return 'Level 0 · Selected release';
+  if (hop === 1) return 'Level 1 · Connected records';
+  if (hop === 2) return 'Level 2 · Downstream & goals';
   return `Level ${hop} · Governance`;
 }
 
@@ -174,7 +174,7 @@ export const BlastGraphCanvas: React.FC<Props> = ({
       const c2x = x2 - (forward ? handle : -handle);
       const d = `M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}`;
 
-      const t = forward ? 0.62 : 0.34;
+      const t = forward ? 0.74 : 0.26;
       const omt = 1 - t;
       const lx = omt ** 3 * x1 + 3 * omt ** 2 * t * c1x + 3 * omt * t ** 2 * c2x + t ** 3 * x2;
       const ly = omt ** 3 * y1 + 3 * omt ** 2 * t * y1 + 3 * omt * t ** 2 * y2 + t ** 3 * y2;
@@ -210,7 +210,6 @@ export const BlastGraphCanvas: React.FC<Props> = ({
             strokeWidth={item.isActive ? 2 : 1.25}
             strokeLinecap="round"
             opacity={item.isActive ? 0.92 : 0.65}
-            className={item.isActive && item.isDanger ? 'rt-edge-pulse' : undefined}
             markerEnd={markerEnd}
           />
         );
@@ -307,7 +306,15 @@ export const BlastGraphCanvas: React.FC<Props> = ({
               setTraceSelectedOnly(false);
               setExpandedHops({});
               if (wrapRef.current) {
-                wrapRef.current.scrollTo({ left: 0, top: 0, behavior: 'smooth' });
+                const prefersReducedMotion =
+                  typeof window !== 'undefined' &&
+                  typeof window.matchMedia === 'function' &&
+                  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                wrapRef.current.scrollTo({
+                  left: 0,
+                  top: 0,
+                  behavior: prefersReducedMotion ? 'auto' : 'smooth',
+                });
               }
             }}
           >

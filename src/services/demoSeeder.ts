@@ -1,3 +1,4 @@
+import { buildPackageTrackingTaskTemplate } from '../domain/jiraIssueTemplates';
 import { Assembly, ComponentLot, LinkedArtifact, LotEdge, Supplier } from '../domain/types';
 import { assertNonEmptyText, normalizeProjectKey, ValidationError } from '../domain/validation';
 import {
@@ -272,6 +273,21 @@ export async function seedRecallScenario(params: {
       counts.edges += 1;
     }
 
+    const rootLotSpec = lots[0];
+    const rootSupplierName = suppliers.find((s) => s.id === rootLotSpec.supplierId)?.name;
+    const rootServiceNames = assemblies.filter((a) => a.lotIds.includes(rootLotId)).map((a) => a.name);
+    const demoTask = buildPackageTrackingTaskTemplate({
+      lotCode: rootLotSpec.lotCode,
+      partNumber: rootLotSpec.partNumber,
+      partName: rootLotSpec.partName,
+      firmwareVersion: rootLotSpec.firmwareVersion,
+      status: rootLotSpec.status,
+      unitCount: rootLotSpec.unitCount,
+      sourceName: rootSupplierName,
+      serviceNames: rootServiceNames,
+      note: 'Demo dataset release hold for RecallTwin gate exploration.',
+    });
+
     if (!createdIssueKey && scope) {
       stage = 'scanOrCreateJiraIssue';
       const existingIssues = await scanProjectJiraIssues(scope, lots);
@@ -281,8 +297,8 @@ export async function seedRecallScenario(params: {
       } else {
         const created = await createCapaJiraIssue(
           scope,
-          '[Release Hold] REL-2610-402B @acme/auth-jwt v4.2.1 Signature Validation Bypass',
-          'SCA pipeline flagged signature validation bypass CVE-2026-4108 in @acme/auth-jwt (npm Upstream Registry, v4.2.1). Build REL-2610-402B placed on release hold while routing production services to Internal Artifact Mirror.',
+          demoTask.title,
+          demoTask.description,
           actorId,
         );
         if (created) {
@@ -298,7 +314,7 @@ export async function seedRecallScenario(params: {
         id: artJiraId,
         kind: 'JIRA_ISSUE',
         externalKey: createdIssueKey,
-        title: 'Release Hold: @acme/auth-jwt v4.2.1 Signature Bypass',
+        title: demoTask.title.slice(0, 140),
         ownerAccountId: actorId,
         status: 'IN_PROGRESS',
         url: `/browse/${createdIssueKey}`,

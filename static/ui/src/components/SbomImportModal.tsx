@@ -130,10 +130,10 @@ export const SbomImportModal: React.FC<Props> = ({ busy, submitError, onClose, o
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500, color: 'var(--rt-ink)' }}>
-              Import CycloneDX SBOM
+              Import package list (CycloneDX SBOM)
             </h2>
             <p className="rt-subtitle" style={{ margin: '4px 0 0' }}>
-              Supports offline CycloneDX JSON 1.4, 1.5, and 1.6 up to {MAX_SBOM_UPLOAD_BYTES.toLocaleString()} bytes
+              Supports CycloneDX 1.4, 1.5, and 1.6 JSON files up to {MAX_SBOM_UPLOAD_BYTES.toLocaleString()} bytes
             </p>
           </div>
           <button className="rt-btn rt-btn-compact" type="button" disabled={isLocked} onClick={onClose}>
@@ -189,7 +189,7 @@ export const SbomImportModal: React.FC<Props> = ({ busy, submitError, onClose, o
               Cancel
             </button>
             <button className="rt-btn rt-btn-primary" type="submit" disabled={isLocked || !rawBody.trim()}>
-              {isLocked ? 'Ingesting SBOM...' : 'Ingest SBOM'}
+              {isLocked ? 'Importing package list...' : 'Import package list'}
             </button>
           </div>
         </form>

@@ -27,10 +27,25 @@ export async function createCapaJiraIssue(
   const typesRes = await api.asUser().requestJira(route`/rest/api/3/issue/createmeta/${safeProject}/issuetypes`);
   let issueTypeName = 'Task';
   if (typesRes.ok) {
-    const meta = (await typesRes.json()) as { issueTypes?: Array<{ name?: string; subtask?: boolean }> };
-    const topLevel = meta.issueTypes?.find((t) => !t.subtask && t.name);
-    if (topLevel?.name) {
-      issueTypeName = topLevel.name;
+    const meta = (await typesRes.json()) as {
+      issueTypes?: Array<{ name?: string; subtask?: boolean; hierarchyLevel?: number }>;
+      values?: Array<{ name?: string; subtask?: boolean; hierarchyLevel?: number }>;
+    };
+    const candidates = Array.isArray(meta.issueTypes)
+      ? meta.issueTypes
+      : Array.isArray(meta.values)
+        ? meta.values
+        : [];
+    const taskType = candidates.find(
+      (t) =>
+        !t.subtask &&
+        t.hierarchyLevel !== -1 &&
+        t.hierarchyLevel !== 1 &&
+        typeof t.name === 'string' &&
+        t.name.trim().toLowerCase() === 'task',
+    );
+    if (taskType?.name) {
+      issueTypeName = taskType.name.trim();
     }
   }
 
