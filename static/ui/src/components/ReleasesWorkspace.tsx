@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@forge/bridge';
 import {
   AdvisoryRecord,
@@ -17,16 +17,14 @@ import {
   VulnerabilityGatePolicy,
 } from '../types';
 import {
+  buildActorNameMap,
   formatAuditAction,
-  formatCorrelationMatchText,
-  formatFriendlyTimestamp,
   formatLotStatus,
   formatPackageDisplayName,
-  formatPackageRegistryLabel,
-  formatSourceVerification,
+  formatPackageParts,
   formatStandard,
   formatVulnerabilitySeverity,
-  describeApplicabilityPlain,
+  resolveActorDisplay,
 } from '../utils/editorialFormat';
 import {
   MAX_BULK_HOLD_SELECTION,
@@ -34,7 +32,6 @@ import {
   toggleBoundedBulkSelection,
 } from '../utils/issueGateDisplay';
 import {
-  formatTrackedDeployments,
   getContextualHoldAction,
   getScopedLinkedJiraIssues,
   RELEASE_HEALTH_STATES,
@@ -44,9 +41,15 @@ import {
 } from '../utils/navigationModel';
 import { SeverityFilter } from '../utils/vulnFindingsView';
 import { BlastGraphCanvas } from './BlastGraphCanvas';
-import { SecurityOverviewBar } from './SecurityOverviewBar';
 import { SimulationPanel } from './SimulationPanel';
 import { TechnicalDetailsDisclosure } from './TechnicalDetailsDisclosure';
+import {
+  ActorAvatarBadge,
+  AlertCircleIcon,
+  PackageEcosystemIcon,
+  SearchIcon,
+} from './UiIcons';
+import { downloadSampleCycloneDxSbom } from './SbomImportModal';
 
 interface ScannedIssue {
   key: string;
@@ -80,13 +83,17 @@ interface Props {
   simulation: SimulationDelta | null;
   comparisons: SimulationDelta[];
   busy: boolean;
+  loading?: boolean;
   searchInputRef: React.RefObject<HTMLInputElement>;
   healthFilter: ReleaseHealthFilter;
   onChangeHealthFilter: (filter: ReleaseHealthFilter) => void;
   severityFilter: SeverityFilter;
   onChangeSeverityFilter: (severity: SeverityFilter) => void;
+  commandPaletteOpen?: boolean;
   externalGraphTrigger?: number;
   externalSimulatorTrigger?: number;
+  externalConfirmTaskTrigger?: number;
+  onConsumeExternalTriggers?: () => void;
   onSelectLot: (lotId: string) => void;
   onSelectNode: (nodeId: string) => void;
   onChangeMaxHops: (hops: number) => void;
@@ -95,7 +102,7 @@ interface Props {
   onCascadeHold: (lotIds: string[]) => Promise<void>;
   onLinkIssue: (lotId: string, issueKey: string) => Promise<void>;
   onAssignSme: (accountId: string, displayName: string, rationale: string, issueKey: string) => Promise<void>;
-  onSpawnTasks: () => Promise<void>;
+  onSpawnTasks: (mode?: 'SINGLE_TASK' | 'THREE_STEP_PLAN') => Promise<void>;
   onPublishReport: () => Promise<void>;
   onSimulate: (scenario: 'QUARANTINE_NOW' | 'REROUTE_BACKUP' | 'DELAYED_RECALL') => void;
   onDelayDaysChange: (days: number) => void;
@@ -110,11 +117,18 @@ interface Props {
   onOpenSafeUrl: (url?: string) => Promise<void>;
 }
 
-const STATUS_DOT: Record<ComponentLot['status'], string> = {
-  QUARANTINED: 'var(--rt-danger)',
-  AT_RISK: 'var(--rt-warning)',
-  CLEARED: 'var(--rt-positive)',
-};
+function formatShortMonthDay(iso?: string | null): string {
+  if (!iso) return '';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function formatStatusLozengeLabel(status: ComponentLot['status']): string {
+  if (status === 'QUARANTINED') return 'On hold';
+  if (status === 'AT_RISK') return 'Needs review';
+  return 'Ready';
+}
 
 export const ReleasesWorkspace: React.FC<Props> = ({
   dataset,
@@ -140,13 +154,17 @@ export const ReleasesWorkspace: React.FC<Props> = ({
   simulation,
   comparisons,
   busy,
+  loading = false,
   searchInputRef,
   healthFilter,
   onChangeHealthFilter,
   severityFilter,
   onChangeSeverityFilter,
+  commandPaletteOpen = false,
   externalGraphTrigger = 0,
   externalSimulatorTrigger = 0,
+  externalConfirmTaskTrigger = 0,
+  onConsumeExternalTriggers,
   onSelectLot,
   onSelectNode,
   onChangeMaxHops,
@@ -162,11 +180,11 @@ export const ReleasesWorkspace: React.FC<Props> = ({
   onScopePctChange,
   onExportReport,
   onOpenSecurityInbox,
-  onInspectFinding,
+  onInspectFinding: _onInspectFinding,
   onOpenCommandPalette,
   onOpenActivityLog,
   onOpenSbomImport,
-  onOpenAddRelease,
+  onOpenAddRelease: _onOpenAddRelease,
   onOpenSafeUrl,
 }) => {
   const statusFilter = healthFilter;
@@ -182,14 +200,33 @@ export const ReleasesWorkspace: React.FC<Props> = ({
   const [confirmRelatedHold, setConfirmRelatedHold] = useState<boolean>(false);
   const [confirmTasks, setConfirmTasks] = useState<boolean>(false);
   const [creatingTasks, setCreatingTasks] = useState<boolean>(false);
+  const taskSpawnLockRef = useRef<boolean>(false);
   const [showGraphModal, setShowGraphModal] = useState<boolean>(false);
   const [showSimulator, setShowSimulator] = useState<boolean>(subView === 'SIMULATOR');
   const [showOwnerTools, setShowOwnerTools] = useState<boolean>(subView === 'OWNER');
-  const [showReleaseActivity, setShowReleaseActivity] = useState<boolean>(false);
+  const [showMoreMenu, setShowMoreMenu] = useState<boolean>(false);
+  const [showTechDetails, setShowTechDetails] = useState<boolean>(false);
   const [targetIssueKey, setTargetIssueKey] = useState<string>('');
   const [scanningIssues, setScanningIssues] = useState<boolean>(false);
   const [scannedIssues, setScannedIssues] = useState<ScannedIssue[] | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
+  const overflowRef = useRef<HTMLDivElement | null>(null);
+  const ownerSectionRef = useRef<HTMLDivElement | null>(null);
+  const focusOwnerOnOpenRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!showOwnerTools || !focusOwnerOnOpenRef.current) return;
+    focusOwnerOnOpenRef.current = false;
+    const container = ownerSectionRef.current;
+    if (!container) return;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    container.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'nearest' });
+    const target = container.querySelector<HTMLElement>('button, select, input');
+    target?.focus();
+  }, [showOwnerTools, selectedLotId]);
 
   useEffect(() => {
     if (subView === 'SIMULATOR') {
@@ -202,24 +239,46 @@ export const ReleasesWorkspace: React.FC<Props> = ({
   useEffect(() => {
     if (externalGraphTrigger > 0) {
       setShowGraphModal(true);
+      onConsumeExternalTriggers?.();
     }
-  }, [externalGraphTrigger]);
+  }, [externalGraphTrigger, onConsumeExternalTriggers]);
 
   useEffect(() => {
     if (externalSimulatorTrigger > 0) {
       setShowSimulator(true);
+      onConsumeExternalTriggers?.();
     }
-  }, [externalSimulatorTrigger]);
+  }, [externalSimulatorTrigger, onConsumeExternalTriggers]);
+
+  useEffect(() => {
+    if (externalConfirmTaskTrigger > 0) {
+      setConfirmTasks(true);
+      onConsumeExternalTriggers?.();
+    }
+  }, [externalConfirmTaskTrigger, onConsumeExternalTriggers]);
 
   useEffect(() => {
     setConfirmHoldStatus(null);
     setConfirmRelatedHold(false);
     setConfirmTasks(false);
+    setShowMoreMenu(false);
+    setShowTechDetails(false);
     setHoldReasonDraft('');
   }, [selectedLotId]);
 
   useEffect(() => {
-    if (!showGraphModal && !showSimulator) return;
+    if (!showMoreMenu) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (overflowRef.current && !overflowRef.current.contains(e.target as Node)) {
+        setShowMoreMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [showMoreMenu]);
+
+  useEffect(() => {
+    if ((!showGraphModal && !showSimulator) || commandPaletteOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setShowGraphModal(false);
@@ -228,7 +287,7 @@ export const ReleasesWorkspace: React.FC<Props> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [showGraphModal, showSimulator]);
+  }, [showGraphModal, showSimulator, commandPaletteOpen]);
 
   const identityByLotId = useMemo(
     () => new Map(packageIdentities.map((p) => [p.lotId, p])),
@@ -245,6 +304,10 @@ export const ReleasesWorkspace: React.FC<Props> = ({
   const advisoryById = useMemo(
     () => new Map(advisories.map((a) => [a.id, a])),
     [advisories],
+  );
+  const actorMap = useMemo(
+    () => buildActorNameMap({ rankedSmes: twg.rankedSmes, artifacts: dataset.artifacts }),
+    [twg.rankedSmes, dataset.artifacts],
   );
 
   const findingsByLotId = useMemo(() => {
@@ -288,6 +351,12 @@ export const ReleasesWorkspace: React.FC<Props> = ({
     const q = searchQuery.trim().toLowerCase();
     const filtered = dataset.lots.filter((lot) => {
       if (statusFilter !== 'ALL' && lot.status !== statusFilter) return false;
+      if (severityFilter !== 'ALL') {
+        const lotSevs = (findingsByLotId.get(lot.id) ?? []).map(
+          (f) => advisoryById.get(f.advisoryId)?.primarySeverity ?? 'UNKNOWN',
+        );
+        if (!lotSevs.includes(severityFilter)) return false;
+      }
       if (!q) return true;
       const sup = supplierById.get(lot.supplierId)?.name ?? '';
       const services = dataset.assemblies
@@ -324,7 +393,7 @@ export const ReleasesWorkspace: React.FC<Props> = ({
       const cmp = rank[a.status] - rank[b.status];
       return (cmp !== 0 ? cmp : a.lotCode.localeCompare(b.lotCode)) * dir;
     });
-  }, [dataset.lots, dataset.assemblies, supplierById, identityByLotId, findingsByLotId, searchQuery, statusFilter, sortField, sortAsc]);
+  }, [dataset.lots, dataset.assemblies, supplierById, identityByLotId, findingsByLotId, advisoryById, searchQuery, statusFilter, severityFilter, sortField, sortAsc]);
 
   const toggleSort = (field: 'STATUS' | 'NAME' | 'SERVICES') => {
     if (sortField === field) {
@@ -343,11 +412,10 @@ export const ReleasesWorkspace: React.FC<Props> = ({
       onSelectLot(visibleLots[0].id);
     }
   }, [statusFilter, visibleLots, selectedLotId, onSelectLot]);
+
   const currentIdentity = currentLot ? identityByLotId.get(currentLot.id) : undefined;
-  const currentSupplier = currentLot ? supplierById.get(currentLot.supplierId) : undefined;
+  const currentParts = formatPackageParts(currentLot, currentIdentity);
   const currentLotLabel = currentLot ? formatPackageDisplayName(currentLot, currentIdentity) : 'Release';
-  const currentSourceVer = formatSourceVerification(currentIdentity);
-  const currentRegistry = formatPackageRegistryLabel(currentIdentity, currentSupplier);
   const currentFindings = currentLot ? (findingsByLotId.get(currentLot.id) ?? []) : [];
   const currentAffectedCount = currentFindings.filter((f) => f.applicabilityStatus === 'AFFECTED').length;
   const currentUnknownCount = currentFindings.filter((f) => f.applicabilityStatus === 'UNKNOWN').length;
@@ -390,6 +458,7 @@ export const ReleasesWorkspace: React.FC<Props> = ({
   });
 
   const holdAction = getContextualHoldAction(currentLot?.status);
+  const holdButtonLabel = currentLot?.status === 'QUARANTINED' ? 'Remove hold' : 'Put on hold';
   const activeIssue = currentLinkedIssues.find((i) => i.externalKey === targetIssueKey) ?? currentLinkedIssues[0];
   const siblingExposed = telemetry?.siblingCorrelations ?? [];
   const unquarantinedSiblingIds = siblingExposed.filter((s) => s.status !== 'QUARANTINED').map((s) => s.lotId);
@@ -400,6 +469,44 @@ export const ReleasesWorkspace: React.FC<Props> = ({
       (evt) => evt.lot_id === currentLot.id || evt.lot_id === currentLot.lotCode,
     );
   }, [auditEvents, currentLot]);
+
+  const relatedPackageNames = useMemo(() => {
+    if (!currentLot) return [];
+    const seen = new Set<string>([currentLot.id]);
+    const names: string[] = [];
+    for (const s of siblingExposed) {
+      if (seen.has(s.lotId)) continue;
+      seen.add(s.lotId);
+      const lot = dataset.lots.find((l) => l.id === s.lotId);
+      names.push(lot ? formatPackageDisplayName(lot, identityByLotId.get(lot.id)) : s.partName);
+    }
+    if (names.length === 0) {
+      const currentSbomIds = new Set(
+        sbomComponents.filter((c) => c.lotId === currentLot.id).map((c) => c.sbomId),
+      );
+      for (const comp of sbomComponents) {
+        if (!currentSbomIds.has(comp.sbomId) || seen.has(comp.lotId)) continue;
+        seen.add(comp.lotId);
+        const lot = dataset.lots.find((l) => l.id === comp.lotId);
+        if (lot) {
+          names.push(formatPackageDisplayName(lot, identityByLotId.get(lot.id)));
+        }
+      }
+    }
+    return names;
+  }, [currentLot, siblingExposed, dataset.lots, identityByLotId, sbomComponents]);
+
+  const latestActivitySummary = useMemo(() => {
+    const latest = currentAuditEvents[0];
+    if (!latest) return 'No recent activity';
+    const actionLabel =
+      latest.action_type.includes('QUARANTIN') || latest.action_type === 'STATUS_QUARANTINED'
+        ? 'Hold placed'
+        : formatAuditAction(latest.action_type);
+    const dateStr = formatShortMonthDay(latest.created_at);
+    const actor = resolveActorDisplay(latest.actor_account_id, actorMap, latest.detail);
+    return `${actionLabel}${dateStr ? ` on ${dateStr}` : ''} by ${actor.displayName}`;
+  }, [currentAuditEvents, actorMap]);
 
   const displayGraphNodes = useMemo(() => {
     return (blast?.graphNodes ?? []).map((node) => {
@@ -426,146 +533,108 @@ export const ReleasesWorkspace: React.FC<Props> = ({
     }
   }
 
-  return (
-    <div style={{ display: 'grid', gap: 16 }}>
-      <div className="rt-page-header" style={{ marginBottom: 0 }}>
-        <div>
-          <h1 className="rt-title">Releases</h1>
-          <p className="rt-subtitle">
-            Filter by release health or severity, inspect impact, and run contextual governance actions.
-          </p>
-        </div>
-        <div className="rt-actions">
-          <button type="button" className="rt-btn" disabled={busy} onClick={onOpenAddRelease}>
-            + Add release
-          </button>
-          <button type="button" className="rt-btn rt-btn-primary" disabled={busy} onClick={onOpenSbomImport}>
-            Import SBOM
-          </button>
-        </div>
-      </div>
-
-      {/* INTEGRATED OPERATIONAL STRIP: A. Release Health + B. Security Overview */}
-      <div className="rt-ops-strip">
-        <section className="rt-ops-panel" aria-label="Release Health">
-          <div className="rt-ops-panel-head">
-            <div>
-              <h2 className="rt-ops-heading">Release Health</h2>
-              <p className="rt-ops-sub">
-                {statusCounts.ALL} tracked {statusCounts.ALL === 1 ? 'release' : 'releases'} in project scope
-              </p>
-            </div>
-            {statusFilter !== 'ALL' && (
-              <button
-                type="button"
-                className="rt-link-btn"
-                style={{ fontSize: 12 }}
-                onClick={() => setStatusFilter('ALL')}
-              >
-                Show all ({statusCounts.ALL})
-              </button>
-            )}
-          </div>
-
-          <div className="rt-health-grid" role="group" aria-label="Filter releases by health state">
-            {RELEASE_HEALTH_STATES.map((item) => {
-              const count = statusCounts[item.filter];
-              const pct = statusCounts.ALL > 0 ? Math.round((count / statusCounts.ALL) * 100) : 0;
-              const isActive = statusFilter === item.filter;
-              const toneClass =
-                item.filter === 'QUARANTINED'
-                  ? 'rt-health-blocked'
-                  : item.filter === 'AT_RISK'
-                    ? 'rt-health-review'
-                    : 'rt-health-cleared';
-
-              return (
-                <button
-                  key={item.filter}
-                  type="button"
-                  aria-pressed={isActive}
-                  title={item.shortHint}
-                  className={`rt-health-btn ${toneClass} ${isActive ? 'rt-health-btn-active' : ''}`}
-                  onClick={() => setStatusFilter(isActive ? 'ALL' : item.filter)}
-                >
-                  <div className="rt-health-top">
-                    <span className="rt-health-label">
-                      <span className="rt-health-icon" aria-hidden="true">
-                        {item.filter === 'QUARANTINED' && (
-                          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                            <path d="M8 1.5L13.5 3.7V7.6C13.5 11.1 11.1 13.7 8 14.5C4.9 13.7 2.5 11.1 2.5 7.6V3.7L8 1.5Z" stroke="currentColor" strokeWidth="1.4" />
-                            <path d="M5.8 5.8L10.2 10.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                          </svg>
-                        )}
-                        {item.filter === 'AT_RISK' && (
-                          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                            <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.4" />
-                            <path d="M8 5V8.4M8 10.8V11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                          </svg>
-                        )}
-                        {item.filter === 'CLEARED' && (
-                          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                            <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.4" />
-                            <path d="M5.4 8.2L7.2 10L10.8 6.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                          </svg>
-                        )}
-                      </span>
-                      <span>{item.label}</span>
-                    </span>
-                    <span className="rt-health-count">{count}</span>
-                  </div>
-                  <div className="rt-health-meter" aria-hidden="true">
-                    <span className="rt-health-fill" style={{ width: `${count === 0 ? 0 : Math.max(8, pct)}%` }} />
-                  </div>
-                  <span className="rt-health-meta">{pct}% of portfolio</span>
-                </button>
-              );
-            })}
+  if (dataset.lots.length === 0) {
+    if (loading) {
+      return (
+        <section className="rt-sheet" style={{ padding: 16 }} aria-label="Loading releases" aria-busy="true">
+          <div className="rt-table-skeleton">
+            {[0, 1, 2].map((row) => (
+              <div key={row} className="rt-skeleton-table-row">
+                <span className="rt-skeleton-bar" style={{ width: '28%' }} />
+                <span className="rt-skeleton-bar" style={{ width: '14%' }} />
+                <span className="rt-skeleton-bar" style={{ width: '20%' }} />
+                <span className="rt-skeleton-bar" style={{ width: '18%' }} />
+              </div>
+            ))}
           </div>
         </section>
+      );
+    }
 
-        <SecurityOverviewBar
-          findings={packageFindings}
-          advisories={advisories}
-          lots={dataset.lots}
-          packageIdentities={packageIdentities}
-          selectedSeverity={severityFilter}
-          onSelectSeverity={onChangeSeverityFilter}
-          onInspectFinding={onInspectFinding}
-          onOpenSecurityWorkspace={() => onOpenSecurityInbox()}
-          onOpenSbomImport={onOpenSbomImport}
-          vulnerabilityPolicyCorrupt={vulnerabilityPolicyCorrupt}
-          showPreviewList
-        />
+    return (
+      <div className="rt-onboarding-center-wrap">
+        <section className="rt-onboarding-center-card" aria-label="No releases tracked yet">
+          <h2 style={{ margin: '0 0 10px', fontSize: 18, fontWeight: 600, color: 'var(--rt-ink)' }}>
+            No releases tracked yet
+          </h2>
+          <ol className="rt-onboarding-steps">
+            <li>1. Import a CycloneDX SBOM (1.4–1.6 JSON) to populate packages and advisories.</li>
+            <li>2. Link a Jira release ticket to enforce holds and approvals.</li>
+          </ol>
+          <div className="rt-actions" style={{ gap: 14, marginTop: 18 }}>
+            <button
+              type="button"
+              className="rt-btn rt-btn-primary"
+              disabled={busy}
+              onClick={onOpenSbomImport}
+            >
+              + Import SBOM
+            </button>
+            <button
+              type="button"
+              className="rt-link-btn"
+              style={{ fontSize: 13 }}
+              disabled={busy}
+              onClick={() => downloadSampleCycloneDxSbom()}
+            >
+              Download sample SBOM
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
-        <div className="rt-ops-toolbar">
-          <div className="rt-actions" style={{ gap: 8 }}>
+  return (
+    <div>
+      {/* FILTER & SEARCH TOOLBAR */}
+      <div className="rt-releases-toolbar">
+        <div className="rt-status-filters" role="group" aria-label="Filter releases by health status">
           <button
             type="button"
-            className={`rt-filter-pill ${statusFilter === 'ALL' ? 'rt-filter-pill-active' : ''}`}
+            className={`rt-status-pill rt-status-pill-all ${statusFilter === 'ALL' ? 'rt-status-pill-active' : ''}`}
+            aria-pressed={statusFilter === 'ALL'}
             onClick={() => setStatusFilter('ALL')}
           >
             All ({statusCounts.ALL})
           </button>
-          <span
-            className={`rt-badge ${
-              vulnerabilityPolicyCorrupt
-                ? 'rt-badge-QUARANTINED'
-                : vulnerabilityPolicy?.mode === 'ENFORCE_POLICY'
-                  ? 'rt-badge-AT_RISK'
-                  : 'rt-badge-NEUTRAL'
-            }`}
-          >
-            {vulnerabilityPolicyCorrupt
-              ? 'Policy error · Fail closed'
-              : vulnerabilityPolicy?.mode === 'ENFORCE_POLICY'
-                ? 'Gate: Blocking active'
-                : 'Gate: Advisory warning'}
-          </span>
+
+          {RELEASE_HEALTH_STATES.map((item) => {
+            const count = statusCounts[item.filter];
+            const isActive = statusFilter === item.filter;
+            const variantClass =
+              item.filter === 'QUARANTINED'
+                ? 'rt-status-pill-blocked'
+                : item.filter === 'AT_RISK'
+                  ? 'rt-status-pill-review'
+                  : 'rt-status-pill-cleared';
+            const dotColor =
+              item.filter === 'QUARANTINED'
+                ? '#E2483D'
+                : item.filter === 'AT_RISK'
+                  ? '#E2B203'
+                  : '#22A06B';
+            return (
+              <button
+                key={item.filter}
+                type="button"
+                className={`rt-status-pill ${variantClass} ${isActive ? 'rt-status-pill-active' : ''}`}
+                aria-pressed={isActive}
+                title={item.shortHint}
+                onClick={() => setStatusFilter(isActive ? 'ALL' : item.filter)}
+              >
+                <span className="rt-pill-dot" style={{ backgroundColor: dotColor }} aria-hidden="true" />
+                <span>
+                  {item.label} ({count})
+                </span>
+              </button>
+            );
+          })}
+
           {severityFilter !== 'ALL' && (
             <button
               type="button"
-              className="rt-filter-pill rt-filter-pill-active"
+              className="rt-status-pill rt-status-pill-all rt-status-pill-active"
               onClick={() => onChangeSeverityFilter('ALL')}
               title="Clear active security severity filter"
             >
@@ -574,37 +643,32 @@ export const ReleasesWorkspace: React.FC<Props> = ({
           )}
         </div>
 
-        <div className="rt-actions" style={{ flex: '1 1 280px', justifyContent: 'flex-end' }}>
-          <div className="rt-search-wrap">
-            <span className="rt-search-icon" aria-hidden="true">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                <circle cx="7" cy="7" r="5" stroke="currentColor" strokeWidth="1.5" />
-                <path d="M11 11L14.5 14.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            </span>
-            <input
-              ref={searchInputRef}
-              className="rt-search-input"
-              placeholder="Filter packages or services"
-              aria-label="Filter package releases"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            <button
-              type="button"
-              className="rt-kbd-btn"
-              onClick={onOpenCommandPalette}
-              title="Open command palette (Ctrl+K or Cmd+K)"
-            >
-              Ctrl+K
-            </button>
-          </div>
-        </div>
+        <div className="rt-search-wrap">
+          <span className="rt-search-icon" aria-hidden="true">
+            <SearchIcon size={15} />
+          </span>
+          <input
+            ref={searchInputRef}
+            className="rt-search-input"
+            placeholder="Filter packages or services..."
+            aria-label="Filter packages or services"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+          <button
+            type="button"
+            className="rt-kbd-btn"
+            onClick={onOpenCommandPalette}
+            title="Open command palette (Ctrl+K or Cmd+K)"
+          >
+            ctrl+k
+          </button>
         </div>
       </div>
 
+      {/* 60/40 MASTER-DETAIL SPLIT */}
       <div className="rt-master-detail">
-        {/* MASTER LIST */}
+        {/* LEFT TABLE CARD */}
         <section className="rt-sheet" aria-label="Package releases list">
           {checkedIds.length > 0 && (
             <div className="rt-bulk-bar">
@@ -673,12 +737,13 @@ export const ReleasesWorkspace: React.FC<Props> = ({
           {visibleLots.length === 0 ? (
             <div style={{ padding: 28, textAlign: 'center', color: 'var(--rt-ink-subtle)', fontSize: 13, display: 'grid', gap: 10, justifyItems: 'center' }}>
               <span>No releases match the current filter.</span>
-              {(statusFilter !== 'ALL' || searchQuery.trim().length > 0) && (
+              {(statusFilter !== 'ALL' || searchQuery.trim().length > 0 || severityFilter !== 'ALL') && (
                 <button
                   type="button"
                   className="rt-btn rt-btn-compact"
                   onClick={() => {
                     setStatusFilter('ALL');
+                    onChangeSeverityFilter('ALL');
                     setSearchQuery('');
                   }}
                 >
@@ -691,7 +756,7 @@ export const ReleasesWorkspace: React.FC<Props> = ({
               <table className="rt-table">
                 <thead>
                   <tr>
-                    <th scope="col" style={{ width: 32 }}>
+                    <th scope="col" style={{ width: 36 }}>
                       <input
                         type="checkbox"
                         aria-label={`Select up to ${MAX_BULK_HOLD_SELECTION} visible releases`}
@@ -713,7 +778,7 @@ export const ReleasesWorkspace: React.FC<Props> = ({
                     </th>
                     <th scope="col" aria-sort={sortField === 'NAME' ? (sortAsc ? 'ascending' : 'descending') : 'none'}>
                       <button type="button" className="rt-sort-btn" onClick={() => toggleSort('NAME')}>
-                        Package release {sortField === 'NAME' ? (sortAsc ? '↑' : '↓') : ''}
+                        Package {sortField === 'NAME' ? (sortAsc ? '↑' : '↓') : ''}
                       </button>
                     </th>
                     <th scope="col" aria-sort={sortField === 'STATUS' ? (sortAsc ? 'ascending' : 'descending') : 'none'}>
@@ -723,25 +788,27 @@ export const ReleasesWorkspace: React.FC<Props> = ({
                     </th>
                     <th scope="col" aria-sort={sortField === 'SERVICES' ? (sortAsc ? 'ascending' : 'descending') : 'none'}>
                       <button type="button" className="rt-sort-btn" onClick={() => toggleSort('SERVICES')}>
-                        Services &amp; issues {sortField === 'SERVICES' ? (sortAsc ? '↑' : '↓') : ''}
+                        Services {sortField === 'SERVICES' ? (sortAsc ? '↑' : '↓') : ''}
                       </button>
                     </th>
-                    <th scope="col">Jira &amp; owner</th>
+                    <th scope="col">Linked Jira issue</th>
+                    <th scope="col">Assigned</th>
                   </tr>
                 </thead>
                 <tbody>
                   {visibleLots.map((lot) => {
                     const idRec = identityByLotId.get(lot.id);
-                    const sup = supplierById.get(lot.supplierId);
-                    const pkgName = formatPackageDisplayName(lot, idRec);
-                    const reg = formatPackageRegistryLabel(idRec, sup);
-                    const ver = formatSourceVerification(idRec);
+                    const parts = formatPackageParts(lot, idRec);
                     const servicesCount = dataset.assemblies.filter((a) => a.lotIds.includes(lot.id)).length;
                     const lotFindings = findingsByLotId.get(lot.id) ?? [];
                     const openCves = lotFindings.filter(
                       (f) => f.applicabilityStatus === 'AFFECTED' || f.applicabilityStatus === 'UNKNOWN',
                     ).length;
                     const linked = linkedJiraByLotId.get(lot.id) ?? [];
+                    const primaryIssue = linked[0];
+                    const ownerDisplay = primaryIssue?.ownerName
+                      ? resolveActorDisplay(primaryIssue.ownerName, actorMap)
+                      : null;
                     const isSelected = currentLot?.id === lot.id;
 
                     return (
@@ -754,7 +821,7 @@ export const ReleasesWorkspace: React.FC<Props> = ({
                         <td onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
-                            aria-label={`Select ${pkgName}`}
+                            aria-label={`Select ${parts.baseName}`}
                             checked={checkedIds.includes(lot.id)}
                             disabled={!checkedIds.includes(lot.id) && checkedIds.length >= MAX_BULK_HOLD_SELECTION}
                             onChange={() => {
@@ -764,52 +831,69 @@ export const ReleasesWorkspace: React.FC<Props> = ({
                           />
                         </td>
                         <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span className="rt-dot" style={{ background: STATUS_DOT[lot.status] }} />
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
+                            <PackageEcosystemIcon ecosystem={parts.ecosystem} size={18} />
                             <button
                               type="button"
                               className="rt-link-btn"
-                              style={{ color: 'var(--rt-ink)', fontWeight: isSelected ? 600 : 500 }}
+                              style={{ color: 'var(--rt-ink)', fontWeight: 600 }}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onSelectLot(lot.id);
                               }}
                             >
-                              {pkgName}
+                              {parts.baseName}
                             </button>
-                          </div>
-                          <div style={{ fontSize: 12, color: 'var(--rt-ink-muted)', marginTop: 2, paddingLeft: 15 }}>
-                            {reg} · {ver.label}
+                            {parts.version && <span className="rt-version-pill">{parts.version}</span>}
                           </div>
                         </td>
                         <td>
                           <span className={`rt-badge rt-badge-${lot.status}`}>
-                            {formatLotStatus(lot.status)}
+                            {formatStatusLozengeLabel(lot.status)}
                           </span>
                         </td>
-                        <td style={{ fontSize: 12.5, color: 'var(--rt-ink-subtle)' }}>
-                          <div>
-                            {servicesCount > 0
-                              ? `${servicesCount} ${servicesCount === 1 ? 'service' : 'services'}`
-                              : 'No linked services'}
-                          </div>
-                          <div style={{ fontSize: 12, color: openCves > 0 ? 'var(--rt-danger-ink)' : 'var(--rt-ink-muted)', marginTop: 2 }}>
-                            {openCves > 0
-                              ? `${openCves} open security ${openCves === 1 ? 'issue' : 'issues'}`
-                              : '0 open security issues'}
-                          </div>
+                        <td style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', whiteSpace: 'nowrap' }}>
+                          {servicesCount} {servicesCount === 1 ? 'service' : 'services'} • {openCves} {openCves === 1 ? 'alert' : 'alerts'}
                         </td>
-                        <td style={{ fontSize: 12.5, color: 'var(--rt-ink-subtle)' }}>
-                          {linked.length > 0 ? (
-                            <div>
-                              <span className="rt-mono-chip">{linked[0].externalKey}</span>
-                              <div style={{ fontSize: 12, marginTop: 2 }}>
-                                {linked[0].ownerName ?? 'Unassigned'}
-                              </div>
-                            </div>
+                        <td>
+                          {primaryIssue ? (
+                            <button
+                              type="button"
+                              className="rt-badge rt-badge-INFO"
+                              style={{ border: 'none', cursor: 'pointer' }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void onOpenSafeUrl(`/browse/${primaryIssue.externalKey}`);
+                              }}
+                            >
+                              {primaryIssue.externalKey}
+                            </button>
                           ) : (
-                            <span style={{ fontSize: 12, color: 'var(--rt-ink-muted)' }}>Unlinked</span>
+                            <span style={{ color: 'var(--rt-ink-muted)' }}>—</span>
                           )}
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="rt-inline-owner-btn"
+                            title="Manage owner and Jira link"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectLot(lot.id);
+                              focusOwnerOnOpenRef.current = true;
+                              setShowOwnerTools(true);
+                            }}
+                          >
+                            {ownerDisplay ? (
+                              <ActorAvatarBadge
+                                displayName={ownerDisplay.displayName}
+                                initials={ownerDisplay.initials}
+                                isSystem={ownerDisplay.isSystem}
+                              />
+                            ) : (
+                              <span style={{ fontSize: 13, color: 'var(--rt-ink-muted)' }}>Unassigned</span>
+                            )}
+                          </button>
                         </td>
                       </tr>
                     );
@@ -820,44 +904,131 @@ export const ReleasesWorkspace: React.FC<Props> = ({
           )}
         </section>
 
-        {/* FOCUSED RELEASE DETAIL PANE */}
+        {/* RIGHT INSPECTOR CARD */}
         {currentLot && (
           <aside className="rt-detail-pane rt-sheet" aria-label={`Release details for ${currentLotLabel}`}>
-            {/* 1. Release Header & Primary Verdict Action */}
             <div className="rt-sheet-header">
-              <div style={{ minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: 'var(--rt-ink)' }} title={currentLot.lotCode}>
-                    {currentLotLabel}
-                  </h2>
-                  <span className={`rt-badge ${verdict.badgeClass}`}>{verdict.label}</span>
-                </div>
-                <div style={{ fontSize: 12.5, color: 'var(--rt-ink-subtle)', marginTop: 4 }}>
-                  {currentRegistry} · {currentSourceVer.label}
-                </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
+                <PackageEcosystemIcon ecosystem={currentParts.ecosystem} size={20} />
+                <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: 'var(--rt-ink)' }}>
+                  {currentParts.baseName}
+                </h2>
+                {currentParts.version && <span className="rt-version-pill">{currentParts.version}</span>}
               </div>
 
-              {confirmHoldStatus !== holdAction.targetStatus && (
-                <button
-                  type="button"
-                  className={`rt-btn rt-btn-compact ${holdAction.tone === 'danger' ? 'rt-btn-subtle-danger' : 'rt-btn-subtle-success'}`}
-                  disabled={busy}
-                  onClick={() => setConfirmHoldStatus(holdAction.targetStatus)}
-                >
-                  {holdAction.label}
-                </button>
-              )}
+              <div className="rt-actions" style={{ gap: 6, flexShrink: 0 }}>
+                {confirmHoldStatus !== holdAction.targetStatus && (
+                  <button
+                    type="button"
+                    className="rt-btn rt-btn-compact"
+                    disabled={busy}
+                    onClick={() => setConfirmHoldStatus(holdAction.targetStatus)}
+                  >
+                    {holdButtonLabel}
+                  </button>
+                )}
+
+                <div className="rt-overflow-wrap" ref={overflowRef}>
+                  <button
+                    type="button"
+                    className="rt-icon-square-btn"
+                    aria-label="More release actions"
+                    aria-expanded={showMoreMenu}
+                    onClick={() => setShowMoreMenu((prev) => !prev)}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <circle cx="3.5" cy="8" r="1.25" fill="currentColor" />
+                      <circle cx="8" cy="8" r="1.25" fill="currentColor" />
+                      <circle cx="12.5" cy="8" r="1.25" fill="currentColor" />
+                    </svg>
+                  </button>
+                  {showMoreMenu && (
+                    <div className="rt-overflow-menu" role="menu">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="rt-overflow-item"
+                        onClick={() => {
+                          setShowOwnerTools((prev) => !prev);
+                          setShowMoreMenu(false);
+                        }}
+                      >
+                        {showOwnerTools ? 'Hide owner & Jira linking' : 'Manage owner & Jira link'}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="rt-overflow-item"
+                        onClick={() => {
+                          setShowTechDetails((prev) => !prev);
+                          setShowMoreMenu(false);
+                        }}
+                      >
+                        {showTechDetails ? 'Hide technical details' : 'View technical details'}
+                      </button>
+                      {unquarantinedSiblingIds.length > 0 && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="rt-overflow-item"
+                          onClick={() => {
+                            setConfirmRelatedHold(true);
+                            setShowMoreMenu(false);
+                          }}
+                        >
+                          Hold related ({unquarantinedSiblingIds.length})
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="rt-overflow-item"
+                        disabled={!blast}
+                        onClick={() => {
+                          onExportReport('md');
+                          setShowMoreMenu(false);
+                        }}
+                      >
+                        Export report (.md)
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="rt-overflow-item"
+                        disabled={!blast}
+                        onClick={() => {
+                          onExportReport('json');
+                          setShowMoreMenu(false);
+                        }}
+                      >
+                        Export report (JSON)
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="rt-overflow-item"
+                        onClick={() => {
+                          setShowMoreMenu(false);
+                          window.print();
+                        }}
+                      >
+                        Print release brief
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
 
             {confirmHoldStatus === holdAction.targetStatus && (
-              <div className="rt-sheet-section" style={{ borderTop: 'none', paddingBottom: 4 }}>
+              <div style={{ padding: '0 20px 14px' }}>
                 <div className="rt-confirm-box" role="region" aria-label="Confirm release status change" style={{ display: 'grid', gap: 8 }}>
                   <span>
                     {holdAction.targetStatus === 'QUARANTINED'
                       ? `Place ${currentLotLabel} on hold? Linked Jira release checks will block until lifted.`
                       : currentOpenCount > 0
                         ? `Lift manual hold on ${currentLotLabel} even though ${currentOpenCount} open security issue(s) remain?`
-                        : `Lift hold and mark ${currentLotLabel} cleared?`}
+                        : `Lift hold and mark ${currentLotLabel} ready?`}
                   </span>
                   <input
                     className="rt-input"
@@ -894,121 +1065,142 @@ export const ReleasesWorkspace: React.FC<Props> = ({
               </div>
             )}
 
-            {/* 2. Clearance Verdict & Active Blocker */}
-            <div className={`rt-verdict-banner rt-verdict-${verdict.tone}`} role="status">
-              <strong style={{ fontSize: 13.5 }}>{verdict.headline}</strong>
-              <span style={{ fontSize: 12.5 }}>{verdict.blockerText}</span>
+            {/* STATUS ALERT BANNER (when held or blocked) */}
+            {currentLot.status === 'QUARANTINED' ? (
+              <div className="rt-hold-alert" role="status">
+                <AlertCircleIcon size={16} />
+                <div>
+                  <strong>Manual hold active</strong> — Linked Jira release checks are blocked until this hold is lifted.
+                </div>
+              </div>
+            ) : verdict.tone === 'BLOCKED' ? (
+              <div className="rt-hold-alert" role="status">
+                <AlertCircleIcon size={16} />
+                <div>
+                  <strong>{verdict.headline}</strong> — {verdict.blockerText}
+                </div>
+              </div>
+            ) : null}
+
+            {/* 4-COLUMN HORIZONTAL QUICK ACTIONS */}
+            <div className="rt-quick-actions-grid" role="group" aria-label="Quick Actions">
+              <button
+                type="button"
+                className="rt-quick-action-btn"
+                disabled={busy || creatingTasks || !projectKey || projectKey === 'GLOBAL'}
+                title={
+                  projectKey && projectKey !== 'GLOBAL'
+                    ? `Create 1 Jira task or 3-step remediation plan in Jira project ${projectKey}`
+                    : 'Requires an active Jira project context'
+                }
+                onClick={() => setConfirmTasks(true)}
+              >
+                <span className="rt-quick-action-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
+                    <rect x="3.2" y="3.2" width="11.6" height="11.6" rx="2" stroke="currentColor" strokeWidth="1.5" />
+                    <path d="M6.3 9.2L8.2 11L11.8 7.3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </span>
+                <span className="rt-quick-action-copy">
+                  {creatingTasks ? 'Creating tasks...' : 'Create Jira task'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="rt-quick-action-btn"
+                disabled={!blast}
+                onClick={() => setShowGraphModal(true)}
+              >
+                <span className="rt-quick-action-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
+                    <circle cx="4.2" cy="9" r="2.1" stroke="currentColor" strokeWidth="1.5" />
+                    <circle cx="13.8" cy="4.5" r="2.1" stroke="currentColor" strokeWidth="1.5" />
+                    <circle cx="13.8" cy="13.5" r="2.1" stroke="currentColor" strokeWidth="1.5" />
+                    <path d="M6.1 8.1L11.8 5.4M6.1 9.9L11.8 12.6" stroke="currentColor" strokeWidth="1.5" />
+                  </svg>
+                </span>
+                <span className="rt-quick-action-copy">Dependencies</span>
+              </button>
+
+              <button
+                type="button"
+                className="rt-quick-action-btn"
+                disabled={!blast}
+                onClick={() => setShowSimulator(true)}
+              >
+                <span className="rt-quick-action-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
+                    <path d="M9 2.8V15.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                    <path d="M6.2 6.2H3.8C3.2 6.2 2.8 6.6 2.8 7.2V10.8C2.8 11.4 3.2 11.8 3.8 11.8H6.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                    <path d="M11.8 6.2H14.2C14.8 6.2 15.2 6.6 15.2 7.2V10.8C15.2 11.4 14.8 11.8 14.2 11.8H11.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                  </svg>
+                </span>
+                <span className="rt-quick-action-copy">Fix options</span>
+              </button>
+
+              <button
+                type="button"
+                className="rt-quick-action-btn"
+                disabled={busy}
+                onClick={() => onOpenActivityLog(currentParts.baseName)}
+              >
+                <span className="rt-quick-action-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
+                    <path d="M5 2.8H10.8L13.8 5.8V14.2C13.8 14.8 13.3 15.2 12.8 15.2H5C4.4 15.2 4 14.8 4 14.2V3.8C4 3.2 4.4 2.8 5 2.8Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+                    <circle cx="8.6" cy="10.2" r="2.1" stroke="currentColor" strokeWidth="1.4" />
+                    <path d="M10.1 11.7L11.8 13.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                  </svg>
+                </span>
+                <span className="rt-quick-action-copy">View audit log</span>
+              </button>
             </div>
 
-            {/* 2B. C. Contextual Quick Actions */}
-            <section className="rt-sheet-section" aria-label="Quick Actions">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                <h3 className="rt-section-title" style={{ margin: 0 }}>Quick Actions</h3>
-                <span style={{ fontSize: 12, color: 'var(--rt-ink-muted)' }}>{currentLotLabel}</span>
-              </div>
-              <div className="rt-quick-actions-grid">
-                <button
-                  type="button"
-                  className="rt-quick-action-btn"
-                  disabled={!blast}
-                  title={blast ? 'Inspect upstream packages, downstream services, and Jira lineage' : 'Dependency graph unavailable'}
-                  onClick={() => setShowGraphModal(true)}
-                >
-                  <span className="rt-quick-action-icon" aria-hidden="true">
-                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                      <circle cx="3.5" cy="8" r="2" stroke="currentColor" strokeWidth="1.4" />
-                      <circle cx="12.5" cy="4" r="2" stroke="currentColor" strokeWidth="1.4" />
-                      <circle cx="12.5" cy="12" r="2" stroke="currentColor" strokeWidth="1.4" />
-                      <path d="M5.4 7.2L10.6 4.8M5.4 8.8L10.6 11.2" stroke="currentColor" strokeWidth="1.4" />
-                    </svg>
-                  </span>
-                  <span className="rt-quick-action-copy">
-                    <strong>Dependency Graph</strong>
-                    <span>{blast ? `${blast.graphNodes.length} linked records` : 'Graph unavailable'}</span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className="rt-quick-action-btn"
-                  disabled={!blast}
-                  title={blast ? 'Compare response cost and downtime impact across scenarios' : 'Simulator unavailable'}
-                  onClick={() => setShowSimulator(true)}
-                >
-                  <span className="rt-quick-action-icon" aria-hidden="true">
-                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                      <path d="M2.5 12.5H13.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                      <path d="M4.5 10V6.5M8 10V3.5M11.5 10V7.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                    </svg>
-                  </span>
-                  <span className="rt-quick-action-copy">
-                    <strong>Compare Response Options</strong>
-                    <span>3 modeled paths</span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className="rt-quick-action-btn"
-                  disabled={busy || creatingTasks || !projectKey || projectKey === 'GLOBAL'}
-                  title={
-                    projectKey && projectKey !== 'GLOBAL'
-                      ? `Create 3 follow-up remediation tasks in Jira project ${projectKey}`
-                      : 'Requires an active Jira project context'
-                  }
-                  onClick={() => setConfirmTasks(true)}
-                >
-                  <span className="rt-quick-action-icon" aria-hidden="true">
-                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                      <rect x="2.5" y="2.5" width="11" height="11" rx="2" stroke="currentColor" strokeWidth="1.4" />
-                      <path d="M5.5 8H10.5M8 5.5V10.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                    </svg>
-                  </span>
-                  <span className="rt-quick-action-copy">
-                    <strong>{creatingTasks ? 'Creating tasks...' : 'Create Jira Task'}</strong>
-                    <span>
-                      {projectKey && projectKey !== 'GLOBAL'
-                        ? `3 follow-up tasks in ${projectKey}`
-                        : 'Requires Jira project'}
-                    </span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className="rt-quick-action-btn"
-                  disabled={busy}
-                  onClick={() => onOpenActivityLog(currentLot.lotCode)}
-                >
-                  <span className="rt-quick-action-icon" aria-hidden="true">
-                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                      <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeWidth="1.4" />
-                      <path d="M8 5V8.2L10.2 9.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                    </svg>
-                  </span>
-                  <span className="rt-quick-action-copy">
-                    <strong>View Audit Log</strong>
-                    <span>
-                      {currentAuditEvents.length} release {currentAuditEvents.length === 1 ? 'event' : 'events'}
-                    </span>
-                  </span>
-                </button>
-              </div>
-
-              {confirmTasks && projectKey && projectKey !== 'GLOBAL' && (
-                <div className="rt-confirm-box" role="region" aria-label="Confirm creating Jira remediation tasks" style={{ marginTop: 10 }}>
-                  <span>
-                    Create 3 follow-up Jira tasks in <strong>{projectKey}</strong> for <strong>{currentLotLabel}</strong>?
-                  </span>
+            {confirmTasks && projectKey && projectKey !== 'GLOBAL' && (
+              <div style={{ padding: '0 20px 14px' }}>
+                <div className="rt-confirm-box" role="region" aria-label="Confirm creating Jira tasks" style={{ display: 'grid', gap: 10 }}>
+                  <div style={{ fontSize: 13 }}>
+                    Choose what to create in <strong>{projectKey}</strong> for <strong>{currentLotLabel}</strong>:
+                  </div>
+                  <div style={{ display: 'grid', gap: 4, fontSize: 12, color: 'var(--rt-ink-subtle)' }}>
+                    <div>
+                      <strong>Create Jira task (1):</strong> Release gate check for {currentLotLabel}.
+                    </div>
+                    <div>
+                      <strong>Create 3-step remediation plan (3):</strong> 1. Review/check hold · 2. Audit advisories · 3. Pick safe version.
+                    </div>
+                  </div>
                   <div className="rt-actions">
                     <button
                       type="button"
                       className="rt-btn rt-btn-compact rt-btn-primary"
                       disabled={busy || creatingTasks}
                       onClick={() => {
+                        if (taskSpawnLockRef.current || busy || creatingTasks) return;
+                        taskSpawnLockRef.current = true;
                         setConfirmTasks(false);
                         setCreatingTasks(true);
-                        void onSpawnTasks().finally(() => setCreatingTasks(false));
+                        void onSpawnTasks('SINGLE_TASK').finally(() => {
+                          taskSpawnLockRef.current = false;
+                          setCreatingTasks(false);
+                        });
+                      }}
+                    >
+                      Create Jira task (1)
+                    </button>
+                    <button
+                      type="button"
+                      className="rt-btn rt-btn-compact"
+                      disabled={busy || creatingTasks}
+                      onClick={() => {
+                        if (taskSpawnLockRef.current || busy || creatingTasks) return;
+                        taskSpawnLockRef.current = true;
+                        setConfirmTasks(false);
+                        setCreatingTasks(true);
+                        void onSpawnTasks('THREE_STEP_PLAN').finally(() => {
+                          taskSpawnLockRef.current = false;
+                          setCreatingTasks(false);
+                        });
                       }}
                     >
                       Confirm &amp; create 3 tasks
@@ -1023,360 +1215,226 @@ export const ReleasesWorkspace: React.FC<Props> = ({
                     </button>
                   </div>
                 </div>
-              )}
-            </section>
-
-            {/* 3. Affected Services & Deployment Exposure */}
-            <div className="rt-sheet-section" style={{ borderTop: 'none', marginTop: 4 }}>
-              <h3 className="rt-section-title">Affected services</h3>
-              {blast && blast.affectedAssemblies.length > 0 ? (
-                <div style={{ display: 'grid', gap: 6 }}>
-                  <div style={{ fontSize: 13, color: 'var(--rt-ink)' }}>
-                    {blast.affectedAssemblies.map((a) => `${a.name} (${formatStandard(a.regulatedStandard)})`).join(' · ')}
-                  </div>
-                  <div style={{ fontSize: 12.5, color: 'var(--rt-ink-subtle)', fontVariantNumeric: 'tabular-nums' }}>
-                    {blast.unitsAtRisk === 1 && currentLot.unitCount === 1 && currentLot.unitCostUsd === 1
-                      ? '1 tracked deployment (default estimate)'
-                      : `${blast.unitsAtRisk.toLocaleString()} ${blast.unitsAtRisk === 1 ? 'deployment' : 'deployments'}`}{' '}
-                    · Modeled ${blast.dailySlaExposureUsd.toLocaleString()}/day downtime risk
-                  </div>
-                </div>
-              ) : (
-                <p style={{ margin: 0, fontSize: 13, color: 'var(--rt-ink-subtle)' }}>
-                  {formatTrackedDeployments(currentLot.unitCount, currentLot.unitCostUsd)} with no downstream service links recorded yet.
-                </p>
-              )}
-
-              {siblingExposed.length > 0 && (
-                <div style={{ marginTop: 12 }}>
-                  {confirmRelatedHold && unquarantinedSiblingIds.length > 0 ? (
-                    <div className="rt-confirm-box" role="region" aria-label="Confirm holding related releases">
-                      <span>
-                        Hold {unquarantinedSiblingIds.length} related release(s) sharing registry or services?
-                      </span>
-                      <div className="rt-actions">
-                        <button
-                          type="button"
-                          className="rt-btn rt-btn-compact rt-btn-danger"
-                          disabled={busy}
-                          onClick={() => void onCascadeHold(unquarantinedSiblingIds).then(() => setConfirmRelatedHold(false))}
-                        >
-                          Confirm hold ({unquarantinedSiblingIds.length})
-                        </button>
-                        <button
-                          type="button"
-                          className="rt-btn rt-btn-compact"
-                          disabled={busy}
-                          onClick={() => setConfirmRelatedHold(false)}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 12.5, color: 'var(--rt-ink-subtle)' }}>
-                      <span>
-                        Related:{' '}
-                        {siblingExposed.slice(0, 2).map((s) => {
-                          const sLot = dataset.lots.find((l) => l.id === s.lotId);
-                          const name = sLot ? formatPackageDisplayName(sLot, identityByLotId.get(sLot.id)) : s.lotCode;
-                          return formatCorrelationMatchText(s, name);
-                        }).join(' · ')}
-                      </span>
-                      {unquarantinedSiblingIds.length > 0 && (
-                        <button
-                          type="button"
-                          className="rt-btn rt-btn-compact rt-btn-subtle-danger"
-                          disabled={busy}
-                          onClick={() => setConfirmRelatedHold(true)}
-                        >
-                          Hold related ({unquarantinedSiblingIds.length})
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* 4. Security Findings for This Release */}
-            <div className="rt-sheet-section">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                <h3 className="rt-section-title" style={{ margin: 0 }}>
-                  Security findings ({currentFindings.length})
-                </h3>
-                <button
-                  type="button"
-                  className="rt-link-btn"
-                  style={{ fontSize: 12.5 }}
-                  onClick={() => onOpenSecurityInbox(currentLot.lotCode)}
-                >
-                  {currentFindings.length > 0 ? 'Triage in Security & Policy' : 'View gate policy'}
-                </button>
               </div>
-              {currentFindings.length === 0 ? (
-                <p style={{ margin: 0, fontSize: 12.5, color: 'var(--rt-ink-muted)' }}>
-                  No recorded CVE findings for this package. Zero findings does not guarantee absence of vulnerabilities unless a CycloneDX SBOM with advisories was imported.
-                </p>
-              ) : (
-                <div>
-                  {currentFindings.slice(0, 4).map((finding) => {
-                    const adv = advisoryById.get(finding.advisoryId);
-                    const sev = adv?.primarySeverity ?? 'UNKNOWN';
-                    return (
-                      <div key={finding.id} className="rt-finding-item">
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <span className="rt-mono-chip">{adv?.primaryId ?? finding.advisoryId}</span>
-                          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--rt-ink)' }}>
-                            {formatVulnerabilitySeverity(sev)} · {describeApplicabilityPlain(finding.applicabilityStatus)}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: 12, color: 'var(--rt-ink-subtle)' }}>
-                          {finding.fixedVersion && finding.fixProvenance === 'VERIFIED_ADVISORY_FIELD'
-                            ? `Verified fix: ${finding.fixedVersion}`
-                            : finding.recommendedUpgrade
-                              ? `Team note (unverified): ${finding.recommendedUpgrade}`
-                              : 'No verified fix version recorded'}
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {currentFindings.length > 4 && (
-                    <div style={{ fontSize: 12, color: 'var(--rt-ink-muted)', marginTop: 6 }}>
-                      + {currentFindings.length - 4} more finding(s) in Security &amp; Policy
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            )}
 
-            {/* 5. Responsible Owner & Jira Actions */}
-            <div className="rt-sheet-section">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                <h3 className="rt-section-title" style={{ margin: 0 }}>Owner &amp; Jira gate</h3>
-                <button
-                  type="button"
-                  className="rt-link-btn"
-                  style={{ fontSize: 12.5 }}
-                  aria-expanded={showOwnerTools}
-                  onClick={() => setShowOwnerTools((prev) => !prev)}
-                >
-                  {showOwnerTools ? 'Hide Jira actions' : 'Manage owner & Jira'}
-                </button>
-              </div>
-
-              {activeIssue ? (
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 13 }}>
-                  <div>
-                    <span className="rt-mono-chip">{activeIssue.externalKey}</span>{' '}
-                    <span style={{ color: 'var(--rt-ink-subtle)', fontSize: 12 }}>({activeIssue.status ?? 'Linked'})</span>
-                    {' · '}
-                    <strong style={{ color: 'var(--rt-ink)' }}>{activeIssue.ownerName ?? 'Unassigned'}</strong>
-                  </div>
-                  <button
-                    type="button"
-                    className="rt-link-btn"
-                    style={{ fontSize: 12.5 }}
-                    onClick={() => void onOpenSafeUrl(`/browse/${activeIssue.externalKey}`)}
-                  >
-                    Open {activeIssue.externalKey}
-                  </button>
-                </div>
-              ) : (
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 13, color: 'var(--rt-ink-subtle)' }}>
-                  <span>No Jira work item linked to this release yet.</span>
-                  <button
-                    type="button"
-                    className="rt-link-btn"
-                    style={{ fontSize: 12.5 }}
-                    onClick={() => {
-                      setShowOwnerTools(true);
-                      if (projectKey && !scannedIssues) {
-                        void handleScanIssues();
-                      }
-                    }}
-                  >
-                    Connect Jira issue
-                  </button>
-                </div>
-              )}
-
-              {showOwnerTools && (
-                <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--rt-border)', display: 'grid', gap: 12 }}>
-                  {currentLinkedIssues.length > 1 && (
-                    <select
-                      className="rt-select"
-                      aria-label="Target Jira Issue"
-                      value={activeIssue?.externalKey ?? ''}
-                      onChange={(e) => setTargetIssueKey(e.target.value)}
+            {confirmRelatedHold && unquarantinedSiblingIds.length > 0 && (
+              <div style={{ padding: '0 20px 14px' }}>
+                <div className="rt-confirm-box" role="region" aria-label="Confirm holding related releases">
+                  <span>
+                    Hold {unquarantinedSiblingIds.length} related release(s) sharing registry or services?
+                  </span>
+                  <div className="rt-actions">
+                    <button
+                      type="button"
+                      className="rt-btn rt-btn-compact rt-btn-danger"
+                      disabled={busy}
+                      onClick={() => void onCascadeHold(unquarantinedSiblingIds).then(() => setConfirmRelatedHold(false))}
                     >
-                      {currentLinkedIssues.map((iss) => (
-                        <option key={iss.externalKey} value={iss.externalKey}>
-                          {iss.externalKey} ({iss.ownerName ?? 'Unassigned'})
-                        </option>
-                      ))}
-                    </select>
-                  )}
-
-                  {activeIssue && twg.rankedSmes.length > 0 && (
-                    <div style={{ display: 'grid', gap: 6 }}>
-                      <div className="rt-prop-label">Assign lead on {activeIssue.externalKey}</div>
-                      <div className="rt-actions" style={{ gap: 6 }}>
-                        {twg.rankedSmes.slice(0, 3).map((sme) => (
-                          <button
-                            key={sme.accountId}
-                            type="button"
-                            className="rt-btn rt-btn-compact"
-                            disabled={busy}
-                            title={`${sme.teamName} — ${sme.rationale}`}
-                            onClick={() => void onAssignSme(sme.accountId, sme.displayName, sme.rationale, activeIssue.externalKey)}
-                          >
-                            Assign {sme.displayName} ({sme.suitabilityScore}/100 · {sme.activeJiraCount} open)
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="rt-actions" style={{ gap: 8 }}>
-                    {projectKey && (
-                      <button
-                        type="button"
-                        className="rt-btn rt-btn-compact"
-                        disabled={scanningIssues || busy}
-                        onClick={() => void handleScanIssues()}
-                      >
-                        {scanningIssues ? 'Searching Jira...' : `Find ${projectKey} issues to link`}
-                      </button>
-                    )}
-                    {projectKey && !confirmTasks && (
-                      <button
-                        type="button"
-                        className="rt-btn rt-btn-compact"
-                        disabled={busy}
-                        onClick={() => setConfirmTasks(true)}
-                      >
-                        Create 3 follow-up tasks
-                      </button>
-                    )}
+                      Confirm hold ({unquarantinedSiblingIds.length})
+                    </button>
                     <button
                       type="button"
                       className="rt-btn rt-btn-compact"
                       disabled={busy}
-                      onClick={() => void onPublishReport()}
+                      onClick={() => setConfirmRelatedHold(false)}
                     >
-                      Publish Confluence summary
+                      Cancel
                     </button>
                   </div>
-
-                  {confirmTasks && projectKey && (
-                    <div className="rt-confirm-box" role="region" aria-label="Confirm creating Jira remediation tasks">
-                      <span>
-                        Create 3 follow-up Jira tasks in <strong>{projectKey}</strong> for <strong>{currentLotLabel}</strong>?
-                      </span>
-                      <div className="rt-actions">
-                        <button
-                          type="button"
-                          className="rt-btn rt-btn-compact rt-btn-primary"
-                          disabled={busy}
-                          onClick={() => {
-                            setConfirmTasks(false);
-                            void onSpawnTasks();
-                          }}
-                        >
-                          Confirm &amp; create 3 tasks
-                        </button>
-                        <button
-                          type="button"
-                          className="rt-btn rt-btn-compact"
-                          disabled={busy}
-                          onClick={() => setConfirmTasks(false)}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {scanError && <div className="rt-banner rt-banner-error" style={{ marginBottom: 0 }}>{scanError}</div>}
-
-                  {scannedIssues && (
-                    <div style={{ display: 'grid', gap: 6 }}>
-                      <div className="rt-prop-label">Connect existing {projectKey} issue to {currentLotLabel}</div>
-                      {scannedIssues.length === 0 ? (
-                        <span style={{ fontSize: 12, color: 'var(--rt-ink-muted)' }}>No Jira issues found.</span>
-                      ) : (
-                        scannedIssues.slice(0, 6).map((iss) => (
-                          <div key={iss.key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 12.5, padding: '6px 0', borderTop: '1px solid var(--rt-border)' }}>
-                            <div style={{ minWidth: 0 }}>
-                              <span className="rt-mono-chip">{iss.key}</span>{' '}
-                              <span style={{ color: 'var(--rt-ink)' }}>{iss.summary}</span>
-                            </div>
-                            <button
-                              type="button"
-                              className="rt-btn rt-btn-compact"
-                              disabled={busy}
-                              onClick={() => void onLinkIssue(currentLot.id, iss.key)}
-                            >
-                              Link
-                            </button>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
                 </div>
-              )}
-            </div>
-
-            {/* 6. Release activity & technical details */}
-            <button
-              type="button"
-              className="rt-disclosure-toggle"
-              aria-expanded={showReleaseActivity}
-              onClick={() => setShowReleaseActivity((prev) => !prev)}
-            >
-              <span>Release activity ({currentAuditEvents.length})</span>
-              <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--rt-ink-muted)' }}>
-                {showReleaseActivity ? 'Hide' : 'Show'}
-              </span>
-            </button>
-            {showReleaseActivity && (
-              <div style={{ padding: '12px 20px 16px', borderTop: '1px solid var(--rt-border)', display: 'grid', gap: 8 }}>
-                {currentAuditEvents.length === 0 ? (
-                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--rt-ink-muted)' }}>
-                    No release-specific audit entries in the loaded window.
-                  </p>
-                ) : (
-                  currentAuditEvents.slice(0, 5).map((evt) => (
-                    <div key={evt.id} style={{ fontSize: 12.5, borderTop: '1px solid var(--rt-border)', paddingTop: 6 }}>
-                      <div style={{ fontWeight: 500, color: 'var(--rt-ink)' }}>
-                        {formatAuditAction(evt.action_type)} · <span style={{ color: 'var(--rt-ink-muted)', fontWeight: 400 }}>{formatFriendlyTimestamp(evt.created_at)}</span>
-                      </div>
-                      <div style={{ color: 'var(--rt-ink-subtle)', marginTop: 2 }}>{evt.detail}</div>
-                    </div>
-                  ))
-                )}
-                <button
-                  type="button"
-                  className="rt-link-btn"
-                  style={{ fontSize: 12.5 }}
-                  onClick={() => onOpenActivityLog(currentLot.lotCode)}
-                >
-                  Open full Activity &amp; Setup log
-                </button>
               </div>
             )}
 
-            <div className="rt-sheet-section">
-              <TechnicalDetailsDisclosure
-                lotCode={currentLot.lotCode}
-                identity={currentIdentity}
-                sbomRefs={sbomComponents.filter((c) => c.lotId === currentLot.id)}
-                sbomsById={sbomsById}
-                observedLinkCount={edgeEvidence.filter((ev) => ev.sourceId === currentLot.id || ev.targetId === currentLot.id).length}
-              />
+            {/* CLEAN KEY-VALUE METADATA LIST */}
+            <div className="rt-meta-list">
+              <div className="rt-meta-row">
+                <span className="rt-meta-label">Affected service</span>
+                <span className="rt-meta-value">
+                  {blast && blast.affectedAssemblies.length > 0
+                    ? blast.affectedAssemblies.map((a) => a.name).join(', ')
+                    : 'No linked services'}
+                </span>
+              </div>
+
+              <div className="rt-meta-row">
+                <span className="rt-meta-label">Related dependency</span>
+                <span className="rt-meta-value">
+                  {relatedPackageNames.length > 0
+                    ? relatedPackageNames.slice(0, 2).join(', ')
+                    : 'No related dependencies'}
+                </span>
+              </div>
+
+              <div className="rt-meta-row">
+                <span className="rt-meta-label">Security findings</span>
+                <span className="rt-meta-value">
+                  {currentFindings.length === 0 ? (
+                    'No issues found'
+                  ) : (
+                    <button
+                      type="button"
+                      className="rt-link-btn"
+                      style={{ fontSize: 13 }}
+                      onClick={() => onOpenSecurityInbox(currentParts.baseName)}
+                    >
+                      {currentFindings.length} {currentFindings.length === 1 ? 'issue' : 'issues'} ({currentOpenCount} open)
+                    </button>
+                  )}
+                </span>
+              </div>
+
+              <div className="rt-meta-row">
+                <span className="rt-meta-label">Owner</span>
+                <span className="rt-meta-value">
+                  {activeIssue?.ownerName ? (
+                    (() => {
+                      const owner = resolveActorDisplay(activeIssue.ownerName, actorMap);
+                      return (
+                        <ActorAvatarBadge
+                          displayName={owner.displayName}
+                          initials={owner.initials}
+                          isSystem={owner.isSystem}
+                        />
+                      );
+                    })()
+                  ) : (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                      <span style={{ color: 'var(--rt-ink-muted)', fontWeight: 400 }}>Unassigned</span>
+                      <button
+                        type="button"
+                        className="rt-link-btn"
+                        style={{ fontSize: 12.5 }}
+                        onClick={() => setShowOwnerTools((prev) => !prev)}
+                      >
+                        {showOwnerTools ? 'Close' : 'Assign'}
+                      </button>
+                    </span>
+                  )}
+                </span>
+              </div>
+
+              <div className="rt-meta-row">
+                <span className="rt-meta-label">Activity</span>
+                <span className="rt-meta-value" style={{ fontWeight: 400 }}>
+                  {latestActivitySummary}
+                </span>
+              </div>
             </div>
+
+            {showOwnerTools && (
+              <div ref={ownerSectionRef} className="rt-sheet-section" style={{ display: 'grid', gap: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--rt-ink)' }}>
+                    Owner &amp; Jira linking
+                  </span>
+                  <button
+                    type="button"
+                    className="rt-link-btn"
+                    style={{ fontSize: 12 }}
+                    onClick={() => setShowOwnerTools(false)}
+                  >
+                    Hide
+                  </button>
+                </div>
+
+                {currentLinkedIssues.length > 1 && (
+                  <select
+                    className="rt-select"
+                    aria-label="Target Jira Issue"
+                    value={activeIssue?.externalKey ?? ''}
+                    onChange={(e) => setTargetIssueKey(e.target.value)}
+                  >
+                    {currentLinkedIssues.map((iss) => (
+                      <option key={iss.externalKey} value={iss.externalKey}>
+                        {iss.externalKey} ({iss.ownerName ?? 'Unassigned'})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {activeIssue && twg.rankedSmes.length > 0 && (
+                  <div style={{ display: 'grid', gap: 6 }}>
+                    <div className="rt-prop-label">Assign lead on {activeIssue.externalKey}</div>
+                    <div className="rt-actions" style={{ gap: 6 }}>
+                      {twg.rankedSmes.slice(0, 3).map((sme) => (
+                        <button
+                          key={sme.accountId}
+                          type="button"
+                          className="rt-btn rt-btn-compact"
+                          disabled={busy}
+                          title={`${sme.teamName} — ${sme.rationale} (fit score ${sme.suitabilityScore}/100, ${sme.activeJiraCount} open)`}
+                          onClick={() => void onAssignSme(sme.accountId, sme.displayName, sme.rationale, activeIssue.externalKey)}
+                        >
+                          Assign {sme.displayName}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="rt-actions" style={{ gap: 8 }}>
+                  {projectKey && (
+                    <button
+                      type="button"
+                      className="rt-btn rt-btn-compact"
+                      disabled={scanningIssues || busy}
+                      onClick={() => void handleScanIssues()}
+                    >
+                      {scanningIssues ? 'Searching Jira...' : `Find ${projectKey} issues to link`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="rt-btn rt-btn-compact"
+                    disabled={busy}
+                    onClick={() => void onPublishReport()}
+                  >
+                    Publish Confluence summary
+                  </button>
+                </div>
+
+                {scanError && <div className="rt-banner rt-banner-error" style={{ marginBottom: 0 }}>{scanError}</div>}
+
+                {scannedIssues && (
+                  <div style={{ display: 'grid', gap: 6 }}>
+                    <div className="rt-prop-label">Connect existing {projectKey} issue to {currentLotLabel}</div>
+                    {scannedIssues.length === 0 ? (
+                      <span style={{ fontSize: 12, color: 'var(--rt-ink-muted)' }}>No Jira issues found.</span>
+                    ) : (
+                      scannedIssues.slice(0, 6).map((iss) => (
+                        <div key={iss.key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 12.5, padding: '6px 0', borderTop: '1px solid var(--rt-border)' }}>
+                          <div style={{ minWidth: 0 }}>
+                            <span className="rt-badge rt-badge-INFO">{iss.key}</span>{' '}
+                            <span style={{ color: 'var(--rt-ink)' }}>{iss.summary}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="rt-btn rt-btn-compact"
+                            disabled={busy}
+                            onClick={() => void onLinkIssue(currentLot.id, iss.key)}
+                          >
+                            Link
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {showTechDetails && (
+              <div className="rt-sheet-section">
+                <TechnicalDetailsDisclosure
+                  lotCode={currentLot.lotCode}
+                  identity={currentIdentity}
+                  sbomRefs={sbomComponents.filter((c) => c.lotId === currentLot.id)}
+                  sbomsById={sbomsById}
+                  observedLinkCount={edgeEvidence.filter((ev) => ev.sourceId === currentLot.id || ev.targetId === currentLot.id).length}
+                />
+              </div>
+            )}
           </aside>
         )}
       </div>
@@ -1396,7 +1454,7 @@ export const ReleasesWorkspace: React.FC<Props> = ({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: 'var(--rt-ink)' }}>
-                  Dependency lineage — {currentLotLabel}
+                  Dependencies — {currentLotLabel}
                 </h2>
                 <p className="rt-subtitle" style={{ margin: '2px 0 0' }}>
                   {blast.affectedLots.length} release(s) · {blast.affectedAssemblies.length} service(s) · {blast.affectedArtifacts.length} Jira &amp; doc records
@@ -1522,11 +1580,8 @@ export const ReleasesWorkspace: React.FC<Props> = ({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: 'var(--rt-ink)' }}>
-                  Compare response options — {currentLotLabel}
+                  Fix options — {currentLotLabel}
                 </h2>
-                <p className="rt-subtitle" style={{ margin: '2px 0 0' }}>
-                  Compare estimated cost and service downtime trade-offs before confirming a quarantine or patch.
-                </p>
               </div>
               <button
                 type="button"

@@ -15,10 +15,68 @@ function sanitizeUiError(msg: string): string {
   return firstLine.slice(0, 280) || 'Unable to process CycloneDX SBOM payload.';
 }
 
+export function buildSampleCycloneDxSbomJson(): string {
+  const randomPart =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(16)}-4000-8000-000000000001`;
+  return JSON.stringify(
+    {
+      bomFormat: 'CycloneDX',
+      specVersion: '1.5',
+      serialNumber: `urn:uuid:${randomPart}`,
+      version: 1,
+      metadata: {
+        component: {
+          type: 'application',
+          name: 'sample-web-service',
+          version: '1.0.0',
+          'bom-ref': 'service-root',
+        },
+      },
+      components: [
+        {
+          type: 'library',
+          name: 'express',
+          version: '4.19.2',
+          purl: 'pkg:npm/express@4.19.2',
+          'bom-ref': 'pkg-express-4.19.2',
+        },
+        {
+          type: 'library',
+          name: 'lodash',
+          version: '4.17.21',
+          purl: 'pkg:npm/lodash@4.17.21',
+          'bom-ref': 'pkg-lodash-4.17.21',
+        },
+      ],
+      dependencies: [
+        {
+          ref: 'service-root',
+          dependsOn: ['pkg-express-4.19.2', 'pkg-lodash-4.17.21'],
+        },
+      ],
+    },
+    null,
+    2,
+  );
+}
+
+export function downloadSampleCycloneDxSbom(): void {
+  const content = buildSampleCycloneDxSbomJson();
+  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'sample-cyclonedx-1.5.json';
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function validateClientCycloneDxJson(rawText: string): string | null {
   const trimmed = rawText.trim();
   if (!trimmed) {
-    return 'Select a CycloneDX JSON file or paste a valid CycloneDX 1.4-1.6 JSON payload.';
+    return 'Select a CycloneDX JSON file or paste a valid CycloneDX 1.4–1.6 JSON payload.';
   }
   const byteLen = new TextEncoder().encode(rawText).length;
   if (byteLen > MAX_SBOM_UPLOAD_BYTES) {
@@ -28,20 +86,23 @@ export function validateClientCycloneDxJson(rawText: string): string | null {
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    return 'Invalid JSON syntax. Provide a valid CycloneDX JSON document.';
+    return 'Invalid file: expected valid JSON.';
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return 'CycloneDX SBOM payload must be a JSON object.';
+    return 'Unsupported format: expected CycloneDX 1.4–1.6 JSON.';
   }
   const doc = parsed as Record<string, unknown>;
-  if (doc.spdxVersion !== undefined || doc.SPDXID !== undefined) {
-    return 'SPDX format is not supported. Provide CycloneDX JSON 1.4, 1.5, or 1.6.';
+  if (
+    doc.spdxVersion !== undefined ||
+    doc.SPDXID !== undefined ||
+    doc.bomFormat !== 'CycloneDX' ||
+    typeof doc.specVersion !== 'string' ||
+    !SUPPORTED_CYCLONEDX_VERSIONS.has(doc.specVersion)
+  ) {
+    return 'Unsupported format: expected CycloneDX 1.4–1.6 JSON.';
   }
-  if (doc.bomFormat !== 'CycloneDX') {
-    return 'Unsupported SBOM format: bomFormat must equal "CycloneDX".';
-  }
-  if (typeof doc.specVersion !== 'string' || !SUPPORTED_CYCLONEDX_VERSIONS.has(doc.specVersion)) {
-    return `Unsupported CycloneDX specVersion "${String(doc.specVersion ?? '')}". Supported versions: 1.4, 1.5, 1.6.`;
+  if (!Array.isArray(doc.components) || doc.components.length === 0) {
+    return 'No packages found in this SBOM file.';
   }
   return null;
 }

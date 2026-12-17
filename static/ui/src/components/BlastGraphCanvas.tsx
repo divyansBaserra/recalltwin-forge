@@ -46,8 +46,8 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 function formatNodeMeta(val: string): string {
   if (val === 'QUARANTINED') return 'On hold';
-  if (val === 'AT_RISK') return 'At risk';
-  if (val === 'CLEARED') return 'Cleared';
+  if (val === 'AT_RISK') return 'Needs review';
+  if (val === 'CLEARED') return 'Ready';
   if (val === 'PCI_DSS_4_0') return 'PCI-DSS 4.0';
   if (val === 'SOC2_TYPE_II') return 'SOC 2 Type II';
   if (val === 'ISO_27001') return 'ISO 27001';
@@ -63,10 +63,10 @@ function formatNodeMeta(val: string): string {
 }
 
 function statusStroke(status: string): string {
-  if (status === 'QUARANTINED') return '#dc2626';
-  if (status === 'AT_RISK') return '#ca8a04';
-  if (status === 'CLEARED' || status === 'APPROVED') return '#16a34a';
-  return '#0052cc';
+  if (status === 'QUARANTINED') return '#C9372C';
+  if (status === 'AT_RISK') return '#B38600';
+  if (status === 'CLEARED' || status === 'APPROVED') return '#1F845A';
+  return '#0C66E4';
 }
 
 function hopHeading(hop: number): string {
@@ -383,10 +383,10 @@ export const BlastGraphCanvas: React.FC<Props> = ({
               <feDropShadow dx="0" dy="1" stdDeviation="2" floodColor="#0f172a" floodOpacity="0.05" />
             </filter>
             <marker id="rt-arrow-active" markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto">
-              <polygon points="0 0, 7 3, 0 6" fill="#0052cc" />
+              <polygon points="0 0, 7 3, 0 6" fill="#0C66E4" />
             </marker>
             <marker id="rt-arrow-danger" markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto">
-              <polygon points="0 0, 7 3, 0 6" fill="#dc2626" />
+              <polygon points="0 0, 7 3, 0 6" fill="#C9372C" />
             </marker>
             <marker id="rt-arrow-muted" markerWidth="6" markerHeight="5" refX="5" refY="2.5" orient="auto">
               <polygon points="0 0, 6 2.5, 0 5" fill="#94a3b8" />

@@ -252,7 +252,7 @@ test('Wave 5.2: policy state helpers distinguish READY, CORRUPT, and UNAVAILABLE
   assert.equal(unavailable.savedPolicy, null);
   assert.match(unavailable.statusLabel, /unavailable/i);
 
-  // Ready Advisory Warning vs Enforce Gate
+  // Ready Warn only vs Block releases
   const advisory = resolvePolicyViewState({
     vulnerabilityPolicy: {
       mode: 'ADVISORY_WARNING',
@@ -261,7 +261,7 @@ test('Wave 5.2: policy state helpers distinguish READY, CORRUPT, and UNAVAILABLE
     },
   });
   assert.equal(advisory.status, 'READY');
-  assert.match(advisory.statusLabel, /Advisory Warning/i);
+  assert.match(advisory.statusLabel, /Warn only/i);
 
   const enforced = resolvePolicyViewState({
     vulnerabilityPolicy: {
@@ -271,7 +271,7 @@ test('Wave 5.2: policy state helpers distinguish READY, CORRUPT, and UNAVAILABLE
     },
   });
   assert.equal(enforced.status, 'READY');
-  assert.equal(enforced.statusLabel, 'Enforce Gate');
+  assert.equal(enforced.statusLabel, 'Block releases');
   assert.match(enforced.explanation, /CRITICAL, MEDIUM/);
   assert.match(enforced.explanation, /unknown applicability/i);
 });

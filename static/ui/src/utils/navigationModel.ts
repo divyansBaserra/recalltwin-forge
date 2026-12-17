@@ -30,13 +30,13 @@ export const PRIMARY_WORKSPACES: ReadonlyArray<WorkspaceTopNavItem> = [
   {
     workspace: 'SECURITY',
     defaultTab: 'VULNS',
-    label: 'Security & Policy',
+    label: 'Security & policy',
     description: 'Triage security findings and configure Jira release blocking rules.',
   },
   {
     workspace: 'ACTIVITY',
     defaultTab: 'AUDIT',
-    label: 'Activity & Setup',
+    label: 'Activity & setup',
     description: 'Review SBOM imports, audit trail, and workspace integrations.',
   },
 ];
@@ -99,7 +99,7 @@ export const WORKSPACE_NAV_ITEMS: ReadonlyArray<WorkspaceNavItem> = [
     tab: 'SIMULATOR',
     group: 'OPERATIONS',
     label: 'Mitigation Simulator',
-    pageTitle: 'Compare response options',
+    pageTitle: 'Fix options',
     pageSubtitle: 'Compare holding deployments, switching to a verified backup source, or delaying updates.',
     guidanceText: 'Use the side-by-side comparison to pick the lowest-impact option, then refine assumptions if needed.',
   },
@@ -116,8 +116,8 @@ export const WORKSPACE_NAV_ITEMS: ReadonlyArray<WorkspaceNavItem> = [
     group: 'OPERATIONS',
     label: 'Audit & Integrations',
     pageTitle: 'Activity log & integrations',
-    pageSubtitle: 'Review what changed, who acted, and when — with developer integrations tucked below.',
-    guidanceText: 'Full governance records stay visible first; open developer settings below for webhooks or tool previews.',
+    pageSubtitle: 'Review what changed, who acted, and when — with integrations tucked below.',
+    guidanceText: 'Records stay visible first; open settings below for webhooks or tool previews.',
   },
 ];
 
@@ -235,7 +235,7 @@ export function resolveReleaseVerdict(params: {
     return {
       tone: 'BLOCKED',
       badgeClass: 'rt-badge-QUARANTINED',
-      label: 'On hold',
+      label: formatHealthBadgeLabel('QUARANTINED'),
       canProceed: false,
       headline: 'Blocked — manual release hold active',
       blockerText:
@@ -272,7 +272,7 @@ export function resolveReleaseVerdict(params: {
       badgeClass: 'rt-badge-QUARANTINED',
       label: 'Blocked by policy',
       canProceed: false,
-      headline: 'Blocked — open security findings match Enforce Gate policy',
+      headline: 'Blocked — open security findings match Block releases policy',
       blockerText: `${params.affectedCount} confirmed affecting and ${params.unknownCount} unconfirmed security finding(s) require triage before proceeding.`,
     };
   }
@@ -280,22 +280,22 @@ export function resolveReleaseVerdict(params: {
     return {
       tone: 'REVIEW',
       badgeClass: 'rt-badge-AT_RISK',
-      label: status === 'AT_RISK' ? 'At risk' : 'Needs review',
+      label: status === 'AT_RISK' ? formatHealthBadgeLabel('AT_RISK') : 'Needs review',
       canProceed: true,
       headline:
         status === 'AT_RISK'
-          ? 'Review recommended — flagged at risk'
-          : `Cleared to proceed with ${params.openFindingsCount} advisory security ${params.openFindingsCount === 1 ? 'notice' : 'notices'}`,
+          ? 'Review recommended — flagged for review'
+          : `Ready to proceed with ${params.openFindingsCount} warning ${params.openFindingsCount === 1 ? 'notice' : 'notices'}`,
       blockerText:
         params.openFindingsCount > 0
-          ? `${params.affectedCount} affecting · ${params.unknownCount} unconfirmed under ${params.policyMode === 'ENFORCE_POLICY' ? 'Enforce Gate' : 'Advisory Warning'} policy.`
+          ? `${params.affectedCount} affecting · ${params.unknownCount} unconfirmed under ${params.policyMode === 'ENFORCE_POLICY' ? 'Block releases' : 'Warn only'} policy.`
           : 'Review downstream impact and source verification before confirming final release.',
     };
   }
   return {
     tone: 'CLEARED',
     badgeClass: 'rt-badge-CLEARED',
-    label: 'Cleared',
+    label: 'Ready',
     canProceed: true,
     headline: 'Ready to ship — no active holds or open security blockers',
     blockerText: 'Release checks pass with zero active holds or open vulnerabilities recorded.',
@@ -392,20 +392,26 @@ export interface ReleaseHealthMeta {
 export const RELEASE_HEALTH_STATES: ReadonlyArray<ReleaseHealthMeta> = [
   {
     filter: 'QUARANTINED',
-    label: 'Blocked',
-    shortHint: 'Held releases that block linked Jira release checks until lifted.',
+    label: 'On hold',
+    shortHint: 'Releases held from shipping; linked Jira checks stay blocked until lifted.',
   },
   {
     filter: 'AT_RISK',
-    label: 'Needs Review',
-    shortHint: 'Releases flagged at risk or awaiting applicability confirmation.',
+    label: 'Needs review',
+    shortHint: 'Releases flagged for review or awaiting applicability confirmation.',
   },
   {
     filter: 'CLEARED',
-    label: 'Cleared',
-    shortHint: 'Verified releases with no active manual release holds.',
+    label: 'Ready',
+    shortHint: 'Verified releases with no active manual holds.',
   },
 ];
+
+export function formatHealthBadgeLabel(status: ComponentLot['status']): string {
+  if (status === 'QUARANTINED') return 'On hold';
+  if (status === 'AT_RISK') return 'Needs review';
+  return 'Ready';
+}
 
 export type CommandPaletteCategory = 'RELEASE' | 'FINDING' | 'ACTION';
 
@@ -444,11 +450,11 @@ export function buildCommandPaletteItems(params: {
       {
         id: `action-graph-${params.activeLotId}`,
         category: 'ACTION',
-        title: `Open Dependency Graph for ${params.activeLotLabel}`,
+        title: `Open Dependencies for ${params.activeLotLabel}`,
         subtitle: params.hasBlast
           ? 'Inspect upstream packages, downstream services, and Jira links'
           : 'Graph unavailable until release relationships finish loading',
-        keywords: `dependency graph map lineage ${params.activeLotLabel}`,
+        keywords: `dependencies dependency graph map lineage ${params.activeLotLabel}`,
         actionId: 'DEPENDENCY_GRAPH',
         disabled: !params.hasBlast,
         disabledReason: 'Graph unavailable',
@@ -456,9 +462,9 @@ export function buildCommandPaletteItems(params: {
       {
         id: `action-sim-${params.activeLotId}`,
         category: 'ACTION',
-        title: `Compare Response Options for ${params.activeLotLabel}`,
-        subtitle: 'Model backup switch vs hold vs delayed update',
-        keywords: `compare options simulator mitigation cost downtime ${params.activeLotLabel}`,
+        title: `View Fix options for ${params.activeLotLabel}`,
+        subtitle: 'Compare backup switch vs hold vs delayed update',
+        keywords: `fix options compare simulator cost downtime ${params.activeLotLabel}`,
         actionId: 'COMPARE_OPTIONS',
         disabled: !params.hasBlast,
         disabledReason: 'Simulation unavailable',
@@ -466,11 +472,11 @@ export function buildCommandPaletteItems(params: {
       {
         id: `action-jira-${params.activeLotId}`,
         category: 'ACTION',
-        title: `Create Jira Tasks for ${params.activeLotLabel}`,
+        title: `Create Jira tasks for ${params.activeLotLabel}`,
         subtitle: canCreateTasks
-          ? `Create 3 follow-up remediation tasks in ${params.projectKey}`
+          ? `Create 3 follow-up tasks in ${params.projectKey}`
           : 'Requires an active Jira project context',
-        keywords: `create jira task remediation plan ${params.activeLotLabel} ${params.projectKey ?? ''}`,
+        keywords: `create jira task plan ${params.activeLotLabel} ${params.projectKey ?? ''}`,
         actionId: 'CREATE_JIRA_TASK',
         disabled: !canCreateTasks,
         disabledReason: 'Open inside a Jira project to create tasks',
@@ -478,7 +484,7 @@ export function buildCommandPaletteItems(params: {
       {
         id: `action-audit-${params.activeLotId}`,
         category: 'ACTION',
-        title: `View Audit Log for ${params.activeLotLabel}`,
+        title: `View audit log for ${params.activeLotLabel}`,
         subtitle: 'Inspect holds, SBOM imports, policy saves, and Jira events',
         keywords: `audit log history events activity ${params.activeLotLabel}`,
         actionId: 'VIEW_AUDIT_LOG',
@@ -499,7 +505,7 @@ export function buildCommandPaletteItems(params: {
     const pkg = identityByLot.get(lot.id);
     const label = formatPackageDisplayName(lot, pkg);
     const statusWord =
-      lot.status === 'QUARANTINED' ? 'Blocked' : lot.status === 'AT_RISK' ? 'Needs Review' : 'Cleared';
+      lot.status === 'QUARANTINED' ? 'On hold' : lot.status === 'AT_RISK' ? 'Needs review' : 'Ready';
     items.push({
       id: `lot-${lot.id}`,
       category: 'RELEASE',

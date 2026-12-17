@@ -8,8 +8,10 @@ import { CreateLotFormPayload, LotManagerModal } from './components/LotManagerMo
 import { McpConsolePanel } from './components/McpConsolePanel';
 import { ReleasesWorkspace } from './components/ReleasesWorkspace';
 import { SbomImportModal } from './components/SbomImportModal';
+import { RefreshIcon } from './components/UiIcons';
 import { VulnerabilityPolicyPanel } from './components/VulnerabilityPolicyPanel';
 import {
+  ComponentLot,
   DashboardState,
   PackageFindingRecord,
   SimulationDelta,
@@ -61,6 +63,7 @@ export const App: React.FC = () => {
   const [showSbomModal, setShowSbomModal] = useState<boolean>(false);
   const [sbomModalError, setSbomModalError] = useState<string | null>(null);
   const sbomInFlightRef = useRef<boolean>(false);
+  const spawnTasksInFlightRef = useRef<boolean>(false);
   const [linkLotId, setLinkLotId] = useState<string>('');
   const [delayDays, setDelayDays] = useState<number>(7);
   const [scopePct, setScopePct] = useState<number>(100);
@@ -74,9 +77,17 @@ export const App: React.FC = () => {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
   const [externalGraphTrigger, setExternalGraphTrigger] = useState<number>(0);
   const [externalSimulatorTrigger, setExternalSimulatorTrigger] = useState<number>(0);
+  const [externalConfirmTaskTrigger, setExternalConfirmTaskTrigger] = useState<number>(0);
   const [confirmHoldAction, setConfirmHoldAction] = useState<'QUARANTINED' | 'CLEARED' | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
-  const [notice, setNotice] = useState<{ text: string; linkUrl?: string; linkLabel?: string } | null>(null);
+  const [notice, setNotice] = useState<{
+    text: string;
+    linkUrl?: string;
+    linkLabel?: string;
+    actionLabel?: string;
+    onAction?: () => void;
+    durationMs?: number;
+  } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
   const [rovoAvailable, setRovoAvailable] = useState<boolean>(false);
@@ -184,7 +195,7 @@ export const App: React.FC = () => {
     } finally {
       if (seq === refreshSeqRef.current) {
         lastRefreshMsRef.current = Date.now();
-        setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+        setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
         setBusy(false);
       }
     }
@@ -270,16 +281,24 @@ export const App: React.FC = () => {
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
-    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown);
 
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
-      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown);
       if (bc) bc.close();
       if (unsubJira) void unsubJira();
       if (unsubLocal) void unsubLocal();
     };
   }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => {
+      setNotice(null);
+    }, notice.durationMs ?? 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   useEffect(() => {
     if (!state || moduleKey === 'recalltwin-issue-panel') return;
@@ -400,14 +419,15 @@ export const App: React.FC = () => {
       setShowSbomModal(false);
       setSimulation(null);
       const focusLot = res.createdLotIds?.[0] ?? res.reusedLotIds?.[0] ?? selectedLotIdRef.current;
-      const actionVerb =
+      const pkgLabel = res.componentCount === 1 ? 'package' : 'packages';
+      const actionLabel =
         res.status === 'SKIPPED_COMPLETED'
-          ? 'Already ingested CycloneDX SBOM'
+          ? 'SBOM already imported'
           : res.status === 'RETRY_COMPLETED'
-            ? 'Recovered and completed CycloneDX SBOM'
-            : 'Ingested CycloneDX SBOM';
+            ? 'Recovered SBOM import'
+            : 'Imported SBOM';
       setNotice({
-        text: `${actionVerb} ${res.sbomId}: ${res.componentCount} component(s), ${res.edgeCount} dependency edge(s).`,
+        text: `${actionLabel} (${res.componentCount} ${pkgLabel}).`,
       });
       emitLiveUpdate('SBOM_INGESTED', `SBOM ${res.sbomId} (${res.componentCount} components)`, 'success');
       selectTab('GRAPH');
@@ -447,12 +467,19 @@ export const App: React.FC = () => {
   }
 
   async function handleStatusChange(
-    status: 'QUARANTINED' | 'CLEARED',
+    status: ComponentLot['status'],
     targetLotId?: string,
     customReason?: string,
+    skipUndo = false,
   ) {
     const lotId = targetLotId ?? selectedLotId;
-    const lotCode = state?.dataset.lots.find((l) => l.id === lotId)?.lotCode ?? lotId;
+    const targetLot = state?.dataset.lots.find((l) => l.id === lotId);
+    const previousStatus = targetLot?.status;
+    const lotCode = targetLot?.lotCode ?? lotId;
+    const targetIdentity = targetLot
+      ? (state?.packageIdentities ?? []).find((p) => p.lotId === targetLot.id)
+      : undefined;
+    const pkgDisplay = targetLot ? formatPackageDisplayName(targetLot, targetIdentity) : lotCode;
     setBusy(true);
     setErrorMsg(null);
     const reasonText =
@@ -465,8 +492,25 @@ export const App: React.FC = () => {
       });
       setConfirmHoldAction(null);
       setSimulation(null);
-      const label = formatLotStatus(status);
-      setNotice({ text: `Release ${lotCode} updated to ${label} (${reasonText}).` });
+      const label = status === 'QUARANTINED' ? 'On hold' : status === 'AT_RISK' ? 'Needs review' : 'Ready';
+      const canUndo = !skipUndo && previousStatus && previousStatus !== status;
+      setNotice({
+        text: `${pkgDisplay} moved to ${label}`,
+        durationMs: 5000,
+        ...(canUndo
+          ? {
+              actionLabel: 'Undo',
+              onAction: () => {
+                void handleStatusChange(
+                  previousStatus,
+                  lotId,
+                  `Reverted ${pkgDisplay} status`,
+                  true,
+                );
+              },
+            }
+          : {}),
+      });
       emitLiveUpdate('STATUS_UPDATED', `${lotCode} marked ${label}`, status === 'QUARANTINED' ? 'warning' : 'success');
       await refreshDashboard(lotId);
     } catch (err) {
@@ -488,8 +532,8 @@ export const App: React.FC = () => {
       setNotice({
         text:
           res.policy.mode === 'ENFORCE_POLICY'
-            ? `Vulnerability gate policy saved: Enforce Gate (blocking severities: ${sevSummary}${res.policy.blockOnUnknownApplicability ? ', plus unknown applicability' : ''}).`
-            : 'Vulnerability gate policy saved: Advisory Warning (non-blocking warnings enabled).',
+            ? `Release gate saved: Block releases (severities: ${sevSummary}${res.policy.blockOnUnknownApplicability ? ', unknown applicability' : ''}).`
+            : 'Release gate saved: Warn only.',
       });
       await refreshDashboard(selectedLotId);
     } catch (err) {
@@ -682,7 +726,9 @@ export const App: React.FC = () => {
     }
   }
 
-  async function handleSpawnEightDPlan() {
+  async function handleSpawnEightDPlan(mode: 'SINGLE_TASK' | 'THREE_STEP_PLAN' = 'THREE_STEP_PLAN') {
+    if (spawnTasksInFlightRef.current) return;
+    spawnTasksInFlightRef.current = true;
     setBusy(true);
     setErrorMsg(null);
     const topSme = state?.twg.rankedSmes[0];
@@ -691,16 +737,23 @@ export const App: React.FC = () => {
         lotId: selectedLotId,
         projectKey: state?.projectKey,
         assigneeAccountId: topSme?.accountId,
+        mode,
       })) as { lotCode: string; createdKeys: string[] };
+      const label =
+        mode === 'SINGLE_TASK'
+          ? `Created Jira task (${res.createdKeys.join(', ')}) for ${res.lotCode}.`
+          : `Created 3-step remediation plan (${res.createdKeys.join(', ')}) for ${res.lotCode}.`;
       setNotice({
-        text: `Created ${res.createdKeys.length} Jira remediation tasks (${res.createdKeys.join(', ')}) for ${res.lotCode}.`,
+        text: label,
         linkUrl: res.createdKeys[0] ? `/browse/${res.createdKeys[0]}` : undefined,
         linkLabel: res.createdKeys[0] ? `Open ${res.createdKeys[0]}` : undefined,
       });
       await refreshDashboard(selectedLotId);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to create remediation follow-up tasks.');
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to create Jira follow-up tasks.');
       setBusy(false);
+    } finally {
+      spawnTasksInFlightRef.current = false;
     }
   }
 
@@ -832,10 +885,21 @@ export const App: React.FC = () => {
             </button>
           </div>
         ) : (
-          <div className="rt-skeleton-box" aria-label="Loading RecallTwin workspace">
-            <div className="rt-skeleton-line" style={{ width: '36%', height: 24 }} />
-            <div className="rt-skeleton-line" style={{ width: '60%' }} />
-            <div className="rt-skeleton-line" style={{ width: '100%', height: 96 }} />
+          <div className="rt-skeleton-shell" aria-label="Loading RecallTwin workspace" aria-busy="true">
+            <div className="rt-skeleton-header">
+              <div className="rt-skeleton-bar" style={{ width: 160, height: 22 }} />
+              <div className="rt-skeleton-bar" style={{ width: 220, height: 28 }} />
+            </div>
+            <div className="rt-skeleton-box">
+              {[0, 1, 2].map((row) => (
+                <div key={row} className="rt-skeleton-table-row">
+                  <span className="rt-skeleton-bar" style={{ width: '28%' }} />
+                  <span className="rt-skeleton-bar" style={{ width: '16%' }} />
+                  <span className="rt-skeleton-bar" style={{ width: '22%' }} />
+                  <span className="rt-skeleton-bar" style={{ width: '18%' }} />
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </main>
@@ -885,7 +949,9 @@ export const App: React.FC = () => {
   const openFindingsCount = (state.packageFindings ?? []).filter(
     (f) => f.applicabilityStatus === 'AFFECTED' || f.applicabilityStatus === 'UNKNOWN',
   ).length;
-  const syncText = formatSyncChipLabel(lastSyncedAt, state.projectKey);
+  const syncLabel = lastSyncedAt
+    ? `Synced at ${lastSyncedAt}`
+    : formatSyncChipLabel(lastSyncedAt, state.projectKey);
 
   function handleInspectFinding(finding: PackageFindingRecord, lotCode?: string) {
     const adv = (state?.advisories ?? []).find((a) => a.id === finding.advisoryId);
@@ -932,7 +998,8 @@ export const App: React.FC = () => {
       return;
     }
     if (item.actionId === 'CREATE_JIRA_TASK') {
-      void handleSpawnEightDPlan();
+      selectTab('GRAPH');
+      setExternalConfirmTaskTrigger((n) => n + 1);
       return;
     }
     if (item.actionId === 'VIEW_AUDIT_LOG') {
@@ -943,35 +1010,42 @@ export const App: React.FC = () => {
 
   return (
     <div className="rt-shell">
-      <header className="rt-topnav">
-        <div className="rt-topnav-inner">
-          <div className="rt-topnav-left">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span className="rt-brand">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <rect width="24" height="24" rx="6" fill="#0C66E4" />
-                  <circle cx="8" cy="12" r="2.2" fill="#FFFFFF" />
-                  <circle cx="16" cy="8" r="2.2" fill="#FFFFFF" />
-                  <circle cx="16" cy="16" r="2.2" fill="#FFFFFF" />
-                  <path d="M10 11L14 9M10 13L14 15" stroke="#FFFFFF" strokeWidth="1.6" strokeLinecap="round" />
-                </svg>
-                <span>RecallTwin</span>
-              </span>
-              {state.projectKey && state.projectKey !== 'GLOBAL' && (
-                <span className="rt-project-pill">Project {state.projectKey}</span>
-              )}
-            </div>
+      <header className="rt-app-header">
+        <div className="rt-header-top">
+          <div className="rt-header-title-group">
+            <h1 className="rt-app-title">RecallTwin</h1>
+            {state.projectKey && state.projectKey !== 'GLOBAL' && (
+              <span className="rt-project-pill">Project {state.projectKey}</span>
+            )}
           </div>
 
+          <div className="rt-header-sync">
+            <span className="rt-sync-status" title="Last state refresh from Jira and RecallTwin storage">
+              {syncLabel}
+            </span>
+            <button
+              type="button"
+              className="rt-icon-square-btn"
+              disabled={busy}
+              onClick={() => void refreshDashboard(selectedLotId)}
+              title="Refresh project state"
+              aria-label="Sync project state"
+            >
+              <RefreshIcon size={15} />
+            </button>
+          </div>
+        </div>
+
+        <div className="rt-tab-bar">
           <nav className="rt-nav-tabs" aria-label="Primary workspaces">
             {PRIMARY_WORKSPACES.map((item) => {
               const isActive = activeWorkspace === item.workspace;
-              const badgeCount =
+              const tabLabel =
                 item.workspace === 'RELEASES'
-                  ? lots.length
+                  ? `${item.label} (${lots.length})`
                   : item.workspace === 'SECURITY'
-                    ? openFindingsCount
-                    : state.auditTotalCount ?? state.auditEvents.length;
+                    ? `${item.label} (${openFindingsCount})`
+                    : item.label;
               return (
                 <button
                   key={item.workspace}
@@ -980,43 +1054,52 @@ export const App: React.FC = () => {
                   className={`rt-nav-tab ${isActive ? 'rt-nav-tab-active' : ''}`}
                   onClick={() => selectWorkspace(item.workspace)}
                 >
-                  <span>{item.label}</span>
-                  {badgeCount > 0 && <span className="rt-nav-badge">{badgeCount}</span>}
+                  {tabLabel}
                 </button>
               );
             })}
           </nav>
 
-          <div className="rt-topnav-right">
-            <span className="rt-sync-status" title="Last state refresh from Jira and RecallTwin storage">
-              <span className="rt-live-dot" aria-hidden="true" />
-              <span>{syncText}</span>
-            </span>
-            {rovoAvailable && (
+          <div className="rt-tab-actions">
+            {activeWorkspace === 'RELEASES' && lots.length > 0 && blast && (
+              <>
+                <button
+                  type="button"
+                  className="rt-btn rt-btn-primary rt-btn-compact"
+                  disabled={busy}
+                  onClick={() => {
+                    setSbomModalError(null);
+                    setShowSbomModal(true);
+                  }}
+                >
+                  + Import SBOM
+                </button>
+                <button
+                  type="button"
+                  className="rt-btn rt-btn-compact"
+                  disabled={busy}
+                  onClick={() => {
+                    setCreateModalError(null);
+                    setShowCreateModal(true);
+                  }}
+                >
+                  + Add release
+                </button>
+              </>
+            )}
+            {activeWorkspace === 'SECURITY' && (
               <button
                 type="button"
                 className="rt-btn rt-btn-compact"
-                onClick={() =>
-                  void rovo.open({
-                    type: 'forge',
-                    agentName: 'RecallTwin Release Agent',
-                    agentKey: 'recalltwin-capa-agent',
-                    prompt: `Trace dependency risk and recommend containment steps for ${currentLot?.lotCode ?? selectedLotId} (${currentLot?.partNumber ?? ''}).`,
-                  })
-                }
+                disabled={busy}
+                onClick={() => {
+                  setSbomModalError(null);
+                  setShowSbomModal(true);
+                }}
               >
-                Ask Rovo
+                + Upload package file
               </button>
             )}
-            <button
-              type="button"
-              className="rt-btn rt-btn-compact"
-              disabled={busy}
-              onClick={() => void refreshDashboard(selectedLotId)}
-              title="Refresh project state from Jira and SQL"
-            >
-              Sync
-            </button>
           </div>
         </div>
       </header>
@@ -1028,13 +1111,33 @@ export const App: React.FC = () => {
           </div>
         )}
         {notice && (
-          <div className="rt-banner" role="status" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <div className="rt-banner rt-banner-dismissible" role="status">
             <span>{notice.text}</span>
-            {notice.linkUrl && (
-              <button type="button" className="rt-link-btn" onClick={() => void openSafeUrl(notice.linkUrl)}>
-                {notice.linkLabel ?? 'Open in Atlassian'}
+            <div className="rt-banner-actions">
+              {notice.actionLabel && notice.onAction && (
+                <button
+                  type="button"
+                  className="rt-link-btn"
+                  disabled={busy}
+                  onClick={() => notice.onAction?.()}
+                >
+                  {notice.actionLabel}
+                </button>
+              )}
+              {notice.linkUrl && (
+                <button type="button" className="rt-link-btn" onClick={() => void openSafeUrl(notice.linkUrl)}>
+                  {notice.linkLabel ?? 'Open in Atlassian'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="rt-banner-close"
+                aria-label="Dismiss notification"
+                onClick={() => setNotice(null)}
+              >
+                ×
               </button>
-            )}
+            </div>
           </div>
         )}
 
@@ -1064,13 +1167,6 @@ export const App: React.FC = () => {
           />
         )}
 
-        <CommandPaletteModal
-          open={commandPaletteOpen}
-          items={commandPaletteItems}
-          onClose={() => setCommandPaletteOpen(false)}
-          onSelectItem={handleSelectPaletteItem}
-        />
-
         {activeWorkspace === 'SECURITY' && (
           <VulnerabilityPolicyPanel
             lots={lots}
@@ -1082,12 +1178,15 @@ export const App: React.FC = () => {
             vulnerabilityPolicyError={state.vulnerabilityPolicyError}
             workflowGateStatus={state.workflowGateStatus}
             projectKey={state.projectKey}
+            twg={state.twg}
+            artifacts={state.dataset.artifacts}
             initialFilterText={findingsFilterText}
             severityFilter={findingSeverityFilter}
             onChangeSeverityFilter={setFindingSeverityFilter}
             focusedFindingId={focusedFindingId}
             onClearFocusedFinding={() => setFocusedFindingId(null)}
             busy={busy}
+            loading={busy}
             onSaveVulnerabilityPolicy={handleSaveVulnerabilityPolicy}
             onTriageFinding={handleTriageFinding}
             onFocusLot={(lotId) => {
@@ -1096,9 +1195,19 @@ export const App: React.FC = () => {
               setSimulation(null);
               selectTab('GRAPH');
             }}
+            onOpenFixOptions={(lotId) => {
+              setSelectedLotId(lotId);
+              setSelectedNodeId(lotId);
+              setSimulation(null);
+              selectTab('SIMULATOR');
+            }}
             onOpenSbomImport={() => {
               setSbomModalError(null);
               setShowSbomModal(true);
+            }}
+            onOpenScanHistory={() => {
+              setAuditFilterText('');
+              selectTab('AUDIT');
             }}
           />
         )}
@@ -1108,6 +1217,8 @@ export const App: React.FC = () => {
             lots={lots}
             packageIdentities={state.packageIdentities}
             sbomDocuments={state.sbomDocuments ?? []}
+            sbomComponents={state.sbomComponents ?? []}
+            artifacts={state.dataset.artifacts}
             selectedLotId={selectedLotId}
             issueKey={state.issueKey}
             projectKey={state.projectKey}
@@ -1116,6 +1227,7 @@ export const App: React.FC = () => {
             auditHasMore={state.auditHasMore}
             twg={state.twg}
             busy={busy}
+            loading={busy}
             hasWorkspaceData={hasWorkspaceData}
             initialAuditFilter={auditFilterText}
             onOpenSbomImport={() => {
@@ -1123,139 +1235,20 @@ export const App: React.FC = () => {
               setShowSbomModal(true);
             }}
             onSeedDemo={handleSeedDemo}
+            rovoAvailable={rovoAvailable}
+            onAskRovo={() =>
+              void rovo.open({
+                type: 'forge',
+                agentName: 'RecallTwin Release Agent',
+                agentKey: 'recalltwin-capa-agent',
+                prompt: `Trace dependency risk and recommend containment steps for ${currentLot?.lotCode ?? selectedLotId} (${currentLot?.partNumber ?? ''}).`,
+              })
+            }
           />
         )}
 
         {activeWorkspace === 'RELEASES' && (
-          lots.length === 0 || !blast ? (
-            <div style={{ display: 'grid', gap: 16 }}>
-              <div className="rt-page-header" style={{ marginBottom: 0 }}>
-                <div>
-                  <h1 className="rt-title">Set up release governance</h1>
-                  <p className="rt-subtitle">
-                    Import a CycloneDX package list (SBOM) or add a package release to evaluate service impact and Jira clearance checks.
-                  </p>
-                </div>
-              </div>
-
-              <div className="rt-card">
-                <div className="rt-onboarding-grid" style={{ marginTop: 0 }}>
-                  <div className="rt-setup-card">
-                    <div>
-                      <h2 style={{ margin: '0 0 6px', fontSize: 15, fontWeight: 600, color: 'var(--rt-ink)' }}>
-                        1. Import a package list (SBOM)
-                      </h2>
-                      <p style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', margin: 0 }}>
-                        Upload a CycloneDX 1.4–1.6 JSON file to identify packages, affected services, and known security advisories automatically.
-                      </p>
-                    </div>
-                    <div>
-                      <button
-                        type="button"
-                        className="rt-btn rt-btn-primary"
-                        disabled={busy}
-                        onClick={() => {
-                          setSbomModalError(null);
-                          setShowSbomModal(true);
-                        }}
-                      >
-                        Import SBOM
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="rt-setup-card">
-                    <div>
-                      <h2 style={{ margin: '0 0 6px', fontSize: 15, fontWeight: 600, color: 'var(--rt-ink)' }}>
-                        2. Add a release manually
-                      </h2>
-                      <p style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', margin: 0 }}>
-                        Register an individual package by name, version, source, and affected service without an SBOM file.
-                      </p>
-                    </div>
-                    <div>
-                      <button
-                        type="button"
-                        className="rt-btn"
-                        disabled={busy}
-                        onClick={() => {
-                          setCreateModalError(null);
-                          setShowCreateModal(true);
-                        }}
-                      >
-                        + Add release
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="rt-setup-card" style={{ gridColumn: '1 / -1' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-                      <div>
-                        <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 600, color: 'var(--rt-ink)' }}>
-                          Optional demo dataset
-                        </h3>
-                        <p style={{ fontSize: 12.5, color: 'var(--rt-ink-muted)', margin: 0 }}>
-                          Load 4 pre-built sample packages and services for exploration only (writes demo records into this project).
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        className="rt-btn rt-btn-compact"
-                        disabled={busy}
-                        onClick={() => void handleSeedDemo(false)}
-                      >
-                        Load Demo Dataset
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {(state.sbomDocuments?.length ?? 0) > 0 && (
-                <div className="rt-card">
-                  <h3 style={{ margin: '0 0 10px', fontSize: 15, fontWeight: 600, color: 'var(--rt-ink)' }}>
-                    Recent SBOM ingestion records ({state.sbomDocuments?.length ?? 0})
-                  </h3>
-                  <div className="rt-table-scroll">
-                    <table className="rt-table">
-                      <thead>
-                        <tr>
-                          <th scope="col">Document ID</th>
-                          <th scope="col">Serial / Version</th>
-                          <th scope="col">Lifecycle</th>
-                          <th scope="col">Summary</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(state.sbomDocuments ?? []).map((doc) => (
-                          <tr key={doc.id}>
-                            <td><span className="rt-mono-chip">{doc.id}</span></td>
-                            <td>{doc.serialNumber ?? 'No serial'} · v{doc.bomVersion}</td>
-                            <td>
-                              <span
-                                className={`rt-badge ${
-                                  doc.lifecycleState === 'COMPLETED'
-                                    ? 'rt-badge-CLEARED'
-                                    : doc.lifecycleState === 'FAILED'
-                                      ? 'rt-badge-QUARANTINED'
-                                      : 'rt-badge-AT_RISK'
-                                }`}
-                              >
-                                {doc.lifecycleState}
-                              </span>
-                            </td>
-                            <td style={{ fontSize: 12, color: doc.errorSummary ? 'var(--rt-danger-ink)' : 'var(--rt-ink-subtle)' }}>
-                              {doc.errorSummary ?? `${doc.componentCount} component(s), ${doc.edgeCount} edge(s)`}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
+          <div style={{ display: 'grid', gap: 16 }}>
             <ReleasesWorkspace
               dataset={state.dataset}
               selectedLotId={selectedLotId}
@@ -1280,13 +1273,21 @@ export const App: React.FC = () => {
               simulation={simulation}
               comparisons={scenarioComparisons}
               busy={busy}
+              loading={busy}
               searchInputRef={searchInputRef}
               healthFilter={releaseHealthFilter}
               onChangeHealthFilter={setReleaseHealthFilter}
               severityFilter={findingSeverityFilter}
               onChangeSeverityFilter={setFindingSeverityFilter}
+              commandPaletteOpen={commandPaletteOpen}
               externalGraphTrigger={externalGraphTrigger}
               externalSimulatorTrigger={externalSimulatorTrigger}
+              externalConfirmTaskTrigger={externalConfirmTaskTrigger}
+              onConsumeExternalTriggers={() => {
+                setExternalGraphTrigger(0);
+                setExternalSimulatorTrigger(0);
+                setExternalConfirmTaskTrigger(0);
+              }}
               onSelectLot={(lotId) => {
                 setSelectedLotId(lotId);
                 setSelectedNodeId(lotId);
@@ -1349,8 +1350,50 @@ export const App: React.FC = () => {
               }}
               onOpenSafeUrl={openSafeUrl}
             />
-          )
+            {lots.length === 0 && (
+              <div className="rt-card" style={{ maxWidth: 560, margin: '0 auto', width: '100%' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+                  <div>
+                    <h3 style={{ margin: '0 0 2px', fontSize: 13.5, fontWeight: 600, color: 'var(--rt-ink)' }}>
+                      Optional demo dataset
+                    </h3>
+                    <p style={{ fontSize: 12, color: 'var(--rt-ink-muted)', margin: 0 }}>
+                      Load 4 sample packages for exploration only.
+                    </p>
+                  </div>
+                  <div className="rt-actions" style={{ gap: 8 }}>
+                    <button
+                      type="button"
+                      className="rt-btn rt-btn-compact"
+                      disabled={busy}
+                      onClick={() => {
+                        setCreateModalError(null);
+                        setShowCreateModal(true);
+                      }}
+                    >
+                      + Add release
+                    </button>
+                    <button
+                      type="button"
+                      className="rt-btn rt-btn-compact"
+                      disabled={busy}
+                      onClick={() => void handleSeedDemo(false)}
+                    >
+                      Load Demo Dataset
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         )}
+
+        <CommandPaletteModal
+          open={commandPaletteOpen}
+          items={commandPaletteItems}
+          onClose={() => setCommandPaletteOpen(false)}
+          onSelectItem={handleSelectPaletteItem}
+        />
       </main>
     </div>
   );

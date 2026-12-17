@@ -148,9 +148,6 @@ export const LotManagerModal: React.FC<Props> = ({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500, color: 'var(--rt-ink)' }}>Add package release</h2>
-            <p className="rt-subtitle" style={{ margin: '4px 0 0' }}>
-              Manually track a package when a software bill of materials (SBOM) is unavailable. Deployment counts help estimate service impact.
-            </p>
           </div>
           <button className="rt-btn rt-btn-compact" type="button" disabled={busy} onClick={onClose}>Close</button>
         </div>
@@ -187,9 +184,9 @@ export const LotManagerModal: React.FC<Props> = ({
           <label className="rt-field">
             <span>Initial release status</span>
             <select className="rt-select" value={status} onChange={(e) => setStatus(e.target.value as CreateLotFormPayload['status'])}>
-              <option value="AT_RISK">At Risk</option>
-              <option value="QUARANTINED">On Hold</option>
-              <option value="CLEARED">Cleared</option>
+              <option value="AT_RISK">Needs review</option>
+              <option value="QUARANTINED">On hold</option>
+              <option value="CLEARED">Ready</option>
             </select>
           </label>
           <div className="rt-field">

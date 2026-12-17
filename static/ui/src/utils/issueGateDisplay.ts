@@ -65,7 +65,7 @@ export function resolveIssueGatePresentation(
 
   return {
     badgeClass: 'rt-badge-CLEARED',
-    badgeLabel: 'Cleared',
+    badgeLabel: 'Ready',
     isErrorReason: false,
     reason: null,
     warnings: evaluation.warnings,

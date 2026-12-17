@@ -17,8 +17,8 @@ export interface PackageLabelInput {
 
 const STATUS_LABELS: Record<LotStatus, string> = {
   QUARANTINED: 'On hold',
-  AT_RISK: 'At risk',
-  CLEARED: 'Cleared',
+  AT_RISK: 'Needs review',
+  CLEARED: 'Ready',
 };
 
 function titleCasePackageToken(rawName: string): string {
@@ -88,43 +88,28 @@ export interface PackageTrackingTaskParams {
  */
 export function buildPackageTrackingTaskTemplate(params: PackageTrackingTaskParams): JiraTaskTemplate {
   const pkgLabel = formatJiraPackageLabel(params);
-  const statusLabel = formatJiraGateStatus(params.status);
   const services = (params.serviceNames ?? []).map((s) => s.trim()).filter(Boolean);
-  const serviceText = services.length > 0 ? services.slice(0, 3).join(', ') : 'any linked services';
+  const serviceText = services.length > 0 ? services.slice(0, 3).join(', ') : 'linked services';
   const deploymentWord = params.unitCount === 1 ? 'deployment' : 'deployments';
-  const title =
-    params.status === 'QUARANTINED'
-      ? `Review release hold for ${pkgLabel}`
-      : `Review release gate for ${pkgLabel}`;
+  const sourceSuffix = params.sourceName?.trim() ? ` from ${params.sourceName.trim()}` : '';
+  const title = `Release gate check for ${pkgLabel}`;
 
-  const actionLine =
-    params.status === 'QUARANTINED'
-      ? `What needs to be done: Keep ${pkgLabel} on hold and review exposure across ${serviceText} (${params.unitCount} tracked ${deploymentWord}).`
-      : `What needs to be done: Review ${pkgLabel} (${statusLabel}) and verify impact across ${serviceText} (${params.unitCount} tracked ${deploymentWord}).`;
-
-  const whyLine =
-    'Why it matters: Linking this package in Jira allows RecallTwin to evaluate release readiness before affected work is shipped.';
-
-  const doneLine =
-    params.status === 'QUARANTINED'
-      ? 'Done when: Affected services are updated or mitigated and a reviewer updates the RecallTwin gate status with a clear reason.'
-      : 'Done when: Source verification and service impact are checked and the RecallTwin gate status is confirmed as Cleared (or placed On hold).';
-
-  const traceParts = [`Release ID: ${params.lotCode}`];
-  if (params.sourceName?.trim()) {
-    traceParts.push(`Source: ${params.sourceName.trim()}`);
-  }
-  if (params.purl?.trim()) {
-    traceParts.push(`PURL: ${params.purl.trim()}`);
-  }
-  const lines = [actionLine, '', whyLine, '', doneLine, '', `Traceability: ${traceParts.join(' · ')}`];
-  if (params.note?.trim()) {
-    lines.push(`Context: ${params.note.trim()}`);
+  let currentStatusLine: string;
+  let nextActionLine: string;
+  if (params.status === 'QUARANTINED') {
+    currentStatusLine = `Current status: Manual hold is active across ${serviceText} (${params.unitCount} tracked ${deploymentWord}${sourceSuffix}).`;
+    nextActionLine = 'Next action: Complete advisory review, choose a safe version, and lift the hold.';
+  } else if (params.status === 'AT_RISK') {
+    currentStatusLine = `Current status: Flagged for review across ${serviceText} (${params.unitCount} tracked ${deploymentWord}${sourceSuffix}).`;
+    nextActionLine = 'Next action: Review advisories and upstream trust, then mark Ready or place On hold.';
+  } else {
+    currentStatusLine = `Current status: Marked ready across ${serviceText} (${params.unitCount} tracked ${deploymentWord}${sourceSuffix}).`;
+    nextActionLine = 'Next action: Confirm downstream service sign-off before shipping.';
   }
 
   return {
     title: title.slice(0, 200),
-    description: lines.join('\n').slice(0, 1800),
+    description: [`Package: ${pkgLabel}`, currentStatusLine, nextActionLine].join('\n').slice(0, 1800),
   };
 }
 
@@ -144,39 +129,33 @@ export function buildRemediationTaskTemplates(params: RemediationTasksParams): J
   const pkgLabel = formatJiraPackageLabel(lot);
   const services = (params.affectedServices ?? []).map((s) => s.trim()).filter(Boolean);
   const serviceText = services.length > 0 ? services.slice(0, 3).join(', ') : 'affected services';
-  const sourceText = params.supplierName?.trim() || 'the recorded source';
+  const sourceText = params.supplierName?.trim() || 'the recorded registry';
   const backupName = params.backupSupplierName?.trim();
   const relatedCount = Math.max(0, params.relatedPackageCount ?? 0);
   const deploymentWord = lot.unitCount === 1 ? 'deployment' : 'deployments';
   const isHeld = lot.status === 'QUARANTINED';
 
   const holdTask: JiraTaskTemplate = {
-    title: (isHeld ? `Maintain release hold for ${pkgLabel}` : `Evaluate release hold for ${pkgLabel}`).slice(0, 200),
+    title: (isHeld ? `Review hold on ${pkgLabel}` : `Check hold scope for ${pkgLabel}`).slice(0, 200),
     description: [
+      `Package: ${pkgLabel}`,
       isHeld
-        ? `What needs to be done: Keep ${pkgLabel} on hold until ${serviceText} (${lot.unitCount} tracked ${deploymentWord}) no longer depend on this affected release.`
-        : `What needs to be done: Confirm whether ${pkgLabel} should be placed on release hold while ${serviceText} (${lot.unitCount} tracked ${deploymentWord}) are reviewed.`,
-      '',
-      'Why it matters: Uncontained packages keep Jira release checks blocked or expose downstream services to known risk.',
-      '',
-      'Done when: All affected services are confirmed and the RecallTwin gate decision is recorded with a reason.',
-      '',
-      `Traceability: Release ID: ${lot.lotCode}`,
+        ? `Current status: Manual hold is active across ${serviceText} (${lot.unitCount} tracked ${deploymentWord}).`
+        : `Current status: Package needs hold review across ${serviceText} (${lot.unitCount} tracked ${deploymentWord}).`,
+      isHeld
+        ? 'Next action: Review active hold scope and confirm sign-off criteria.'
+        : 'Next action: Decide whether affected services need a release hold during review.',
     ]
       .join('\n')
       .slice(0, 1800),
   };
 
   const reviewTask: JiraTaskTemplate = {
-    title: `Verify vulnerabilities and source trust for ${pkgLabel}`.slice(0, 200),
+    title: `Audit ${pkgLabel} security advisories`.slice(0, 200),
     description: [
-      `What needs to be done: Review vulnerability applicability and upstream trust from ${sourceText} for ${pkgLabel}${relatedCount > 0 ? `, and check ${relatedCount} related package(s) in this project sharing the same source or service` : ''}.`,
-      '',
-      'Why it matters: Confirms whether the reported risk applies to this version and catches related packages with shared exposure.',
-      '',
-      `Done when: Applicability decisions and triage notes are saved in RecallTwin Findings & Policy for ${lot.lotCode}.`,
-      '',
-      `Traceability: Release ID: ${lot.lotCode}${params.supplierName?.trim() ? ` · Source: ${params.supplierName.trim()}` : ''}`,
+      `Package: ${pkgLabel}`,
+      `Current status: Security advisories and source trust from ${sourceText} need review${relatedCount > 0 ? ` (${relatedCount} related package${relatedCount === 1 ? '' : 's'} share this source or service)` : ''}.`,
+      'Next action: Check CVEs and record applicability decisions in Security & policy.',
     ]
       .join('\n')
       .slice(0, 1800),
@@ -184,19 +163,17 @@ export function buildRemediationTaskTemplates(params: RemediationTasksParams): J
 
   const remediateTask: JiraTaskTemplate = {
     title: (backupName
-      ? `Switch ${pkgLabel} to ${backupName} or cleared version`
-      : `Select cleared version or alternative source for ${pkgLabel}`
+      ? `Switch ${pkgLabel} to ${backupName} or safe version`
+      : `Pick safe version for ${pkgLabel}`
     ).slice(0, 200),
     description: [
+      `Package: ${pkgLabel}`,
       backupName
-        ? `What needs to be done: Move ${serviceText} to a cleared version or approved package from ${backupName} (recorded backup source for ${sourceText}).`
-        : `What needs to be done: Identify a cleared package version or verified alternative source to replace ${pkgLabel} for ${serviceText}.`,
-      '',
-      'Why it matters: Resolves the active risk with verified package evidence so release checks can pass cleanly.',
-      '',
-      'Done when: Replacement package data is recorded in RecallTwin and the linked Jira release check passes.',
-      '',
-      `Traceability: Release ID: ${lot.lotCode}${services.length > 0 ? ` · Services: ${serviceText}` : ''}`,
+        ? `Current status: Waiting on replacement from ${backupName} (backup for ${sourceText}) or a safe version.`
+        : 'Current status: Waiting on advisory audit to select a safe replacement version.',
+      backupName
+        ? `Next action: Move ${serviceText} to a safe version or approved package from ${backupName}.`
+        : `Next action: Choose a safe ${pkgLabel} replacement and update the CycloneDX SBOM.`,
     ]
       .join('\n')
       .slice(0, 1800),

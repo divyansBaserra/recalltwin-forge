@@ -96,8 +96,17 @@ export const JiraIssuePanel: React.FC<Props> = ({
   const policySummary = gateView.policyCorrupt
     ? 'Policy error (failing closed)'
     : gateView.policyMode === 'ENFORCE_POLICY'
-      ? 'Policy: Blocking enabled'
-      : 'Policy: Warning only';
+      ? 'Block releases'
+      : 'Warn only';
+
+  const statusLozenge =
+    currentLot?.status === 'QUARANTINED' || gateView.badgeClass === 'rt-badge-QUARANTINED'
+      ? { className: 'rt-badge-QUARANTINED', label: 'On hold' }
+      : currentLot?.status === 'AT_RISK' || gateView.badgeClass === 'rt-badge-AT_RISK'
+        ? { className: 'rt-badge-AT_RISK', label: 'Needs review' }
+        : { className: 'rt-badge-CLEARED', label: 'Ready' };
+
+  const holdButtonLabel = issueHold.targetStatus === 'CLEARED' ? 'Remove hold' : 'Put on hold';
 
   return (
     <div className="rt-issue-shell">
@@ -121,7 +130,7 @@ export const JiraIssuePanel: React.FC<Props> = ({
               : 'No package releases registered in RecallTwin yet.'}
           </p>
           <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--rt-ink-subtle)' }}>
-            Open RecallTwin Command Center to import an SBOM or register a package release.
+            Open RecallTwin to import an SBOM or register a package release.
           </p>
           <button
             type="button"
@@ -197,7 +206,7 @@ export const JiraIssuePanel: React.FC<Props> = ({
                 {registryLabel} · {sourceVer.label}
               </div>
             </div>
-            <span className={`rt-badge ${gateView.badgeClass}`}>{gateView.badgeLabel}</span>
+            <span className={`rt-badge ${statusLozenge.className}`}>{statusLozenge.label}</span>
           </div>
 
           <div className={`rt-issue-status-block ${toneClass}`} role={gateView.isErrorReason ? 'alert' : 'status'}>
@@ -206,7 +215,7 @@ export const JiraIssuePanel: React.FC<Props> = ({
             </div>
             {gateView.vulnerabilityCounts && (
               <div style={{ fontSize: 12 }}>
-                {gateView.vulnerabilityCounts.affected} affecting release · {gateView.vulnerabilityCounts.unknown} need review · {policySummary}
+                {gateView.vulnerabilityCounts.affected} affecting release · {gateView.vulnerabilityCounts.unknown} need review
               </div>
             )}
             {gateView.warnings.length > 0 && (
@@ -216,25 +225,37 @@ export const JiraIssuePanel: React.FC<Props> = ({
             )}
           </div>
 
-          {blast && blast.affectedAssemblies.length > 0 && (
-            <div className="rt-issue-meta-row">
-              <span>
-                <strong style={{ color: 'var(--rt-ink)' }}>Services ({blast.affectedAssemblies.length}):</strong>{' '}
-                {blast.affectedAssemblies.map((a) => a.name).join(', ')}
-              </span>
-              <span>
-                ·{' '}
-                {blast.unitsAtRisk === 1 && currentLot?.unitCount === 1 && currentLot?.unitCostUsd === 1
-                  ? '1 tracked deployment (default estimate)'
-                  : `${blast.unitsAtRisk.toLocaleString()} ${blast.unitsAtRisk === 1 ? 'deployment' : 'deployments'}`}
+          <div className="rt-meta-list" style={{ marginBottom: 0 }}>
+            <div className="rt-meta-row" style={{ padding: '6px 0' }}>
+              <span className="rt-meta-label" style={{ width: 108 }}>Affected service</span>
+              <span className="rt-meta-value" style={{ fontSize: 12.5 }}>
+                {blast && blast.affectedAssemblies.length > 0
+                  ? blast.affectedAssemblies.map((a) => a.name).join(', ')
+                  : 'No linked services'}
               </span>
             </div>
-          )}
+            {blast && (
+              <div className="rt-meta-row" style={{ padding: '6px 0' }}>
+                <span className="rt-meta-label" style={{ width: 108 }}>Deployments</span>
+                <span className="rt-meta-value" style={{ fontSize: 12.5, fontWeight: 400 }}>
+                  {blast.unitsAtRisk === 1 && currentLot?.unitCount === 1 && currentLot?.unitCostUsd === 1
+                    ? '1 tracked deployment (default estimate)'
+                    : `${blast.unitsAtRisk.toLocaleString()} ${blast.unitsAtRisk === 1 ? 'deployment' : 'deployments'}`}
+                </span>
+              </div>
+            )}
+            <div className="rt-meta-row" style={{ padding: '6px 0' }}>
+              <span className="rt-meta-label" style={{ width: 108 }}>Gate policy</span>
+              <span className="rt-meta-value" style={{ fontSize: 12.5, fontWeight: 400 }}>
+                {policySummary}
+              </span>
+            </div>
+          </div>
 
           {confirmHoldAction === issueHold.targetStatus ? (
             <div className="rt-confirm-box" role="region" aria-label="Confirm release status change">
               <span style={{ fontSize: 12.5 }}>
-                Confirm {issueHold.label.toLowerCase()} for <strong>{currentLotLabel}</strong>?{' '}
+                Confirm {holdButtonLabel.toLowerCase()} for <strong>{currentLotLabel}</strong>?{' '}
                 {issueHold.targetStatus === 'CLEARED'
                   ? 'Clears the manual hold while keeping recorded security items visible.'
                   : 'Marks this release On hold and blocks linked Jira checks.'}
@@ -247,7 +268,7 @@ export const JiraIssuePanel: React.FC<Props> = ({
                   disabled={busy}
                   onClick={() => void onStatusChange(issueHold.targetStatus)}
                 >
-                  Confirm {issueHold.label}
+                  Confirm {holdButtonLabel}
                 </button>
                 <button
                   type="button"
@@ -273,7 +294,7 @@ export const JiraIssuePanel: React.FC<Props> = ({
                 }
               }}
             >
-              {issueHold.label}
+              {holdButtonLabel}
             </button>
           )}
 

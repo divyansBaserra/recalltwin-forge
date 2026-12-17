@@ -35,30 +35,30 @@ const FDA_CLASS_LABELS: Record<string, string> = {
 
 const STATUS_LABELS: Record<string, string> = {
   QUARANTINED: 'On hold',
-  AT_RISK: 'At risk',
-  CLEARED: 'Cleared',
+  AT_RISK: 'Needs review',
+  CLEARED: 'Ready',
 };
 
 const AUDIT_LABELS: Record<string, string> = {
   LOT_REGISTERED: 'Added package release',
-  LOT_QUARANTINED: 'Placed release on hold',
-  STATUS_QUARANTINED: 'Placed release on hold',
-  STATUS_AT_RISK: 'Flagged release at risk',
-  STATUS_CLEARED: 'Cleared release hold',
-  DOSSIER_PUBLISHED: 'Incident Report Published',
-  SME_ASSIGNED: 'Assigned release owner',
-  JIRA_LINKED: 'Connected Jira issue',
-  JIRA_ISSUE_LINKED: 'Connected Jira issue',
-  CAPA_PLAN_SPAWNED: 'Created follow-up Jira tasks',
-  QUARANTINE_HOLD_INITIATED: 'Placed release on hold',
+  LOT_QUARANTINED: 'Placed on hold',
+  STATUS_QUARANTINED: 'Placed on hold',
+  STATUS_AT_RISK: 'Flagged for review',
+  STATUS_CLEARED: 'Marked ready',
+  DOSSIER_PUBLISHED: 'Published report',
+  SME_ASSIGNED: 'Assigned owner',
+  JIRA_LINKED: 'Linked Jira issue',
+  JIRA_ISSUE_LINKED: 'Linked Jira issue',
+  CAPA_PLAN_SPAWNED: 'Created Jira tasks',
+  QUARANTINE_HOLD_INITIATED: 'Placed on hold',
   IQC_WATCH_ALERT: 'Flagged related release',
-  SBOM_INGESTED: 'Imported package list (SBOM)',
-  WORKFLOW_GATE_PASSED: 'Release check cleared',
-  WORKFLOW_GATE_BLOCKED: 'Release check blocked',
+  SBOM_INGESTED: 'Imported SBOM',
+  WORKFLOW_GATE_PASSED: 'Passed release check',
+  WORKFLOW_GATE_BLOCKED: 'Blocked release check',
   CASCADE_HOLD: 'Placed related releases on hold',
-  TWG_OBJECT_SYNC: 'Teamwork Graph updated',
-  FINDING_TRIAGE_UPDATED: 'Updated security issue decision',
-  VULNERABILITY_POLICY_UPDATED: 'Updated release gate policy',
+  TWG_OBJECT_SYNC: 'Updated Teamwork Graph',
+  FINDING_TRIAGE_UPDATED: 'Updated finding status',
+  VULNERABILITY_POLICY_UPDATED: 'Saved release policy',
 };
 
 function titleFallback(raw: string): string {
@@ -211,19 +211,29 @@ function titleCasePackageToken(rawName: string): string {
   return trimmed;
 }
 
-export function formatPackageDisplayName(
+export interface PackageParts {
+  baseName: string;
+  version: string;
+  ecosystem: string;
+}
+
+export function formatPackageParts(
   lot?: Pick<ComponentLot, 'lotCode' | 'partNumber' | 'partName' | 'firmwareVersion'> | null,
   identity?: Pick<PackageIdentityRecord, 'ecosystem' | 'namespace' | 'packageName' | 'versionString'> | null,
-): string {
-  if (!lot && !identity) return 'Unknown package';
+): PackageParts {
+  if (!lot && !identity) {
+    return { baseName: 'Unknown package', version: '', ecosystem: 'unknown' };
+  }
 
   let rawName = '';
+  let ecoVersion = '';
   if (identity?.packageName) {
     rawName = identity.namespace ? `${identity.namespace}/${identity.packageName}` : identity.packageName;
   } else if (lot?.partName) {
     const ecoMatch = lot.partName.match(/^[a-z0-9._-]+:(.+?)(?:@([^@/\s]+))?$/i);
     if (ecoMatch?.[1]) {
       rawName = ecoMatch[1];
+      ecoVersion = ecoMatch[2] ?? '';
     } else if (lot.partName.trim() !== lot.lotCode) {
       rawName = lot.partName.trim();
     } else {
@@ -233,12 +243,171 @@ export function formatPackageDisplayName(
     rawName = lot.partNumber || lot.lotCode;
   }
 
-  const baseName = titleCasePackageToken(rawName || lot?.lotCode || 'Package');
-  const version = (identity?.versionString ?? lot?.firmwareVersion ?? '').trim();
+  const version = (identity?.versionString ?? lot?.firmwareVersion ?? ecoVersion ?? '').trim();
+  let cleanedName = rawName.trim() || 'Package';
+  if (version && cleanedName.endsWith(`@${version}`)) {
+    cleanedName = cleanedName.slice(0, -(version.length + 1));
+  } else if (version && cleanedName.endsWith(` ${version}`)) {
+    cleanedName = cleanedName.slice(0, -(version.length + 1));
+  }
+
+  const baseName = titleCasePackageToken(cleanedName);
+  const ecosystem = (identity?.ecosystem || lot?.partName?.match(/^([a-z0-9._-]+):/i)?.[1] || 'npm').toLowerCase();
+  return { baseName, version, ecosystem };
+}
+
+export function formatPackageDisplayName(
+  lot?: Pick<ComponentLot, 'lotCode' | 'partNumber' | 'partName' | 'firmwareVersion'> | null,
+  identity?: Pick<PackageIdentityRecord, 'ecosystem' | 'namespace' | 'packageName' | 'versionString'> | null,
+): string {
+  if (!lot && !identity) return 'Unknown package';
+  const { baseName, version } = formatPackageParts(lot, identity);
   if (version && !baseName.includes(version)) {
     return `${baseName} ${version}`;
   }
   return baseName;
+}
+
+export function looksLikeInternalIdentifier(value?: string | null): boolean {
+  if (!value) return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return (
+    /^\d{4,}:[a-z0-9-]+$/i.test(trimmed) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed) ||
+    /^(lot|sbom|art|asm|sup|adv|fnd)-[a-z0-9-]+$/i.test(trimmed) ||
+    /^CDX-[A-Z0-9-]+-[A-F0-9]{6,}$/i.test(trimmed)
+  );
+}
+
+export interface ActorPresentation {
+  displayName: string;
+  initials: string;
+  isSystem: boolean;
+}
+
+function initialsForName(name: string): string {
+  const parts = name.trim().split(/[\s._-]+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export function buildActorNameMap(params: {
+  rankedSmes?: ReadonlyArray<{ accountId: string; displayName: string }>;
+  artifacts?: ReadonlyArray<{ ownerAccountId?: string; ownerName?: string }>;
+}): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const sme of params.rankedSmes ?? []) {
+    if (sme.accountId && sme.displayName && !looksLikeInternalIdentifier(sme.displayName)) {
+      map.set(sme.accountId.trim(), sme.displayName.trim());
+    }
+  }
+  for (const art of params.artifacts ?? []) {
+    if (art.ownerAccountId && art.ownerName && !looksLikeInternalIdentifier(art.ownerName)) {
+      map.set(art.ownerAccountId.trim(), art.ownerName.trim());
+    }
+  }
+  return map;
+}
+
+export function resolveActorDisplay(
+  rawActor?: string | null,
+  actorMap?: ReadonlyMap<string, string>,
+  detailHint?: string | null,
+): ActorPresentation {
+  const trimmed = (rawActor ?? '').trim();
+  const upper = trimmed.toUpperCase();
+
+  if (!trimmed || upper === 'SYSTEM' || upper === 'AUTOMATED' || upper === 'SBOM') {
+    const isWebhook = (detailHint ?? '').toLowerCase().includes('webhook');
+    return {
+      displayName: isWebhook ? 'System (Webhook)' : 'System',
+      initials: 'SY',
+      isSystem: true,
+    };
+  }
+  if (upper.includes('WEBHOOK')) {
+    return { displayName: 'System (Webhook)', initials: 'SY', isSystem: true };
+  }
+
+  const mapped = actorMap?.get(trimmed);
+  if (mapped) {
+    return { displayName: mapped, initials: initialsForName(mapped), isSystem: false };
+  }
+
+  if (detailHint) {
+    const assignedMatch = detailHint.match(/Assigned\s+(.+?)\s+to\s+[A-Z][A-Z0-9_]{1,15}-\d+/i);
+    if (assignedMatch?.[1] && !looksLikeInternalIdentifier(assignedMatch[1])) {
+      const name = assignedMatch[1].trim();
+      return { displayName: name, initials: initialsForName(name), isSystem: false };
+    }
+  }
+
+  if (looksLikeInternalIdentifier(trimmed)) {
+    return { displayName: 'Jira User', initials: 'JU', isSystem: false };
+  }
+
+  return { displayName: trimmed, initials: initialsForName(trimmed), isSystem: false };
+}
+
+export function sanitizeAuditDetailText(
+  detail: string,
+  lots: ReadonlyArray<Pick<ComponentLot, 'id' | 'lotCode' | 'partNumber' | 'partName' | 'firmwareVersion'>>,
+  identityByLotId: ReadonlyMap<string, Pick<PackageIdentityRecord, 'ecosystem' | 'namespace' | 'packageName' | 'versionString'>>,
+  sbomLabelsById?: ReadonlyMap<string, string>,
+): string {
+  let clean = detail.trim();
+  for (const lot of lots) {
+    const display = formatPackageDisplayName(lot, identityByLotId.get(lot.id));
+    if (lot.id && clean.includes(lot.id)) {
+      clean = clean.split(lot.id).join(display);
+    }
+    if (lot.lotCode && clean.includes(lot.lotCode)) {
+      clean = clean.split(lot.lotCode).join(display);
+    }
+  }
+  if (sbomLabelsById) {
+    for (const [sbomId, label] of sbomLabelsById.entries()) {
+      if (sbomId && clean.includes(sbomId)) {
+        clean = clean.split(sbomId).join(label);
+      }
+    }
+  }
+  clean = clean
+    .replace(/\bSbom\s+Cyclonedx\s+Ingested\s*\((\d+)\s+components?,\s*\d+\s+dependency edges?\)/gi, (_m, n) => `Imported SBOM (${n} ${Number(n) === 1 ? 'package' : 'packages'})`)
+    .replace(/\bIngested\s+CycloneDX\s+[^\s(]+(?:\s+SBOM)?\s*\(?(\d+)\s+(?:components?|packages?)(?:,\s*\d+\s+(?:dependency\s+)?(?:edges?|links?|security advisories))?\)?/gi, (_m, n) => `Imported SBOM (${n} ${Number(n) === 1 ? 'package' : 'packages'})`)
+    .replace(/\bCDX-[A-Z0-9-]+-[A-F0-9]{6,}\b/gi, 'package release')
+    .replace(/\b(lot|sbom|art|asm|sup|adv|fnd)-[a-z0-9-]{6,}\b/gi, 'record')
+    .replace(/\b\d{4,}:[a-z0-9-]{8,}\b/gi, 'team member');
+  return clean;
+}
+
+export function formatSbomFilename(
+  doc: { id: string; specVersion: string; bomVersion: number },
+  components?: ReadonlyArray<{ sbomId: string; lotId: string }>,
+  lotsById?: ReadonlyMap<string, Pick<ComponentLot, 'lotCode' | 'partNumber' | 'partName' | 'firmwareVersion'>>,
+  identityByLotId?: ReadonlyMap<string, Pick<PackageIdentityRecord, 'ecosystem' | 'namespace' | 'packageName' | 'versionString'>>,
+): string {
+  const pkgSlugs: string[] = [];
+  for (const comp of components ?? []) {
+    if (comp.sbomId !== doc.id) continue;
+    const lot = lotsById?.get(comp.lotId);
+    const idRec = identityByLotId?.get(comp.lotId);
+    const raw = (idRec?.packageName ?? lot?.partNumber ?? '')
+      .toLowerCase()
+      .replace(/^@[^/]+\//, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (raw && !pkgSlugs.includes(raw)) {
+      pkgSlugs.push(raw);
+    }
+    if (pkgSlugs.length >= 2) break;
+  }
+  if (pkgSlugs.length > 0) {
+    return `sbom-${pkgSlugs.join('-')}.json`;
+  }
+  return `sbom-cyclonedx-${doc.specVersion}-v${doc.bomVersion}.json`;
 }
 
 export function formatPackageVersion(

@@ -13,6 +13,8 @@ import { buildLegacyPackageIdentity, normalizePurlPackageIdentity } from '../dom
 import {
   buildPackageTrackingTaskTemplate,
   buildRemediationTaskTemplates,
+  formatJiraGateStatus,
+  formatJiraPackageLabel,
 } from '../domain/jiraIssueTemplates';
 import {
   assertJiraIssueKey,
@@ -268,7 +270,7 @@ export async function linkJiraIssueToLot(params: {
     currentStage = 'postClearanceComment';
     commented = await postClearanceComment(
       fetched.key,
-      `[RecallTwin] Linked ${fetched.key} to release ${lot.lotCode} (${lot.partNumber} · ${lot.partName}). Gate state: ${lot.status}.`,
+      `[RecallTwin] Linked ${fetched.key} to ${formatJiraPackageLabel(lot)}. Release gate: ${formatJiraGateStatus(lot.status)}.`,
     );
 
     currentStage = 'recordAuditEvent';
@@ -467,7 +469,7 @@ export async function createCustomLotAndLineage(input: CreateLotInput): Promise<
 
       const commented = await postClearanceComment(
         verifiedIssueTarget.key,
-        `[RecallTwin] Linked ${verifiedIssueTarget.key} to release ${lot.lotCode} (${lot.partNumber} · ${lot.partName}). Gate state: ${lot.status}.`,
+        `[RecallTwin] Linked ${verifiedIssueTarget.key} to ${formatJiraPackageLabel(lot)}. Release gate: ${formatJiraGateStatus(lot.status)}.`,
       );
       linkedIssueKey = verifiedIssueTarget.key;
       if (!commented) {
@@ -561,6 +563,7 @@ export async function spawnEightDActionPlan(params: {
   projectKey: string;
   lotId?: string;
   assigneeAccountId?: string;
+  mode?: 'SINGLE_TASK' | 'THREE_STEP_PLAN';
 }): Promise<{ lotCode: string; createdKeys: string[]; warning?: string }> {
   const actorId = assertNonEmptyText(params.actorAccountId, 'actorAccountId', 128);
   const safeProject = assertNonEmptyText(params.projectKey, 'projectKey', 20);
@@ -597,13 +600,27 @@ export async function spawnEightDActionPlan(params: {
       (other.supplierId === lot.supplierId ||
         dataset.assemblies.some((a) => affectedAsmIds.has(a.id) && a.lotIds.includes(other.id))),
   ).length;
-  const tasks = buildRemediationTaskTemplates({
-    lot,
-    supplierName: supplier?.name,
-    backupSupplierName: backup?.name,
-    affectedServices: affectedAssemblies.map((a) => a.name),
-    relatedPackageCount,
-  });
+  const tasks =
+    params.mode === 'SINGLE_TASK'
+      ? [
+          buildPackageTrackingTaskTemplate({
+            lotCode: lot.lotCode,
+            partNumber: lot.partNumber,
+            partName: lot.partName,
+            firmwareVersion: lot.firmwareVersion,
+            status: lot.status,
+            unitCount: lot.unitCount,
+            sourceName: supplier?.name,
+            serviceNames: affectedAssemblies.map((a) => a.name),
+          }),
+        ]
+      : buildRemediationTaskTemplates({
+          lot,
+          supplierName: supplier?.name,
+          backupSupplierName: backup?.name,
+          affectedServices: affectedAssemblies.map((a) => a.name),
+          relatedPackageCount,
+        });
 
   const createdKeys: string[] = [];
   const committed: string[] = [];
@@ -642,11 +659,15 @@ export async function spawnEightDActionPlan(params: {
     }
 
     currentStage = 'recordAuditEvent';
+    const createdSummary =
+      params.mode === 'SINGLE_TASK'
+        ? `Created Jira task (${createdKeys.join(', ')}) for ${lot.lotCode}`
+        : `Created ${createdKeys.length} remediation Jira task(s) (${createdKeys.join(', ')}) for ${lot.lotCode}`;
     await recordAuditEvent(
       safeLotId,
       actorId,
       'CAPA_PLAN_SPAWNED',
-      `Created ${createdKeys.length} remediation Jira task(s) (${createdKeys.join(', ')}) for ${lot.lotCode}`,
+      createdSummary,
       scope,
     );
     committed.push('auditEvent');

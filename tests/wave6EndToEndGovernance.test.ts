@@ -837,7 +837,7 @@ test('Wave 6 E2E Journeys A-E & H: SBOM import -> identity -> findings -> policy
   assert.equal(healthyDash.packageIdentities[0].canonicalPurl, 'pkg:npm/%40acme/app-core@2.0.0');
   assert.equal(healthyDash.packageFindings[0].applicabilityStatus, 'NOT_AFFECTED');
   assert.equal(healthyDash.releaseGateEvaluation?.status, 'CLEARED');
-  assert.equal(resolveIssueGatePresentation(healthyDash.releaseGateEvaluation).badgeLabel, 'Cleared');
+  assert.equal(resolveIssueGatePresentation(healthyDash.releaseGateEvaluation).badgeLabel, 'Ready');
 
   const healthyGate = await validateReleaseGateTransition({
     issue: { key: 'PROJA-101', fields: { summary: 'Release @acme/app-core', project: { key: 'PROJA' } } },
