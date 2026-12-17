@@ -559,14 +559,22 @@ resolver.define('scanProjectIssuesAction', async (req: Request<Record<string, un
 resolver.define('spawnEightDPlanAction', async (req: Request<Record<string, unknown>>) => {
   const { accountId, projectKey } = extractContextIds(req);
   const actorId = requireUiActor(accountId, 'spawnEightDPlanAction');
-  const payload = (req.payload ?? {}) as { lotId?: string; projectKey?: string; assigneeAccountId?: string };
+  const payload = (req.payload ?? {}) as { lotId?: string; projectKey?: string; assigneeAccountId?: string; mode?: unknown };
   const verifiedProject = resolveVerifiedUiProjectKey(projectKey, payload.projectKey, 'spawnEightDPlanAction');
   await requireJiraProjectPermission(verifiedProject, ['EDIT_ISSUES', 'CREATE_ISSUES'], 'spawnEightDPlanAction');
+  let mode: 'SINGLE_TASK' | 'THREE_STEP_PLAN' = 'THREE_STEP_PLAN';
+  if (payload.mode !== undefined) {
+    if (payload.mode !== 'SINGLE_TASK' && payload.mode !== 'THREE_STEP_PLAN') {
+      throw new ValidationError('mode must be SINGLE_TASK or THREE_STEP_PLAN');
+    }
+    mode = payload.mode;
+  }
   return spawnEightDActionPlan({
     actorAccountId: actorId,
     projectKey: verifiedProject,
     lotId: payload.lotId,
     assigneeAccountId: payload.assigneeAccountId,
+    mode,
   });
 });
 

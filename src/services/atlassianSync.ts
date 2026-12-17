@@ -49,6 +49,12 @@ export async function createCapaJiraIssue(
     }
   }
 
+  const descriptionParagraphs = safeDesc
+    .split(/\r?\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => ({ type: 'paragraph', content: [{ type: 'text', text: line }] }));
+
   const body = {
     fields: {
       project: { key: safeProject },
@@ -58,7 +64,9 @@ export async function createCapaJiraIssue(
       description: {
         type: 'doc',
         version: 1,
-        content: [{ type: 'paragraph', content: [{ type: 'text', text: safeDesc }] }],
+        content: descriptionParagraphs.length > 0
+          ? descriptionParagraphs
+          : [{ type: 'paragraph', content: [{ type: 'text', text: safeDesc }] }],
       },
     },
   };

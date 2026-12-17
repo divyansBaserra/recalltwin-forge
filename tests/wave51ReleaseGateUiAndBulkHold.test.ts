@@ -294,7 +294,7 @@ test('Wave 5.1: issue-panel presentation never falls back to Cleared without aut
     policyMode: 'ADVISORY_WARNING',
     policyCorrupt: false,
   });
-  assert.equal(clearedView.badgeLabel, 'Cleared');
+  assert.equal(clearedView.badgeLabel, 'Ready');
   assert.equal(clearedView.badgeClass, 'rt-badge-CLEARED');
   assert.equal(clearedView.warnings.length, 1);
 });

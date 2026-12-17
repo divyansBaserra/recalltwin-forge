@@ -310,15 +310,20 @@ function setupWave79bMocks(issuePrefix = 'KAN') {
   return { db, createdIssues };
 }
 
-function assertCleanJiraDescription(text: string, expectedReleaseCode: string): void {
-  assert.ok(text.includes('What needs to be done:'), `Missing action line in:\n${text}`);
-  assert.ok(text.includes('Why it matters:'), `Missing why line in:\n${text}`);
-  assert.ok(text.includes('Done when:'), `Missing completion evidence in:\n${text}`);
-  assert.ok(text.includes(`Traceability: Release ID: ${expectedReleaseCode}`), `Missing release traceability in:\n${text}`);
+function assertCleanJiraDescription(text: string, expectedPackage: string): void {
+  const lines = text.split('\n').filter(Boolean);
+  assert.equal(lines.length, 3, `Expected 3 short lines in:\n${text}`);
+  assert.equal(lines[0], `Package: ${expectedPackage}`);
+  assert.ok(lines[1].startsWith('Current status: '), `Missing status line in:\n${text}`);
+  assert.ok(lines[2].startsWith('Next action: '), `Missing next action line in:\n${text}`);
 
   const bannedPatterns = [
     /\b8D-D[3456]/i,
     /CI\/CD/i,
+    /\[Wave\b/i,
+    /\bCDX-[A-Z0-9-]+\b/,
+    /\bREL-[A-Z0-9-]+\b/,
+    /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i,
     /\bverified artifact mirror\b/i,
     /\bgreen health checks\b/i,
     /\brouting production services\b/i,
@@ -327,6 +332,9 @@ function assertCleanJiraDescription(text: string, expectedReleaseCode: string): 
     /\bImplement a robust\b/i,
     /\bEnhance the overall\b/i,
     /\bEnsure seamless\b/i,
+    /\bWhat needs to be done:/i,
+    /\bWhy it matters:/i,
+    /\bDone when:/i,
   ];
   for (const rx of bannedPatterns) {
     assert.equal(rx.test(text), false, `Unexpected unconfirmed or boilerplate pattern ${rx} in:\n${text}`);
@@ -345,8 +353,8 @@ test('Wave 7.9B: package display formatting and tracking Task template use plain
     '@acme/auth-jwt v4.2.1',
   );
   assert.equal(formatJiraGateStatus('QUARANTINED'), 'On hold');
-  assert.equal(formatJiraGateStatus('AT_RISK'), 'At risk');
-  assert.equal(formatJiraGateStatus('CLEARED'), 'Cleared');
+  assert.equal(formatJiraGateStatus('AT_RISK'), 'Needs review');
+  assert.equal(formatJiraGateStatus('CLEARED'), 'Ready');
 
   const held = buildPackageTrackingTaskTemplate({
     lotCode: 'REL-2610-402B',
@@ -358,10 +366,10 @@ test('Wave 7.9B: package display formatting and tracking Task template use plain
     sourceName: 'npm Upstream Registry',
     serviceNames: ['Checkout & Billing API'],
   });
-  assert.equal(held.title, 'Review release hold for @acme/auth-jwt v4.2.1');
+  assert.equal(held.title, 'Release gate check for @acme/auth-jwt v4.2.1');
   assert.ok(held.title.length <= 200);
   assert.ok(held.description.length <= 1800);
-  assertCleanJiraDescription(held.description, 'REL-2610-402B');
+  assertCleanJiraDescription(held.description, '@acme/auth-jwt v4.2.1');
 
   const atRisk = buildPackageTrackingTaskTemplate({
     lotCode: 'CDX-EXPRESS-1234',
@@ -372,9 +380,9 @@ test('Wave 7.9B: package display formatting and tracking Task template use plain
     unitCount: 1,
     serviceNames: [],
   });
-  assert.equal(atRisk.title, 'Review release gate for Express 4.18.2');
+  assert.equal(atRisk.title, 'Release gate check for Express 4.18.2');
   assert.ok(atRisk.description.includes('1 tracked deployment'));
-  assertCleanJiraDescription(atRisk.description, 'CDX-EXPRESS-1234');
+  assertCleanJiraDescription(atRisk.description, 'Express 4.18.2');
 });
 
 test('Wave 7.9B: remediation Task templates avoid 8D jargon and unconfirmed infrastructure assumptions', () => {
@@ -400,13 +408,13 @@ test('Wave 7.9B: remediation Task templates avoid 8D jargon and unconfirmed infr
   assert.deepEqual(
     withoutBackup.map((t) => t.title),
     [
-      'Maintain release hold for Express 4.18.2',
-      'Verify vulnerabilities and source trust for Express 4.18.2',
-      'Select cleared version or alternative source for Express 4.18.2',
+      'Review hold on Express 4.18.2',
+      'Audit Express 4.18.2 security advisories',
+      'Pick safe version for Express 4.18.2',
     ],
   );
   for (const task of withoutBackup) {
-    assertCleanJiraDescription(task.description, lot.lotCode);
+    assertCleanJiraDescription(task.description, 'Express 4.18.2');
     assert.equal(/\bmirror\b/i.test(task.title), false);
     assert.equal(/\bmirror\b/i.test(task.description), false);
   }
@@ -418,11 +426,11 @@ test('Wave 7.9B: remediation Task templates avoid 8D jargon and unconfirmed infr
     affectedServices: ['Checkout API'],
     relatedPackageCount: 0,
   });
-  assert.equal(withRecordedBackup[0].title, 'Evaluate release hold for Express 4.18.2');
-  assert.equal(withRecordedBackup[2].title, 'Switch Express 4.18.2 to Verified Private Registry or cleared version');
-  assert.ok(withRecordedBackup[2].description.includes('Verified Private Registry (recorded backup source for npm Upstream Registry)'));
+  assert.equal(withRecordedBackup[0].title, 'Check hold scope for Express 4.18.2');
+  assert.equal(withRecordedBackup[2].title, 'Switch Express 4.18.2 to Verified Private Registry or safe version');
+  assert.ok(withRecordedBackup[2].description.includes('Verified Private Registry (backup for npm Upstream Registry)'));
   for (const task of withRecordedBackup) {
-    assertCleanJiraDescription(task.description, lot.lotCode);
+    assertCleanJiraDescription(task.description, 'Express 4.18.2');
   }
 });
 
@@ -448,8 +456,8 @@ test('Wave 7.9B: package registration and remediation workflows emit consistent 
 
   assert.equal(createdIssues.length, 1);
   assert.equal(createdIssues[0].issueType, 'Task');
-  assert.equal(createdIssues[0].summary, 'Review release gate for Lodash 4.17.20');
-  assertCleanJiraDescription(createdIssues[0].descriptionText, 'REL-CUSTOM-101');
+  assert.equal(createdIssues[0].summary, 'Release gate check for Lodash 4.17.20');
+  assertCleanJiraDescription(createdIssues[0].descriptionText, 'Lodash 4.17.20');
   const savedArtifact = Array.from(db.artifacts.values()).find((a) => a.external_key === reg.linkedIssueKey);
   assert.equal(savedArtifact?.title, createdIssues[0].summary);
 
@@ -465,17 +473,29 @@ test('Wave 7.9B: package registration and remediation workflows emit consistent 
   for (const issue of remediationIssues) {
     assert.equal(issue.issueType, 'Task');
     assert.equal(/\b8D\b/i.test(issue.summary), false);
-    assertCleanJiraDescription(issue.descriptionText, 'REL-CUSTOM-101');
+    assertCleanJiraDescription(issue.descriptionText, 'Lodash 4.17.20');
     assert.equal(/\bmirror\b/i.test(issue.descriptionText), false);
   }
   assert.deepEqual(
     remediationIssues.map((i) => i.summary),
     [
-      'Evaluate release hold for Lodash 4.17.20',
-      'Verify vulnerabilities and source trust for Lodash 4.17.20',
-      'Select cleared version or alternative source for Lodash 4.17.20',
+      'Check hold scope for Lodash 4.17.20',
+      'Audit Lodash 4.17.20 security advisories',
+      'Pick safe version for Lodash 4.17.20',
     ],
   );
+
+  const singleTask = await spawnEightDActionPlan({
+    actorAccountId: 'acc-reviewer',
+    projectKey: 'KAN',
+    lotId: reg.lot.id,
+    mode: 'SINGLE_TASK',
+  });
+  assert.equal(singleTask.createdKeys.length, 1);
+  assert.equal(createdIssues.length, 5);
+  assert.equal(createdIssues[4].issueType, 'Task');
+  assert.equal(createdIssues[4].summary, 'Release gate check for Lodash 4.17.20');
+  assertCleanJiraDescription(createdIssues[4].descriptionText, 'Lodash 4.17.20');
 });
 
 test('Wave 7.9B: demo seeder creates clean Task copy matching linked artifact title without fabricated CVE text', async (t) => {
@@ -486,10 +506,10 @@ test('Wave 7.9B: demo seeder creates clean Task copy matching linked artifact ti
   assert.equal(seeded.seededLots, 4);
   assert.equal(createdIssues.length, 1);
   assert.equal(createdIssues[0].issueType, 'Task');
-  assert.equal(createdIssues[0].summary, 'Review release hold for @acme/auth-jwt v4.2.1');
-  assertCleanJiraDescription(createdIssues[0].descriptionText, 'REL-2610-402B');
+  assert.equal(createdIssues[0].summary, 'Release gate check for @acme/auth-jwt v4.2.1');
+  assertCleanJiraDescription(createdIssues[0].descriptionText, '@acme/auth-jwt v4.2.1');
   assert.ok(createdIssues[0].descriptionText.includes('Checkout & Billing API'));
-  assert.ok(createdIssues[0].descriptionText.includes('Source: npm Upstream Registry'));
+  assert.ok(createdIssues[0].descriptionText.includes('from npm Upstream Registry'));
 
   const demoArtifact = Array.from(db.artifacts.values()).find((a) => a.external_key === seeded.createdIssueKey);
   assert.equal(demoArtifact?.title, createdIssues[0].summary);

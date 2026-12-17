@@ -198,16 +198,16 @@ export function resolvePolicyViewState(params: {
     return {
       status: 'READY',
       savedPolicy: policy,
-      statusLabel: 'Enforce Gate',
-      explanation: `Enforce Gate is active: Jira release transitions are blocked for affected severities (${sevs})${unknownText}. Advisory Warning surfaces non-blocking CVE warnings instead.`,
+      statusLabel: 'Block releases',
+      explanation: `Block releases is active: Jira release transitions are blocked for affected severities (${sevs})${unknownText}. Warn only surfaces non-blocking warnings instead.`,
     };
   }
   return {
     status: 'READY',
     savedPolicy: policy,
-    statusLabel: 'Advisory Warning (Default)',
+    statusLabel: 'Warn only',
     explanation:
-      'Advisory Warning is active: CVEs surface warnings in Jira and Rovo without blocking release transitions. Switch to Enforce Gate to block affected severities or unknown applicability.',
+      'Warn only is active: security issues surface warnings in Jira and Rovo without blocking transitions. Switch to Block releases to block affected severities or unknown applicability.',
   };
 }
 

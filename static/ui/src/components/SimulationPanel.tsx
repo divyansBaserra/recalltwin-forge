@@ -58,7 +58,7 @@ export const SimulationPanel: React.FC<Props> = ({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
           <div>
             <h3 style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--rt-ink)' }}>
-              Compare response options for {pkgDisplay}
+              Fix options for {pkgDisplay}
             </h3>
             <p className="rt-subtitle" style={{ margin: '4px 0 0' }}>
               Compare estimated service downtime impact across three release responses over a {delayDays}-day window ({scopePct}% service scope).

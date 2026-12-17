@@ -30,16 +30,6 @@ interface Props {
   showPreviewList?: boolean;
 }
 
-const SEV_COLOR: Record<VulnerabilitySeverity, string> = {
-  CRITICAL: '#ae2e24',
-  HIGH: '#d95817',
-  MEDIUM: '#cf9f02',
-  LOW: '#0c66e4',
-  INFO: '#5e6c84',
-  NONE: '#8590a2',
-  UNKNOWN: '#6e7787',
-};
-
 const SEV_DOT_CLASS: Record<VulnerabilitySeverity, string> = {
   CRITICAL: 'rt-sev-dot-critical',
   HIGH: 'rt-sev-dot-high',
@@ -72,8 +62,6 @@ export const SecurityOverviewBar: React.FC<Props> = ({
     [findings, advisoryById],
   );
 
-  const nonEmptySegments = breakdown.buckets.filter((b) => b.count > 0);
-
   const previewFindings = useMemo(() => {
     if (!showPreviewList || findings.length === 0) return [];
     const matching = findings.filter((f) => {
@@ -88,45 +76,7 @@ export const SecurityOverviewBar: React.FC<Props> = ({
   }, [showPreviewList, findings, selectedSeverity, advisoryById]);
 
   return (
-    <section className="rt-ops-panel" aria-label="Security Overview">
-      <div className="rt-ops-panel-head">
-        <div>
-          <h2 className="rt-ops-heading">Security Overview</h2>
-          <p className="rt-ops-sub">
-            {breakdown.total === 0
-              ? 'No security advisories imported yet'
-              : `${breakdown.openCount} open (${breakdown.affectedCount} affecting · ${breakdown.unknownCount} unconfirmed) of ${breakdown.total} total`}
-          </p>
-        </div>
-        <div className="rt-actions" style={{ gap: 6 }}>
-          {vulnerabilityPolicyCorrupt && (
-            <span className="rt-badge rt-badge-QUARANTINED" title="Stored policy is invalid; Jira gates fail closed.">
-              Policy fail closed
-            </span>
-          )}
-          {selectedSeverity !== 'ALL' && (
-            <button
-              type="button"
-              className="rt-link-btn"
-              style={{ fontSize: 12 }}
-              onClick={() => onSelectSeverity('ALL')}
-            >
-              Clear severity
-            </button>
-          )}
-          {onOpenSecurityWorkspace && (
-            <button
-              type="button"
-              className="rt-link-btn"
-              style={{ fontSize: 12 }}
-              onClick={onOpenSecurityWorkspace}
-            >
-              All findings
-            </button>
-          )}
-        </div>
-      </div>
-
+    <section className="rt-ops-panel rt-sev-panel-compact" aria-label="Security Overview">
       {breakdown.total === 0 ? (
         <div className="rt-ops-empty">
           <span>Import a CycloneDX 1.4–1.6 SBOM with advisories to populate severity posture.</span>
@@ -142,51 +92,72 @@ export const SecurityOverviewBar: React.FC<Props> = ({
         </div>
       ) : (
         <>
-          <div className="rt-sev-track" role="group" aria-label="Severity distribution">
-            {nonEmptySegments.map((bucket) => {
-              const active = selectedSeverity === bucket.severity;
-              const dimmed = selectedSeverity !== 'ALL' && !active;
-              return (
-                <button
-                  key={bucket.severity}
-                  type="button"
-                  className={`rt-sev-segment ${active ? 'rt-sev-segment-active' : ''} ${dimmed ? 'rt-sev-segment-dim' : ''}`}
-                  style={{
-                    flexGrow: bucket.count,
-                    background: SEV_COLOR[bucket.severity],
-                  }}
-                  aria-pressed={active}
-                  aria-label={`Filter ${bucket.label} findings (${bucket.count} total, ${bucket.openCount} open)`}
-                  title={`${bucket.label}: ${bucket.count} total (${bucket.affectedCount} affecting, ${bucket.unknownCount} unconfirmed)`}
-                  onClick={() => onSelectSeverity(active ? 'ALL' : bucket.severity)}
-                />
-              );
-            })}
-          </div>
+          <div className="rt-sev-summary-row">
+            <div className="rt-sev-chips" role="group" aria-label="Filter findings by severity">
+              <button
+                type="button"
+                aria-pressed={selectedSeverity === 'ALL'}
+                className={`rt-sev-chip ${selectedSeverity === 'ALL' ? 'rt-sev-chip-active' : ''}`}
+                title={`Show all ${breakdown.total} recorded findings`}
+                onClick={() => onSelectSeverity('ALL')}
+              >
+                <span className="rt-sev-name">All</span>
+                <span className="rt-sev-count">{breakdown.total}</span>
+              </button>
+              {breakdown.buckets.map((bucket) => {
+                const active = selectedSeverity === bucket.severity;
+                return (
+                  <React.Fragment key={bucket.severity}>
+                    <span className="rt-sev-sep" aria-hidden="true">|</span>
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      disabled={bucket.count === 0}
+                      className={`rt-sev-chip ${active ? 'rt-sev-chip-active' : ''}`}
+                      title={
+                        bucket.count === 0
+                          ? `0 ${bucket.label.toLowerCase()} advisories recorded`
+                          : `${bucket.label}: ${bucket.affectedCount} affecting, ${bucket.unknownCount} unconfirmed, ${bucket.fixedCount} fixed`
+                      }
+                      onClick={() => onSelectSeverity(active ? 'ALL' : bucket.severity)}
+                    >
+                      <span className={`rt-sev-dot ${SEV_DOT_CLASS[bucket.severity]}`} aria-hidden="true" />
+                      <span className="rt-sev-name">{bucket.label}</span>
+                      <span className="rt-sev-count">{bucket.count}</span>
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+            </div>
 
-          <div className="rt-sev-chips" role="group" aria-label="Filter findings by severity">
-            {breakdown.buckets.map((bucket) => {
-              const active = selectedSeverity === bucket.severity;
-              return (
+            <div className="rt-sev-summary-meta">
+              {vulnerabilityPolicyCorrupt && (
+                <span className="rt-badge rt-badge-QUARANTINED" title="Stored policy is invalid; Jira gates fail closed.">
+                  Policy fail closed
+                </span>
+              )}
+              {selectedSeverity !== 'ALL' && (
                 <button
-                  key={bucket.severity}
                   type="button"
-                  aria-pressed={active}
-                  disabled={bucket.count === 0}
-                  className={`rt-sev-chip ${active ? 'rt-sev-chip-active' : ''}`}
-                  title={
-                    bucket.count === 0
-                      ? `0 ${bucket.label.toLowerCase()} advisories recorded`
-                      : `${bucket.label}: ${bucket.affectedCount} affecting, ${bucket.unknownCount} unconfirmed, ${bucket.fixedCount} fixed`
-                  }
-                  onClick={() => onSelectSeverity(active ? 'ALL' : bucket.severity)}
+                  className="rt-link-btn"
+                  style={{ fontSize: 12 }}
+                  onClick={() => onSelectSeverity('ALL')}
                 >
-                  <span className={`rt-sev-dot ${SEV_DOT_CLASS[bucket.severity]}`} aria-hidden="true" />
-                  <span className="rt-sev-name">{bucket.label}</span>
-                  <span className="rt-sev-count">{bucket.count}</span>
+                  Clear filter
                 </button>
-              );
-            })}
+              )}
+              {onOpenSecurityWorkspace && (
+                <button
+                  type="button"
+                  className="rt-link-btn"
+                  style={{ fontSize: 12 }}
+                  onClick={onOpenSecurityWorkspace}
+                >
+                  All findings
+                </button>
+              )}
+              <span className="rt-sev-open-count">{breakdown.openCount} open</span>
+            </div>
           </div>
 
           {showPreviewList && (

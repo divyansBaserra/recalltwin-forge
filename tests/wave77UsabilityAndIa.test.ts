@@ -6,6 +6,7 @@ import { AdvisoryRecord, PackageFindingRecord } from '../src/domain/types';
 import {
   buildCommandPaletteItems,
   filterCommandPaletteItems,
+  formatHealthBadgeLabel,
   formatIdentityKindLabel,
   formatReadinessStepLabel,
   formatSyncChipLabel,
@@ -42,11 +43,16 @@ import {
   formatImpactTier,
   formatMatchConfidence,
   formatPackageDisplayName,
+  formatPackageParts,
   formatPackageRegistryLabel,
   formatPackageVersion,
   formatRegistryTrust,
+  formatSbomFilename,
   formatSourceVerification,
   formatVulnerabilitySeverity,
+  resolveActorDisplay,
+  sanitizeAuditDetailText,
+  buildActorNameMap,
 } from '../static/ui/src/utils/editorialFormat';
 import { selectVisibleBulkBatch } from '../static/ui/src/utils/issueGateDisplay';
 
@@ -147,7 +153,7 @@ test('Wave 7.7 truthful status & terminology: avoids Live/SQL/8D/FDA leaks in us
   assert.equal(formatEvidenceSource('CYCLONEDX_VULNERABILITIES'), 'CycloneDX advisory');
   assert.equal(formatEvidenceSource('MANUAL_TRIAGE'), 'Manual triage');
   assert.equal(formatMatchConfidence('EXACT_PURL_VERSION'), 'Exact version match');
-  assert.equal(formatAuditAction('DOSSIER_PUBLISHED'), 'Incident Report Published');
+  assert.equal(formatAuditAction('DOSSIER_PUBLISHED'), 'Published report');
   assert.equal(formatRegistryTrust('VERIFIED_PUBLIC'), 'Verified public registry');
   assert.equal(formatApplicabilityStatus('NOT_AFFECTED'), 'Not Affected');
   assert.equal(formatVulnerabilitySeverity('HIGH'), 'High');
@@ -172,7 +178,7 @@ test('Wave 7.13 IA: simplifies primary nav to 3 workspaces while preserving all 
   );
   assert.deepEqual(
     PRIMARY_WORKSPACES.map((w) => w.label),
-    ['Releases', 'Security & Policy', 'Activity & Setup'],
+    ['Releases', 'Security & policy', 'Activity & setup'],
   );
   assert.equal(resolveWorkspaceForTab('GRAPH'), 'RELEASES');
   assert.equal(resolveWorkspaceForTab('MATRIX'), 'RELEASES');
@@ -192,24 +198,24 @@ test('Wave 7.13 IA: simplifies primary nav to 3 workspaces while preserving all 
   const vulnSrc = readUiSource('components/VulnerabilityPolicyPanel.tsx');
   const mcpSrc = readUiSource('components/McpConsolePanel.tsx');
 
-  // Security & Policy owns findings inbox, sorting, policy editor, and validator status
+  // Security & policy owns findings inbox, sorting, policy editor, and validator status
   assert.match(vulnSrc, /Release gate policy/);
   assert.match(vulnSrc, /Jira workflow transition validator/);
   assert.match(vulnSrc, /Vulnerability findings/);
   assert.match(vulnSrc, /filterAndPaginateFindings/);
   assert.match(vulnSrc, /aria-sort/);
 
-  // Releases Master-Detail focuses on verdict, services, findings, owner, and disclosures
+  // Releases Master-Detail focuses on package list, hold actions, quick actions, and metadata
   assert.match(releasesSrc, /resolveReleaseVerdict/);
-  assert.match(releasesSrc, /Affected services/);
-  assert.match(releasesSrc, /Owner &amp; Jira gate/);
-  assert.match(releasesSrc, /Dependency Graph/);
-  assert.match(releasesSrc, /Compare response options/);
+  assert.match(releasesSrc, /Affected service/);
+  assert.match(releasesSrc, /Owner &amp; Jira linking/);
+  assert.match(releasesSrc, /Dependencies/);
+  assert.match(releasesSrc, /Fix options/);
 
-  // Activity & Setup places Audit log and SBOM history before secondary integrations
+  // Activity & setup places Audit log and SBOM history before secondary integrations
   const auditIdx = mcpSrc.indexOf('Audit log');
-  const sbomIdx = mcpSrc.indexOf('CycloneDX SBOM documents');
-  const webhookIdx = mcpSrc.indexOf('CI/CD SBOM &amp; alert webhook');
+  const sbomIdx = mcpSrc.indexOf('SBOM documents');
+  const webhookIdx = mcpSrc.indexOf('CI/CD webhook →');
   const mcpIdx = mcpSrc.indexOf('MCP &amp; Rovo tool preview');
   const twgIdx = mcpSrc.indexOf('Atlassian Teamwork Graph status');
   assert.ok(auditIdx >= 0 && sbomIdx > auditIdx && webhookIdx > sbomIdx && mcpIdx > webhookIdx && twgIdx > mcpIdx);
@@ -472,19 +478,19 @@ test('Wave 7.10+7.13 redesign: plain-language workflows, progressive disclosure,
 
   // Release verdict first, no duplicated KPI grids, clean top nav
   assert.equal(appSrc.includes('rt-kpi-grid'), false);
-  assert.match(releasesSrc, /Affected services/);
-  assert.match(releasesSrc, /Dependency Graph/);
+  assert.match(releasesSrc, /Affected service/);
+  assert.match(releasesSrc, /Dependencies/);
 
   // Progressive disclosure across views
-  assert.match(vulnSrc, /Configure release policy/);
+  assert.match(vulnSrc, /Configure rules &amp; severity thresholds/);
   assert.match(simSrc, /Adjust assumptions/);
-  assert.match(mcpSrc, /Configure developer integrations/);
+  assert.match(mcpSrc, /Configure integrations/);
 
-  // Findings first & zero-findings honesty
+  // Findings first & clean zero-findings copy
   const vulnCardIdx = vulnSrc.indexOf('Vulnerability findings');
   const policyCardIdx = vulnSrc.indexOf('Release gate policy');
   assert.ok(vulnCardIdx >= 0 && policyCardIdx > vulnCardIdx);
-  assert.match(vulnSrc, /Zero recorded findings does not guarantee packages are free of vulnerabilities/i);
+  assert.match(vulnSrc, /No security issues recorded for this project/i);
 
   // Confirmations & plain language
   assert.match(releasesSrc, /Confirm &amp; create 3 tasks/);
@@ -614,7 +620,7 @@ test('Phase D audit: ReleasesWorkspace and BlastGraphCanvas preserve sorting, bu
 test('Interactive Command Center: severity breakdown, health states, command palette, and Quick Actions wiring', () => {
   assert.deepEqual(
     RELEASE_HEALTH_STATES.map((s) => s.label),
-    ['Blocked', 'Needs Review', 'Cleared'],
+    ['On hold', 'Needs review', 'Ready'],
   );
 
   const advisories = new Map<string, AdvisoryRecord>([
@@ -785,4 +791,119 @@ test('Interactive Command Center: severity breakdown, health states, command pal
   assert.match(vulnSrc, /SecurityOverviewBar/);
   assert.match(vulnSrc, /focusedFindingId/);
   assert.match(paletteSrc, /role="listbox"/);
+});
+
+test('Wave 7.7 UX polish: mutex task lock, palette Esc/confirmation, clear severity, and aligned status labels', () => {
+  assert.equal(formatHealthBadgeLabel('QUARANTINED'), 'On hold');
+  assert.equal(formatHealthBadgeLabel('AT_RISK'), 'Needs review');
+  assert.equal(formatHealthBadgeLabel('CLEARED'), 'Ready');
+
+  const appSrc = readUiSource('App.tsx');
+  const releasesSrc = readUiSource('components/ReleasesWorkspace.tsx');
+  const paletteSrc = readUiSource('components/CommandPaletteModal.tsx');
+  const vulnSrc = readUiSource('components/VulnerabilityPolicyPanel.tsx');
+
+  assert.match(appSrc, /spawnTasksInFlightRef/);
+  assert.match(appSrc, /externalConfirmTaskTrigger/);
+  assert.match(releasesSrc, /taskSpawnLockRef/);
+  assert.match(releasesSrc, /commandPaletteOpen/);
+  assert.match(releasesSrc, /formatStatusLozengeLabel/);
+  assert.match(paletteSrc, /rt-palette-esc-btn/);
+  assert.match(paletteSrc, /stopPropagation\(\)/);
+  assert.match(vulnSrc, /autoFilterTokenRef/);
+});
+
+test('Atlassian UI refactor: strips raw IDs/accountIds from primary UI, splits package parts, and avoids duplicate primary CTAs', () => {
+  const parts = formatPackageParts(
+    {
+      lotCode: 'CDX-EXPRESS-D628327CF1AB',
+      partNumber: 'express',
+      partName: 'npm:express@4.18.2',
+      firmwareVersion: '4.18.2',
+    },
+    {
+      ecosystem: 'npm',
+      namespace: null,
+      packageName: 'express',
+      versionString: '4.18.2',
+    },
+  );
+  assert.deepEqual(parts, { baseName: 'Express', version: '4.18.2', ecosystem: 'npm' });
+
+  const actorMap = buildActorNameMap({
+    rankedSmes: [{ accountId: '712020:61e1d95d-9990-401e-bc47-450d1d10600c', displayName: 'Alex Rivera' }],
+    artifacts: [],
+  });
+  assert.equal(resolveActorDisplay('712020:61e1d95d-9990-401e-bc47-450d1d10600c', actorMap).displayName, 'Alex Rivera');
+  assert.equal(resolveActorDisplay('712020:unknown-uuid-1234', actorMap).displayName, 'Jira User');
+  assert.equal(resolveActorDisplay('WEBHOOK', actorMap, 'CycloneDX webhook ingested').displayName, 'System (Webhook)');
+  assert.equal(resolveActorDisplay('SYSTEM', actorMap).displayName, 'System');
+
+  const cleanDetail = sanitizeAuditDetailText(
+    'Linked Jira issue KAN-9 to lot-kan-94f18e374d1dc0e9897f (CDX-EXPRESS-D628327CF1AB)',
+    [
+      {
+        id: 'lot-kan-94f18e374d1dc0e9897f',
+        lotCode: 'CDX-EXPRESS-D628327CF1AB',
+        partNumber: 'express',
+        partName: 'npm:express@4.18.2',
+        firmwareVersion: '4.18.2',
+      },
+    ],
+    new Map(),
+  );
+  assert.equal(cleanDetail.includes('lot-kan-'), false);
+  assert.equal(cleanDetail.includes('CDX-EXPRESS-'), false);
+  assert.match(cleanDetail, /Express 4\.18\.2/);
+
+  const filename = formatSbomFilename(
+    { id: 'sbom-kan-123456', specVersion: '1.5', bomVersion: 1 },
+    [
+      { sbomId: 'sbom-kan-123456', lotId: 'l1' },
+      { sbomId: 'sbom-kan-123456', lotId: 'l2' },
+    ],
+    new Map([
+      ['l1', { lotCode: 'C1', partNumber: 'express', partName: 'express', firmwareVersion: '4.18.2' }],
+      ['l2', { lotCode: 'C2', partNumber: 'lodash', partName: 'lodash', firmwareVersion: '4.17.21' }],
+    ]),
+  );
+  assert.equal(filename, 'sbom-express-lodash.json');
+
+  // Verify no duplicate primary CTA buttons appear across views
+  const appSrc = readUiSource('App.tsx');
+  const releasesSrc = readUiSource('components/ReleasesWorkspace.tsx');
+  const vulnSrc = readUiSource('components/VulnerabilityPolicyPanel.tsx');
+  const mcpSrc = readUiSource('components/McpConsolePanel.tsx');
+  const sbomSrc = readUiSource('components/SbomImportModal.tsx');
+  const issueSrc = readUiSource('components/JiraIssuePanel.tsx');
+  assert.equal((vulnSrc.match(/rt-btn-primary/g) ?? []).length, 1); // Only Save decision inside inline triage editor
+  assert.equal((mcpSrc.match(/rt-btn-primary/g) ?? []).length, 1); // Only Run Local Preview inside collapsed drawer
+  assert.match(appSrc, /\+ Import SBOM/);
+  assert.match(appSrc, /\+ Upload package file/);
+  assert.match(appSrc, /durationMs: 5000/);
+  assert.match(appSrc, /actionLabel: 'Undo'/);
+  assert.match(releasesSrc, /No releases tracked yet/);
+  assert.match(releasesSrc, /Download sample SBOM/);
+  assert.match(releasesSrc, /rt-inline-owner-btn/);
+  assert.match(releasesSrc, /rt-skeleton-table-row/);
+  assert.match(vulnSrc, /Suggested action/);
+  assert.match(sbomSrc, /Invalid file: expected valid JSON\./);
+  assert.match(sbomSrc, /Unsupported format: expected CycloneDX 1\.4–1\.6 JSON\./);
+  assert.match(sbomSrc, /No packages found in this SBOM file\./);
+  assert.match(issueSrc, /Remove hold/);
+  assert.match(issueSrc, /Put on hold/);
+
+  // Command palette z-index, focus restoration, trigger consumption, single vs 3-step tasks, and audit linking
+  const paletteSrc = readUiSource('components/CommandPaletteModal.tsx');
+  const secSrc = readUiSource('components/SecurityOverviewBar.tsx');
+  const stylesSrc = fs.readFileSync(path.resolve(__dirname, '../../static/ui/src/styles.css'), 'utf8');
+  assert.match(stylesSrc, /\.rt-palette-backdrop\s*\{[\s\S]*z-index:\s*300/);
+  assert.ok(appSrc.indexOf('<ReleasesWorkspace') < appSrc.indexOf('<CommandPaletteModal'));
+  assert.match(paletteSrc, /previousFocusRef/);
+  assert.match(appSrc, /onConsumeExternalTriggers/);
+  assert.match(releasesSrc, /onConsumeExternalTriggers/);
+  assert.match(releasesSrc, /Create Jira task \(1\)/);
+  assert.match(releasesSrc, /Confirm &amp; create 3 tasks/);
+  assert.match(secSrc, /<span className="rt-sev-name">All<\/span>/);
+  assert.match(mcpSrc, /detailLower\.includes/);
 });

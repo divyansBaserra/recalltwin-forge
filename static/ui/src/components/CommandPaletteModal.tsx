@@ -26,14 +26,25 @@ export const CommandPaletteModal: React.FC<Props> = ({
   const [query, setQuery] = useState<string>('');
   const [activeIndex, setActiveIndex] = useState<number>(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const visibleItems = useMemo(
     () => filterCommandPaletteItems(items, query),
     [items, query],
   );
 
+  const handleDismiss = () => {
+    onClose();
+    const prev = previousFocusRef.current;
+    if (prev && prev.isConnected) {
+      window.requestAnimationFrame(() => prev.focus());
+    }
+  };
+
   useEffect(() => {
     if (!open) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery('');
     setActiveIndex(0);
     const id = window.setTimeout(() => {
@@ -48,12 +59,25 @@ export const CommandPaletteModal: React.FC<Props> = ({
     }
   }, [visibleItems.length, activeIndex]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onCaptureEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleDismiss();
+      }
+    };
+    window.addEventListener('keydown', onCaptureEscape, { capture: true });
+    return () => window.removeEventListener('keydown', onCaptureEscape, { capture: true });
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
-      onClose();
+      handleDismiss();
       return;
     }
     if (e.key === 'ArrowDown') {
@@ -98,7 +122,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
       aria-modal="true"
       aria-label="Command palette"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleDismiss();
       }}
       onKeyDown={handleKeyDown}
     >
@@ -122,9 +146,9 @@ export const CommandPaletteModal: React.FC<Props> = ({
           />
           <button
             type="button"
-            className="rt-kbd-btn"
+            className="rt-palette-esc-btn"
             aria-label="Close command palette"
-            onClick={onClose}
+            onClick={handleDismiss}
           >
             Esc
           </button>
