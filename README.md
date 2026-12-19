@@ -1,30 +1,92 @@
-# RecallTwin — Software Supply-Chain Dependency Impact, Cost Simulator & Jira Release Gate
+# RecallTwin
 
-Built on **Atlassian Forge** for **Codegeist 2026**.
+![Platform](https://img.shields.io/badge/Atlassian-Forge-0052CC?style=flat-square&logo=atlassian)
+![Runtime](https://img.shields.io/badge/Node.js-24.x-339933?style=flat-square&logo=node.js&logoColor=white)
+![Language](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![Spec](https://img.shields.io/badge/CycloneDX-1.4--1.6-1F2328?style=flat-square)
 
-## Problem
-When a vulnerable npm/PyPI package, faulty SDK release, or regression fails CI/SCA checks (`PCI-DSS 4.0`, `SOC 2 Type II`, `ISO 27001`), a single Jira issue does not show which production services, Confluence runbooks, Atlassian Goals, and busy engineers are affected before deployment goes live.
+Project-scoped CycloneDX SBOM checks, dependency impact tracking, and Jira release gates built on Atlassian Forge.
 
-## Architecture & Bonus Track Integrations
-- **Forge SQL (`@forge/sql`):** Multi-tenant isolated MySQL relational store (`rt_suppliers`, `rt_component_lots`, `rt_assemblies`, `rt_lot_edges`, `rt_linked_artifacts`, `rt_audit_events`) using `migrationRunner` and 100% parameterized `sql.prepare().bindParams()`.
-- **Bounded Traceability & Economic Model (`src/domain/blastRadius.ts`, `src/domain/reliabilityEngine.ts`):** Directed lineage BFS (`MAX_GRAPH_HOPS = 6`, `MAX_VISITED_NODES = 500`, `MAX_EDGES = 1000`), FMEA risk scoring (`S x O x D = RPN`), Mirror Buffer Hours, Single-Registry Risk (`%`), correlated release matching, and a unified 0–30 day economic model (`computeScenarioCostsAtDay`) shared 1-to-1 between the interactive cost chart and strategy comparison matrix.
-- **Jira Workflow Gate & Event Auto-Linking (`jira:workflowValidator`, `trigger`):** Hard-enforces containment clearance during Jira workflow transitions (`validateReleaseGateTransition`) whenever linked releases are `QUARANTINED`, and automatically links newly created Jira issues referencing release codes or package IDs (`avi:jira:created:issue`).
-- **Teamwork Graph Read + Write:**
-  - Queries curated Teamwork Graph fields (`atlassianUserInTeams`, `atlassianTeamMembers`, `atlassianUserAssignedJiraWorkItems`, `atlassianUserGoalsAndProjects`) via `api.asUser().requestTeamworkGraph()` to rank available engineers by open Jira load.
-  - Exposes `graph:connector` (`recalltwin-twg-connector`) using `@forge/teamwork-graph` `graph.setObjects()` and `@forge/kvs` to index package release records in Rovo Search and Rovo Chat.
-- **Assignable Rovo Agent, Skill & Actions (`rovo:agent`, `rovo:skill`, `action`):** `@RecallTwin Release Agent` bundled with `capa-containment-skill` and 6 typed Forge actions (including Confluence 8D postmortem publishing with automatic cross-link comments back onto tracked Jira tickets).
-- **Atlassian MCP Server (`rovo:mcp`):** Exposes `trace-lot-blast-radius`, `simulate-quarantine-hold`, `check-lot-clearance`, and `recommend-unloaded-sme` to Rovo Studio and external MCP clients.
-- **Runs on Atlassian Eligible:** Zero external fetch egress; all data, calculations, and UI stay inside Atlassian Forge (`$0` LLM / external API billing).
+---
 
-## Quick-Start Verification
-1. Install RecallTwin onto your Jira Cloud site (and optionally Confluence for automated 8D postmortem publishing).
-2. Open any Jira project -> **RecallTwin Command Center** in the project navigation.
-3. Click **Initialize Sample Dataset** to populate a realistic software supply-chain dataset (`npm Upstream Registry`, `Internal Artifact Mirror`, `REL-2610-402B @acme/auth-jwt v4.2.1`, `Checkout & Billing API`, `Merchant Settlement Engine`), or click **+ Register Release** to add your own package release.
-4. Explore the 5 interactive views:
-   - **Dependency Map:** Zoom, filter, hover-highlight dependency paths in real time, and use the sticky right inspector rail to hold/release packages, apply **Cascade Hold**, review **Incident Checklist & Linked Records**, or **Publish 8D Report**.
-   - **Release Matrix:** Search across releases, toggle holds inline in 1 click, and scan Jira project issues to link mentions automatically.
-   - **Cost Simulator:** Scrub the `0–30` day **Projected Cost Over Time** chart and adjust **Delay Window** (`1–30` days) and **Deployment Coverage** (`10–100%`) sliders live.
-   - **Team Workload:** Rank engineers via Teamwork Graph and assign directly to the linked Jira incident.
-   - **Tools & Audit:** Run `recalltwin-mcp` tools live, inspect **Tool Contracts**, copy a ready Rovo prompt, and filter the SQL audit log.
-5. Open any Jira issue to use **RecallTwin Lot Clearance**: auto-detect release references, enforce release blocks on held packages, or publish a Confluence postmortem.
-6. *(Optional for Teamwork Graph Connector push)* In **Atlassian Administration -> Apps -> Connected apps -> RecallTwin -> Connections**, click **Connect** (no external OAuth required), then click **Sync Packages to Teamwork Graph**.
+## How it works
+
+```mermaid
+flowchart LR
+  A["CycloneDX 1.4-1.6 (UI / Webhook)"] --> B["Package Identity & Dependency Graph"]
+  B --> C["Findings & Policy (Warn / Block)"]
+  C --> D["Jira Release Gate (Panel & Validator)"]
+  C --> E["Rovo Agent, MCP & Audit Log"]
+```
+
+1. **Ingest:** Import a CycloneDX JSON payload from the Command Center (`Import SBOM`) or the `recalltwin-sbom-ingest` CI/CD webtrigger.
+2. **Track:** Normalize package identities/PURLs, map downstream service dependencies, and evaluate advisory findings per Jira project.
+3. **Control:** Place manual holds or enforce project-level blocking rules (`Warn only` vs `Block releases`), surfaced directly on linked Jira issues.
+
+---
+
+## Command Center workspaces
+
+| Workspace | Purpose | Key capabilities |
+| :--- | :--- | :--- |
+| **Releases** | Monitor release readiness | Health filters (`On hold`, `Needs review`, `Ready`), package table, inspector, dependency graph, fix-option simulator, owner assignment, Jira task creation |
+| **Security & policy** | Triage advisories and set gate rules | Filterable findings by severity and review status, applicability decisions, `Warn only` / `Block releases` policy toggle |
+| **Activity & setup** | Audit and integration setup | Project audit trail, CycloneDX SBOM import history, CI/CD webhook secret rotation, MCP preview, Teamwork Graph sync |
+
+---
+
+## Forge modules
+
+| Surface | Manifest key | Role |
+| :--- | :--- | :--- |
+| Project Page | `recalltwin-command-center` | Hosts the 3-workspace Command Center Custom UI |
+| Issue Panel | `recalltwin-issue-panel` | Displays release gate verdict and hold/clear actions on Jira issues |
+| Workflow Validator | `recalltwin-release-gate` | Blocks Jira workflow transitions on company-managed projects when releases fail gate rules |
+| Issue Trigger | `recalltwin-auto-link-trigger` | Auto-links Jira issues (`created` / `updated`) matching tracked release IDs |
+| Webtrigger | `recalltwin-sbom-ingest` | Authenticated endpoint for CI/CD CycloneDX ingestion |
+| Rovo Agent & Skill | `recalltwin-capa-agent` | Release tracing, hold simulation, clearance checks, SME lookup, and Confluence report publishing |
+| MCP Server | `recalltwin-mcp` | Exposes `trace-lot-blast-radius`, `simulate-quarantine-hold`, `check-lot-clearance`, and `recommend-unloaded-sme` |
+| Teamwork Graph | `recalltwin-twg-connector` | Indexes package release objects into Atlassian Teamwork Graph |
+
+---
+
+## Storage & project layout
+
+- **Forge SQL (`@forge/sql`):** Project-scoped MySQL tables managed via `v001`–`v022` migrations in [`src/storage/schema.ts`](src/storage/schema.ts) with parameterized `sql.prepare().bindParams()` queries.
+- **Forge KVS (`@forge/kvs`):** `migration-lease` custom entity for atomic migration locking and expired-lease takeover across cold isolates.
+- **Custom UI:** React + TypeScript + Vite app in `static/ui/`, built to `static/ui/dist/`.
+
+```text
+recalltwin/
+├── src/
+│   ├── domain/       CycloneDX parser, PURL normalization, graph traversal, policy & Jira templates
+│   ├── handlers/     UI resolver, workflow validator, Jira triggers, Rovo actions, SBOM webhook
+│   ├── services/     Project-scoped domain services, SBOM ingestion, Jira/Confluence/TWG sync
+│   └── storage/      SQL migrations (v001-v022), KVS lease, repository queries
+├── static/ui/        React Custom UI bundle
+├── tests/            Unit and integration tests (node:test with mocked Forge APIs)
+└── manifest.yml      Forge modules, scopes, and runtime configuration
+```
+
+---
+
+## Local development
+
+Install dependencies in both the root package and `static/ui`, then run:
+
+```bash
+npm run build:backend   # TypeScript typecheck (tsc --noEmit)
+npm run build:ui        # Build Custom UI bundle (static/ui/dist)
+npm test                # Compile and run node:test suite
+npm run lint            # Run Forge CLI linter
+```
+
+> **Note:** `npm run lint` invokes `forge lint`, which requires Node `^22.23.4 || ^24.22.1 || >=26.12.1`.
+
+---
+
+## Deployment notes
+
+- `manifest.yml` runs entirely on Atlassian Forge (`nodejs24.x`, Forge SQL, Forge KVS, Rovo, and MCP) with no external paid APIs.
+- Teamwork Graph connector sync and external MCP tool execution require enabling the corresponding app/connector toggles in **Atlassian Administration** on the target site.
+- Team-managed Jira projects display live gate verdicts in the **RecallTwin Release Gate** issue panel; `jira:workflowValidator` transition blocking applies to company-managed workflows.
