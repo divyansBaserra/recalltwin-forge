@@ -360,7 +360,7 @@ export const PrecisionExposureChart: React.FC<Props> = ({
         </div>
 
         <div style={{ fontSize: 12, color: 'var(--rt-ink-muted)' }}>
-          Modeled Day {activeDay} mix: Rollback ${scrapAtDay.toLocaleString()} ({scrapPct}%) · Hold ${wipAtDay.toLocaleString()} ({wipPct}%) · SLA ${fieldAtDay.toLocaleString()} ({fieldPct}%)
+          Modeled Day {activeDay} breakdown: Replacement ${scrapAtDay.toLocaleString()} ({scrapPct}%) · Hold ${wipAtDay.toLocaleString()} ({wipPct}%) · Service impact ${fieldAtDay.toLocaleString()} ({fieldPct}%)
         </div>
       </div>
     </div>

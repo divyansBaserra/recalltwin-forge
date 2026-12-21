@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@forge/bridge';
 import {
   AuditEventRow,
@@ -9,6 +9,7 @@ import {
   SbomDocumentRecord,
   SbomLifecycleState,
   TwgContextSnapshot,
+  WorkflowGateStatus,
 } from '../types';
 import {
   buildActorNameMap,
@@ -20,7 +21,11 @@ import {
   resolveActorDisplay,
   sanitizeAuditDetailText,
 } from '../utils/editorialFormat';
-import { MCP_LOCAL_PREVIEW_NOTE } from '../utils/navigationModel';
+import {
+  deriveJiraIntegrationStatuses,
+  deriveWebhookIntegrationStatus,
+  MCP_LOCAL_PREVIEW_NOTE,
+} from '../utils/navigationModel';
 import { ActorAvatarBadge, JsonDocIcon, SearchIcon } from './UiIcons';
 
 type McpToolKey =
@@ -41,11 +46,16 @@ interface Props {
   auditEvents: AuditEventRow[];
   auditTotalCount?: number;
   auditHasMore?: boolean;
+  workflowGateStatus?: WorkflowGateStatus;
   twg?: TwgContextSnapshot;
   busy?: boolean;
   loading?: boolean;
   hasWorkspaceData?: boolean;
   initialAuditFilter?: string;
+  auditFilterToken?: number;
+  focusTarget?: 'SBOM_DOCUMENTS' | null;
+  focusTargetToken?: number;
+  onConsumeFocusTarget?: () => void;
   onOpenSbomImport?: () => void;
   onSeedDemo?: (confirmReset: boolean) => Promise<void>;
   rovoAvailable?: boolean;
@@ -136,6 +146,8 @@ interface SbomWebhookInfo {
   url: string | null;
   tokenPreview: string;
   token?: string;
+  configured?: boolean;
+  configuredAt?: string | null;
 }
 
 export const McpConsolePanel: React.FC<Props> = ({
@@ -150,11 +162,16 @@ export const McpConsolePanel: React.FC<Props> = ({
   auditEvents,
   auditTotalCount,
   auditHasMore,
+  workflowGateStatus,
   twg,
   busy = false,
   loading = false,
   hasWorkspaceData = false,
   initialAuditFilter,
+  auditFilterToken = 0,
+  focusTarget,
+  focusTargetToken = 0,
+  onConsumeFocusTarget,
   onOpenSbomImport,
   onSeedDemo,
   rovoAvailable = false,
@@ -182,12 +199,29 @@ export const McpConsolePanel: React.FC<Props> = ({
 
   const [toolKey, setToolKey] = useState<McpToolKey>('trace-lot-blast-radius');
   const [targetInput, setTargetInput] = useState<string>(selectedLotId || lots[0]?.id || '');
+  const [useCustomTarget, setUseCustomTarget] = useState<boolean>(false);
+
+  const linkedJiraIssues = useMemo(() => {
+    const seen = new Set<string>();
+    const list: LinkedArtifact[] = [];
+    const scope = (projectKey ?? '').trim().toUpperCase();
+    const hasProjectScope = Boolean(scope && scope !== 'GLOBAL');
+    for (const art of artifacts) {
+      if (art.kind !== 'JIRA_ISSUE') continue;
+      const key = art.externalKey?.trim().toUpperCase();
+      if (!key || seen.has(key)) continue;
+      if (hasProjectScope && !key.startsWith(`${scope}-`)) continue;
+      seen.add(key);
+      list.push({ ...art, externalKey: key });
+    }
+    return list;
+  }, [artifacts, projectKey]);
 
   useEffect(() => {
-    if (toolKey !== 'check-lot-clearance' && selectedLotId) {
-      setTargetInput(selectedLotId);
+    if (toolKey !== 'check-lot-clearance' && !useCustomTarget && (selectedLotId || lots[0]?.id)) {
+      setTargetInput(selectedLotId || lots[0]?.id || '');
     }
-  }, [selectedLotId, toolKey]);
+  }, [selectedLotId, lots, toolKey, useCustomTarget]);
   const [scenario, setScenario] = useState<'REROUTE_BACKUP' | 'QUARANTINE_NOW' | 'DELAYED_RECALL'>('REROUTE_BACKUP');
   const [running, setRunning] = useState(false);
   const [mcpResult, setMcpResult] = useState<McpRunResult | null>(null);
@@ -198,31 +232,90 @@ export const McpConsolePanel: React.FC<Props> = ({
   const [extraAudit, setExtraAudit] = useState<AuditEventRow[]>([]);
 
   useEffect(() => {
-    if (initialAuditFilter !== undefined) {
-      setAuditFilter(initialAuditFilter);
-    }
-  }, [initialAuditFilter]);
+    setAuditFilter(initialAuditFilter ?? '');
+    setEventTypeFilter('ALL');
+    setActorFilter('ALL');
+  }, [initialAuditFilter, auditFilterToken, projectKey]);
   const [hasMoreAudit, setHasMoreAudit] = useState<boolean>(Boolean(auditHasMore));
   const [loadingAudit, setLoadingAudit] = useState<boolean>(false);
   const [webhookInfo, setWebhookInfo] = useState<SbomWebhookInfo | null>(null);
+  const [webhookLoading, setWebhookLoading] = useState<boolean>(true);
+  const [webhookLoadError, setWebhookLoadError] = useState<string | null>(null);
   const [webhookBusy, setWebhookBusy] = useState<boolean>(false);
   const [webhookMsg, setWebhookMsg] = useState<string | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState<'IDLE' | 'COPIED' | 'FAILED'>('IDLE');
   const [showToolSpec, setShowToolSpec] = useState(false);
   const [showWebhookPanel, setShowWebhookPanel] = useState(false);
-  const [showAutomationPanel, setShowAutomationPanel] = useState(false);
+  const [showWorkflowGuide, setShowWorkflowGuide] = useState(false);
+  const [showDevTools, setShowDevTools] = useState(false);
   const [showMcpPreview, setShowMcpPreview] = useState(false);
+
+  const integrationsCardRef = useRef<HTMLElement | null>(null);
+  const integrationsHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const webhookPanelRef = useRef<HTMLDivElement | null>(null);
+  const pendingConfigureFocusRef = useRef<boolean>(false);
+  const sbomDocumentsCardRef = useRef<HTMLElement | null>(null);
+  const sbomDocumentsHeadingRef = useRef<HTMLHeadingElement | null>(null);
 
   useEffect(() => {
     setExtraAudit([]);
     setHasMoreAudit(Boolean(auditHasMore));
   }, [auditEvents, auditHasMore]);
 
-  useEffect(() => {
-    void invoke('getSbomWebhookAction', { reveal: false })
-      .then((res) => setWebhookInfo(res as SbomWebhookInfo))
-      .catch(() => {});
+  const loadWebhookConfig = useCallback(async () => {
+    setWebhookLoading(true);
+    setWebhookLoadError(null);
+    try {
+      const res = (await invoke('getSbomWebhookAction', { reveal: false })) as SbomWebhookInfo;
+      setWebhookInfo(res);
+    } catch (err) {
+      setWebhookLoadError(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Unable to load CI/CD webhook configuration.',
+      );
+    } finally {
+      setWebhookLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadWebhookConfig();
+  }, [loadWebhookConfig, projectKey]);
+
+  const scrollSectionIntoView = useCallback((section: HTMLElement | null, focusEl: HTMLElement | null) => {
+    if (section && typeof section.scrollIntoView === 'function') {
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      section.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'nearest' });
+    }
+    if (focusEl && typeof focusEl.focus === 'function') {
+      focusEl.focus({ preventScroll: true });
+    }
+  }, []);
+
+  const focusIntegrationsSection = useCallback(() => {
+    const focusEl =
+      webhookPanelRef.current?.querySelector<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled])') ??
+      integrationsHeadingRef.current;
+    scrollSectionIntoView(integrationsCardRef.current, focusEl);
+  }, [scrollSectionIntoView]);
+
+  useEffect(() => {
+    if (!showWebhookPanel || !pendingConfigureFocusRef.current) return;
+    pendingConfigureFocusRef.current = false;
+    focusIntegrationsSection();
+  }, [showWebhookPanel, focusIntegrationsSection]);
+
+  useEffect(() => {
+    if (focusTarget !== 'SBOM_DOCUMENTS') return;
+    const card = sbomDocumentsCardRef.current;
+    if (!card) return;
+    scrollSectionIntoView(card, sbomDocumentsHeadingRef.current);
+    onConsumeFocusTarget?.();
+  }, [focusTarget, focusTargetToken, onConsumeFocusTarget, scrollSectionIntoView]);
 
   async function loadMoreAuditEvents() {
     setLoadingAudit(true);
@@ -268,16 +361,19 @@ export const McpConsolePanel: React.FC<Props> = ({
   }
 
   useEffect(() => {
+    if (useCustomTarget) return;
     if (toolKey === 'check-lot-clearance') {
       if (issueKey) {
         setTargetInput(issueKey);
+      } else if (linkedJiraIssues[0]?.externalKey) {
+        setTargetInput(linkedJiraIssues[0].externalKey);
       } else if (!/^[A-Z][A-Z0-9_]{1,15}-\d{1,8}$/.test(targetInput.trim().toUpperCase())) {
         setTargetInput(projectKey ? `${projectKey}-1` : 'PROJ-1');
       }
-    } else if (selectedLotId) {
-      setTargetInput(selectedLotId);
+    } else if (selectedLotId || lots[0]?.id) {
+      setTargetInput(selectedLotId || lots[0]?.id || '');
     }
-  }, [selectedLotId, issueKey, projectKey, toolKey]);
+  }, [selectedLotId, lots, issueKey, linkedJiraIssues, projectKey, toolKey, useCustomTarget]);
 
   async function executeMcpTool() {
     setRunning(true);
@@ -302,6 +398,30 @@ export const McpConsolePanel: React.FC<Props> = ({
   }
 
   const allAudit = extraAudit.length > 0 ? [...auditEvents, ...extraAudit] : auditEvents;
+
+  const jiraIntegrationStatuses = useMemo(
+    () =>
+      deriveJiraIntegrationStatuses({
+        projectKey,
+        workflowGateStatus,
+        artifacts,
+        auditEvents: allAudit,
+      }),
+    [projectKey, workflowGateStatus, artifacts, allAudit],
+  );
+
+  const webhookIntegrationStatus = useMemo(
+    () =>
+      deriveWebhookIntegrationStatus({
+        projectKey,
+        webhookInfo,
+        loading: webhookLoading,
+        loadError: webhookLoadError,
+        auditEvents: allAudit,
+        sbomDocuments,
+      }),
+    [projectKey, webhookInfo, webhookLoading, webhookLoadError, allAudit, sbomDocuments],
+  );
 
   const enrichedAudit = useMemo(() => {
     return allAudit.map((evt) => {
@@ -359,6 +479,12 @@ export const McpConsolePanel: React.FC<Props> = ({
       .toLowerCase()
       .includes(normalizedFilter);
   });
+
+  function resetAuditFilters() {
+    setAuditFilter('');
+    setEventTypeFilter('ALL');
+    setActorFilter('ALL');
+  }
 
   function handleExportCsv() {
     const header = ['Date & Time', 'Event', 'Package / Target', 'Performed by', 'Action details', 'Status'];
@@ -448,13 +574,24 @@ export const McpConsolePanel: React.FC<Props> = ({
           <button
             type="button"
             className="rt-btn rt-btn-compact"
+            aria-controls="rt-integrations-card"
+            aria-expanded={showWebhookPanel}
             onClick={() => {
-              const next = !(showWebhookPanel || showAutomationPanel);
-              setShowWebhookPanel(next);
-              setShowAutomationPanel(next);
+              if (!showWebhookPanel) {
+                pendingConfigureFocusRef.current = true;
+                setShowWebhookPanel(true);
+              } else {
+                focusIntegrationsSection();
+              }
             }}
           >
-            Configure integrations
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2.5 4.5H13.5M2.5 8H13.5M2.5 11.5H13.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              <circle cx="5.5" cy="4.5" r="1.5" fill="var(--rt-surface)" stroke="currentColor" strokeWidth="1.4" />
+              <circle cx="10.5" cy="8" r="1.5" fill="var(--rt-surface)" stroke="currentColor" strokeWidth="1.4" />
+              <circle cx="6.5" cy="11.5" r="1.5" fill="var(--rt-surface)" stroke="currentColor" strokeWidth="1.4" />
+            </svg>
+            <span>Configure integrations</span>
           </button>
         </div>
       </div>
@@ -470,11 +607,7 @@ export const McpConsolePanel: React.FC<Props> = ({
               type="button"
               className="rt-link-btn"
               style={{ fontSize: 12.5 }}
-              onClick={() => {
-                setAuditFilter('');
-                setEventTypeFilter('ALL');
-                setActorFilter('ALL');
-              }}
+              onClick={resetAuditFilters}
             >
               Show all
             </button>
@@ -492,10 +625,23 @@ export const McpConsolePanel: React.FC<Props> = ({
               </div>
             ))}
           </div>
-        ) : filteredAudit.length === 0 ? (
+        ) : allAudit.length === 0 ? (
           <p style={{ fontSize: 13, color: 'var(--rt-ink-muted)', margin: 0 }}>
-            No recorded audit events match the current filter.
+            No activity recorded in this project yet. Release holds, SBOM imports, policy updates, and Jira links appear here automatically.
           </p>
+        ) : filteredAudit.length === 0 ? (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <p style={{ fontSize: 13, color: 'var(--rt-ink-muted)', margin: 0 }}>
+              No recorded audit events match the current filters.
+            </p>
+            <button
+              type="button"
+              className="rt-btn rt-btn-compact"
+              onClick={resetAuditFilters}
+            >
+              Reset filters
+            </button>
+          </div>
         ) : (
           <div className="rt-table-scroll" tabIndex={0} role="region" aria-label="Audit log events table">
             <table className="rt-table">
@@ -557,16 +703,25 @@ export const McpConsolePanel: React.FC<Props> = ({
               disabled={loadingAudit}
               onClick={() => void loadMoreAuditEvents()}
             >
-              {loadingAudit ? 'Loading' : 'Load older events'}
+              {loadingAudit ? 'Loading...' : 'Load older events'}
             </button>
           </div>
         )}
       </section>
 
       {/* CARD 2: CYCLONEDX SBOM DOCUMENTS */}
-      <section className="rt-card" aria-label="SBOM documents">
+      <section
+        id="rt-sbom-documents-card"
+        ref={sbomDocumentsCardRef}
+        className="rt-card"
+        aria-label="SBOM documents"
+      >
         <div className="rt-card-head-row" style={{ marginBottom: sbomDocuments.length > 0 ? 8 : 0 }}>
-          <h3 className="rt-card-title">
+          <h3
+            ref={sbomDocumentsHeadingRef}
+            tabIndex={-1}
+            className="rt-card-title rt-focus-heading"
+          >
             SBOM documents ({sbomDocuments.length})
           </h3>
           {onOpenSbomImport && (
@@ -638,7 +793,7 @@ export const McpConsolePanel: React.FC<Props> = ({
                             disabled={busy}
                             onClick={onOpenSbomImport}
                           >
-                            Re-scan
+                            Import update
                           </button>
                         </>
                       )}
@@ -673,14 +828,30 @@ export const McpConsolePanel: React.FC<Props> = ({
       </section>
 
       {/* CARD 3: INTEGRATIONS */}
-      <section className="rt-card" aria-label="Integrations">
-        <div className="rt-card-head-row" style={{ marginBottom: 4 }}>
-          <h3 className="rt-card-title">Integrations</h3>
+      <section
+        id="rt-integrations-card"
+        ref={integrationsCardRef}
+        className="rt-card"
+        aria-label="Integrations"
+      >
+        <div className="rt-card-head-row" style={{ marginBottom: 6 }}>
+          <div>
+            <h3
+              ref={integrationsHeadingRef}
+              tabIndex={-1}
+              className="rt-card-title rt-focus-heading"
+            >
+              Integrations
+            </h3>
+            <p className="rt-subtitle" style={{ margin: '2px 0 0', fontSize: 12.5 }}>
+              Operational webhook ingestion, Jira Issue Panel visibility, and workflow transition blocking.
+            </p>
+          </div>
         </div>
 
         <div>
           <div className="rt-integration-row">
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0, flex: '1 1 320px' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0, flex: '1 1 260px' }}>
               <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true" style={{ marginTop: 2, flexShrink: 0, color: 'var(--rt-ink-subtle)' }}>
                 <circle cx="9" cy="4" r="2" stroke="currentColor" strokeWidth="1.4" />
                 <circle cx="4.5" cy="13.5" r="2" stroke="currentColor" strokeWidth="1.4" />
@@ -690,26 +861,56 @@ export const McpConsolePanel: React.FC<Props> = ({
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <strong style={{ fontSize: 13.5, color: 'var(--rt-ink)' }}>CI/CD webhook →</strong>
-                  <span className="rt-badge rt-badge-CLEARED">Active</span>
+                  <span className={`rt-badge rt-badge-${webhookIntegrationStatus.tone}`}>
+                    {webhookIntegrationStatus.badgeLabel}
+                  </span>
                 </div>
                 <div style={{ fontSize: 12.5, color: 'var(--rt-ink-muted)', marginTop: 2 }}>
-                  GitHub Actions &amp; GitLab webhook active for automated package scans.
+                  {webhookIntegrationStatus.summary}
+                  {webhookIntegrationStatus.lastVerifiedAt
+                    ? ` Last delivery verified ${formatFriendlyTimestamp(webhookIntegrationStatus.lastVerifiedAt)}.`
+                    : ''}
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              className="rt-link-btn"
-              style={{ fontSize: 13 }}
-              aria-expanded={showWebhookPanel}
-              onClick={() => setShowWebhookPanel((prev) => !prev)}
-            >
-              {showWebhookPanel ? 'Hide webhook settings' : 'View webhook settings'}
-            </button>
+            <div className="rt-actions" style={{ gap: 8 }}>
+              {webhookLoadError && !webhookInfo && (
+                <button
+                  type="button"
+                  className="rt-btn rt-btn-compact"
+                  disabled={webhookLoading}
+                  onClick={() => void loadWebhookConfig()}
+                >
+                  Retry
+                </button>
+              )}
+              <button
+                type="button"
+                className="rt-link-btn"
+                style={{ fontSize: 13 }}
+                aria-expanded={showWebhookPanel}
+                aria-controls="rt-webhook-settings-panel"
+                onClick={() => setShowWebhookPanel((prev) => !prev)}
+              >
+                {showWebhookPanel ? 'Hide webhook settings' : 'View webhook settings'}
+              </button>
+            </div>
           </div>
 
           {showWebhookPanel && (
-            <div style={{ padding: '12px 14px', marginBottom: 12, borderRadius: 6, border: '1px solid var(--rt-border)', background: 'var(--rt-surface-sunken)', display: 'grid', gap: 10 }}>
+            <div
+              id="rt-webhook-settings-panel"
+              ref={webhookPanelRef}
+              style={{
+                padding: '12px 14px',
+                marginBottom: 12,
+                borderRadius: 6,
+                border: '1px solid var(--rt-border)',
+                background: 'var(--rt-surface-sunken)',
+                display: 'grid',
+                gap: 10,
+              }}
+            >
               <div style={{ fontSize: 12.5, color: 'var(--rt-ink-subtle)' }}>
                 Accepts CycloneDX 1.4–1.6 JSON documents or RecallTwin’s JSON alert schema. Native Dependabot and Snyk webhook schemas are not supported.
               </div>
@@ -755,18 +956,49 @@ ${JSON.stringify(
           )}
 
           <div className="rt-integration-row">
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0, flex: '1 1 320px' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0, flex: '1 1 260px' }}>
               <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true" style={{ marginTop: 2, flexShrink: 0, color: '#0C66E4' }}>
+                <rect x="3" y="3" width="12" height="12" rx="2" stroke="currentColor" strokeWidth="1.4" />
+                <path d="M10.5 3V15M5.5 7H8.5M5.5 10H8.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+              </svg>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: 13.5, color: 'var(--rt-ink)' }}>Jira Issue Panel</strong>
+                  <span className={`rt-badge rt-badge-${jiraIntegrationStatuses.issuePanel.tone}`}>
+                    {jiraIntegrationStatuses.issuePanel.badgeLabel}
+                  </span>
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--rt-ink-muted)', marginTop: 2 }}>
+                  {jiraIntegrationStatuses.issuePanel.summary}
+                </div>
+              </div>
+            </div>
+            <span style={{ fontSize: 12.5, color: 'var(--rt-ink-muted)' }}>
+              {jiraIntegrationStatuses.issuePanel.connected ? 'Advisory panel view' : 'Unavailable'}
+            </span>
+          </div>
+
+          <div className="rt-integration-row">
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0, flex: '1 1 260px' }}>
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true" style={{ marginTop: 2, flexShrink: 0, color: jiraIntegrationStatuses.workflowBlocking.active ? '#1F845A' : 'var(--rt-ink-subtle)' }}>
                 <path d="M9 2.2L15 5.6V10C15 13.3 12.4 15.8 9 16.8C5.6 15.8 3 13.3 3 10V5.6L9 2.2Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
                 <path d="M6.8 9.2L8.4 10.8L11.5 7.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <strong style={{ fontSize: 13.5, color: 'var(--rt-ink)' }}>Jira release gates →</strong>
-                  <span className="rt-badge rt-badge-INFO">Connected</span>
+                  <strong style={{ fontSize: 13.5, color: 'var(--rt-ink)' }}>Automated workflow blocking</strong>
+                  <span className={`rt-badge rt-badge-${jiraIntegrationStatuses.workflowBlocking.tone}`}>
+                    {jiraIntegrationStatuses.workflowBlocking.badgeLabel}
+                  </span>
                 </div>
                 <div style={{ fontSize: 12.5, color: 'var(--rt-ink-muted)', marginTop: 2 }}>
-                  Linked to {projectKey ?? 'project'} board. Automated release gates enabled.
+                  {jiraIntegrationStatuses.workflowBlocking.summary}
+                  {jiraIntegrationStatuses.workflowBlocking.limitationNote
+                    ? ` ${jiraIntegrationStatuses.workflowBlocking.limitationNote}`
+                    : ''}
+                  {jiraIntegrationStatuses.workflowBlocking.lastVerifiedAt
+                    ? ` Last runtime check: ${formatFriendlyTimestamp(jiraIntegrationStatuses.workflowBlocking.lastVerifiedAt)}.`
+                    : ''}
                 </div>
               </div>
             </div>
@@ -774,15 +1006,76 @@ ${JSON.stringify(
               type="button"
               className="rt-link-btn"
               style={{ fontSize: 13 }}
-              aria-expanded={showAutomationPanel}
-              onClick={() => setShowAutomationPanel((prev) => !prev)}
+              aria-expanded={showWorkflowGuide}
+              aria-controls="rt-workflow-guide-panel"
+              onClick={() => setShowWorkflowGuide((prev) => !prev)}
             >
-              {showAutomationPanel ? 'Hide rules' : 'Manage rules'}
+              {showWorkflowGuide ? 'Hide setup steps' : 'Workflow setup details'}
             </button>
           </div>
 
-          {showAutomationPanel && (
-            <div style={{ padding: '14px', marginTop: 4, borderRadius: 6, border: '1px solid var(--rt-border)', background: 'var(--rt-surface-sunken)', display: 'grid', gap: 14 }}>
+          {showWorkflowGuide && (
+            <div
+              id="rt-workflow-guide-panel"
+              style={{
+                padding: '12px 14px',
+                marginTop: 6,
+                borderRadius: 6,
+                border: '1px solid var(--rt-border)',
+                background: 'var(--rt-surface-sunken)',
+                display: 'grid',
+                gap: 6,
+                fontSize: 12.5,
+                color: 'var(--rt-ink-subtle)',
+              }}
+            >
+              <strong style={{ color: 'var(--rt-ink)' }}>Why Issue Panel connection differs from workflow blocking</strong>
+              <div>
+                A connected Jira Issue Panel shows release holds and vulnerabilities on linked issues, but it never stops a status change on its own.
+              </div>
+              <div>
+                Automated transition blocking requires a Jira admin to bind <strong>RecallTwin Release Gate Validator</strong> to workflow transitions in a <strong>company-managed</strong> project (Project Settings → Workflows). Team-managed Jira projects do not run Forge workflow validators.
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* CARD 4: DEVELOPER & DEMO TOOLS */}
+      <section className="rt-card" aria-label="Developer and demo tools">
+        <div className="rt-card-head-row" style={{ marginBottom: showDevTools ? 12 : 0 }}>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <h3 className="rt-card-title">Developer &amp; demo tools</h3>
+              <span className="rt-badge rt-badge-NEUTRAL">Developer &amp; sandbox</span>
+            </div>
+            <p className="rt-subtitle" style={{ margin: '2px 0 0', fontSize: 12.5 }}>
+              Diagnostic previews, Teamwork Graph status, and optional sample dataset controls. Separate from live integration status above.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="rt-btn rt-btn-compact"
+            aria-expanded={showDevTools}
+            aria-controls="rt-dev-demo-tools"
+            onClick={() => setShowDevTools((prev) => !prev)}
+          >
+            {showDevTools ? 'Hide developer tools' : 'Show developer tools'}
+          </button>
+        </div>
+
+        {showDevTools && (
+          <div
+            id="rt-dev-demo-tools"
+            style={{
+              padding: '14px',
+              borderRadius: 6,
+              border: '1px solid var(--rt-border)',
+              background: 'var(--rt-surface-sunken)',
+              display: 'grid',
+              gap: 14,
+            }}
+          >
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                   <div>
@@ -842,23 +1135,100 @@ ${JSON.stringify(
                     )}
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
-                      <select className="rt-select" aria-label="Select MCP tool" value={toolKey} onChange={(e) => setToolKey(e.target.value as McpToolKey)}>
+                      <select
+                        className="rt-select"
+                        aria-label="Select MCP tool"
+                        value={toolKey}
+                        onChange={(e) => {
+                          setUseCustomTarget(false);
+                          setToolKey(e.target.value as McpToolKey);
+                        }}
+                      >
                         <option value="trace-lot-blast-radius">Trace Dependency Impact (trace-lot-blast-radius)</option>
                         <option value="simulate-quarantine-hold">Simulate Rollback Cost (simulate-quarantine-hold)</option>
                         <option value="check-lot-clearance">Check Release Gate Status (check-lot-clearance)</option>
                         <option value="recommend-unloaded-sme">Recommend On-Call Owner (recommend-unloaded-sme)</option>
                       </select>
 
-                      {toolKey !== 'recommend-unloaded-sme' && (
-                        <input
-                          className="rt-input"
-                          aria-label="MCP target release ID or Jira key"
-                          style={{ maxWidth: 220 }}
-                          placeholder={toolKey === 'check-lot-clearance' ? 'Issue Key (e.g. PROJ-1)' : 'Release Code or Package ID'}
-                          value={targetInput}
-                          list="rt-lot-suggestions"
-                          onChange={(e) => setTargetInput(e.target.value)}
-                        />
+                      {toolKey === 'check-lot-clearance' && (linkedJiraIssues.length > 0 || issueKey) && !useCustomTarget ? (
+                        <select
+                          className="rt-select"
+                          aria-label="Target Jira issue"
+                          style={{ maxWidth: 260 }}
+                          value={
+                            linkedJiraIssues.some((iss) => iss.externalKey === targetInput) ||
+                            (issueKey && issueKey === targetInput)
+                              ? targetInput
+                              : '__CUSTOM__'
+                          }
+                          onChange={(e) => {
+                            if (e.target.value === '__CUSTOM__') {
+                              setUseCustomTarget(true);
+                              setTargetInput(projectKey ? `${projectKey}-1` : 'PROJ-1');
+                            } else {
+                              setTargetInput(e.target.value);
+                            }
+                          }}
+                        >
+                          {issueKey && !linkedJiraIssues.some((iss) => iss.externalKey === issueKey) && (
+                            <option value={issueKey}>{issueKey} (Current issue)</option>
+                          )}
+                          {linkedJiraIssues.map((iss) => (
+                            <option key={iss.externalKey} value={iss.externalKey}>
+                              {iss.title ? `${iss.externalKey} — ${iss.title}` : iss.externalKey}
+                            </option>
+                          ))}
+                          <option value="__CUSTOM__">Custom Jira issue key...</option>
+                        </select>
+                      ) : toolKey !== 'recommend-unloaded-sme' && toolKey !== 'check-lot-clearance' && lots.length > 0 && !useCustomTarget ? (
+                        <select
+                          className="rt-select"
+                          aria-label="Target package release"
+                          style={{ maxWidth: 280 }}
+                          value={lots.some((l) => l.id === targetInput) ? targetInput : '__CUSTOM__'}
+                          onChange={(e) => {
+                            if (e.target.value === '__CUSTOM__') {
+                              setUseCustomTarget(true);
+                              setTargetInput(lots[0]?.lotCode ?? '');
+                            } else {
+                              setTargetInput(e.target.value);
+                            }
+                          }}
+                        >
+                          {lots.map((l) => (
+                            <option key={l.id} value={l.id} title={`${l.lotCode} (${l.id})`}>
+                              {formatPackageDisplayName(l, identityByLotId.get(l.id))}
+                            </option>
+                          ))}
+                          <option value="__CUSTOM__">Custom release ID or code...</option>
+                        </select>
+                      ) : null}
+
+                      {toolKey !== 'recommend-unloaded-sme' &&
+                        (useCustomTarget ||
+                          (toolKey === 'check-lot-clearance' && linkedJiraIssues.length === 0 && !issueKey) ||
+                          (toolKey !== 'check-lot-clearance' && lots.length === 0)) && (
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <input
+                            className="rt-input"
+                            aria-label={toolKey === 'check-lot-clearance' ? 'Custom Jira issue key' : 'Custom release ID or code'}
+                            style={{ maxWidth: 220 }}
+                            placeholder={toolKey === 'check-lot-clearance' ? 'Issue Key (e.g. KAN-9)' : 'Release Code or Package ID'}
+                            value={targetInput}
+                            list="rt-lot-suggestions"
+                            onChange={(e) => setTargetInput(e.target.value)}
+                          />
+                          {useCustomTarget && (
+                            <button
+                              type="button"
+                              className="rt-link-btn"
+                              style={{ fontSize: 12 }}
+                              onClick={() => setUseCustomTarget(false)}
+                            >
+                              Use list
+                            </button>
+                          )}
+                        </div>
                       )}
                       <datalist id="rt-lot-suggestions">
                         {lots.map((l) => (
@@ -892,7 +1262,7 @@ ${JSON.stringify(
                           role={mcpResult.success ? 'status' : 'alert'}
                           style={{ marginBottom: 8 }}
                         >
-                          <strong>{mcpResult.success ? 'Succeeded' : 'Validation Error'}:</strong> {mcpResult.message}
+                          <strong>{mcpResult.success ? 'Succeeded' : 'Validation error'}:</strong> {mcpResult.message}
                         </div>
                         <pre className="rt-code-block">{JSON.stringify(mcpResult.data, null, 2)}</pre>
                       </div>
@@ -920,25 +1290,27 @@ ${JSON.stringify(
                   <div>
                     <strong style={{ fontSize: 13.5, color: 'var(--rt-ink)' }}>Optional demo dataset</strong>
                     <div style={{ fontSize: 12, color: 'var(--rt-ink-muted)', marginTop: 2 }}>
-                      Load sample releases and services into {projectKey ?? 'this project'} for exploration only.
+                      Example data only — adds 4 sample packages and demo services into {projectKey ?? 'this project'} for exploration only (not real project inventory).
                     </div>
                   </div>
-                  {hasWorkspaceData && showResetConfirm ? (
+                  {showResetConfirm ? (
                     <div className="rt-confirm-box" style={{ flex: '1 1 320px' }}>
                       <span>
-                        Overwrite project data in <strong>{projectKey ?? 'this project'}</strong> with demo packages?
+                        {hasWorkspaceData
+                          ? <>Overwrite project data in <strong>{projectKey ?? 'this project'}</strong> with demo packages? Audit history stays intact.</>
+                          : <>Load 4 sample packages and demo services into <strong>{projectKey ?? 'this project'}</strong>?</>}
                       </span>
                       <div className="rt-actions">
                         <button
                           type="button"
-                          className="rt-btn rt-btn-compact rt-btn-danger"
+                          className={`rt-btn rt-btn-compact ${hasWorkspaceData ? 'rt-btn-danger' : 'rt-btn-accent'}`}
                           disabled={busy}
                           onClick={() => {
                             setShowResetConfirm(false);
-                            void onSeedDemo(true);
+                            void onSeedDemo(hasWorkspaceData);
                           }}
                         >
-                          Confirm Demo Reset
+                          {hasWorkspaceData ? 'Confirm Demo Reset' : 'Confirm Load Demo Data'}
                         </button>
                         <button
                           type="button"
@@ -955,22 +1327,15 @@ ${JSON.stringify(
                       type="button"
                       className="rt-btn rt-btn-compact"
                       disabled={busy}
-                      onClick={() => {
-                        if (hasWorkspaceData) {
-                          setShowResetConfirm(true);
-                        } else {
-                          void onSeedDemo(false);
-                        }
-                      }}
+                      onClick={() => setShowResetConfirm(true)}
                     >
                       {hasWorkspaceData ? 'Reset Demo Data' : 'Load Demo Dataset'}
                     </button>
                   )}
                 </div>
               )}
-            </div>
-          )}
-        </div>
+          </div>
+        )}
       </section>
     </div>
   );

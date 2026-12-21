@@ -584,6 +584,25 @@ export async function listAuditEventsPage(
   };
 }
 
+/**
+ * Bounded query for the newest workflow-gate and invalidation events in a project so
+ * workflow verification never disappears when >25 non-gate audit entries accumulate.
+ */
+export async function listLatestWorkflowAndInvalidationAuditEvents(
+  projectKey: string,
+): Promise<AuditEventRow[]> {
+  const scope = normalizeProjectKey(projectKey);
+  const res = await withSchemaRetry(() =>
+    sql
+      .prepare<AuditEventRow>(
+        `SELECT id, lot_id, actor_account_id, action_type, detail, created_at FROM rt_audit_events WHERE project_key = ? AND action_type IN ('WORKFLOW_GATE_PASSED', 'WORKFLOW_GATE_BLOCKED', 'VULNERABILITY_POLICY_UPDATED', 'WORKSPACE_RESET') ORDER BY created_at DESC LIMIT 25`,
+      )
+      .bindParams(scope)
+      .execute(),
+  );
+  return res.rows.slice(0, 25);
+}
+
 type ScopedUpsertTable =
   | 'rt_suppliers'
   | 'rt_component_lots'

@@ -12,6 +12,7 @@ import {
 } from '../domain/validation';
 import {
   listAuditEventsPage,
+  listLatestWorkflowAndInvalidationAuditEvents,
   listProjectAdvisories,
   listProjectEdgeEvidence,
   listProjectFindingObservations,
@@ -118,6 +119,127 @@ function resolveInDataset(
   return artMatch ? artMatch.id : null;
 }
 
+export const WORKFLOW_VERIFICATION_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
+
+function extractGateEventIssueProjectKey(detail: string): string | null {
+  const m = /(?:cleared for|transition on)\s+([A-Z][A-Z0-9_]{0,19})-\d+/i.exec(detail);
+  return m ? m[1].toUpperCase() : null;
+}
+
+export type WorkflowGateVerificationReason =
+  | 'TEAM_MANAGED'
+  | 'POLICY_CORRUPT'
+  | 'INVALIDATED_BY_CONFIG'
+  | 'STALE_AGE'
+  | 'NOT_VERIFIED';
+
+export interface WorkflowGateVerificationResult {
+  verifiedRuntimeCheck: boolean;
+  lastVerifiedAt: string | null;
+  verificationReason: WorkflowGateVerificationReason | null;
+}
+
+export function evaluateProjectWorkflowGateEvidence(input: {
+  projectKey: string;
+  projectAccessible: boolean;
+  statusCount: number;
+  projectStyle: string;
+  policyCorrupt: boolean;
+  auditEvents: Array<{ action_type: string; detail: string; created_at: string }>;
+  nowMs?: number;
+}): WorkflowGateVerificationResult {
+  const scope = (input.projectKey ?? '').toUpperCase();
+  const nowMs = input.nowMs ?? Date.now();
+  let latestGate: { iso: string; ms: number } | null = null;
+  let latestInvalidationMs: number | null = null;
+
+  if (scope && scope !== 'GLOBAL') {
+    for (const evt of input.auditEvents) {
+      const ms = Date.parse(evt.created_at);
+      if (Number.isNaN(ms) || ms > nowMs + CLOCK_SKEW_TOLERANCE_MS) {
+        continue;
+      }
+      if (evt.action_type === 'WORKFLOW_GATE_PASSED' || evt.action_type === 'WORKFLOW_GATE_BLOCKED') {
+        const detailProject = extractGateEventIssueProjectKey(evt.detail ?? '');
+        if (detailProject && detailProject !== scope) {
+          continue;
+        }
+        if (latestGate === null || ms > latestGate.ms) {
+          latestGate = { iso: evt.created_at, ms };
+        }
+      } else if (
+        evt.action_type === 'VULNERABILITY_POLICY_UPDATED' ||
+        evt.action_type === 'WORKSPACE_RESET'
+      ) {
+        if (latestInvalidationMs === null || ms > latestInvalidationMs) {
+          latestInvalidationMs = ms;
+        }
+      }
+    }
+  }
+
+  if (input.projectStyle === 'team-managed') {
+    return {
+      verifiedRuntimeCheck: false,
+      lastVerifiedAt: latestGate?.iso ?? null,
+      verificationReason: 'TEAM_MANAGED',
+    };
+  }
+  if (input.policyCorrupt) {
+    return {
+      verifiedRuntimeCheck: false,
+      lastVerifiedAt: latestGate?.iso ?? null,
+      verificationReason: 'POLICY_CORRUPT',
+    };
+  }
+  if (!input.projectAccessible || input.statusCount <= 0 || !scope || scope === 'GLOBAL') {
+    return {
+      verifiedRuntimeCheck: false,
+      lastVerifiedAt: latestGate?.iso ?? null,
+      verificationReason: 'NOT_VERIFIED',
+    };
+  }
+  if (latestGate === null) {
+    return {
+      verifiedRuntimeCheck: false,
+      lastVerifiedAt: null,
+      verificationReason: 'NOT_VERIFIED',
+    };
+  }
+  if (nowMs - latestGate.ms > WORKFLOW_VERIFICATION_MAX_AGE_MS) {
+    return {
+      verifiedRuntimeCheck: false,
+      lastVerifiedAt: latestGate.iso,
+      verificationReason: 'STALE_AGE',
+    };
+  }
+  if (latestInvalidationMs !== null && latestGate.ms <= latestInvalidationMs) {
+    return {
+      verifiedRuntimeCheck: false,
+      lastVerifiedAt: latestGate.iso,
+      verificationReason: 'INVALIDATED_BY_CONFIG',
+    };
+  }
+  return {
+    verifiedRuntimeCheck: true,
+    lastVerifiedAt: latestGate.iso,
+    verificationReason: null,
+  };
+}
+
+export function isFreshProjectWorkflowGateVerified(input: {
+  projectKey: string;
+  projectAccessible: boolean;
+  statusCount: number;
+  projectStyle: string;
+  policyCorrupt: boolean;
+  auditEvents: Array<{ action_type: string; detail: string; created_at: string }>;
+  nowMs?: number;
+}): boolean {
+  return evaluateProjectWorkflowGateEvidence(input).verifiedRuntimeCheck;
+}
+
 function resolveLotIdFromDataset(
   requestedId: unknown,
   dataset: { lots: Array<{ id: string; lotCode: string }> },
@@ -215,9 +337,12 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
     }
   }
   const linkedLotId = linkedLotEdge?.sourceId ?? blast?.affectedLots[0]?.id;
-  const [auditPage, twg, workflowMeta, packageIdentities, sbomDocuments, advisories, safePolicyRead] =
+  const [auditPage, gateAuditEvents, twg, workflowMeta, packageIdentities, sbomDocuments, advisories, safePolicyRead] =
     await Promise.all([
       listAuditEventsPage(25, 0, verifiedProject),
+      verifiedProject !== 'GLOBAL'
+        ? listLatestWorkflowAndInvalidationAuditEvents(verifiedProject).catch(() => [])
+        : Promise.resolve([]),
       fetchTeamworkContext(actorId, cloudId, verifiedProject, { includeProjectSyncStatus: true }),
       inspectJiraWorkflowReadiness(verifiedProject),
       listProjectPackageIdentities(verifiedProject, 500),
@@ -232,17 +357,25 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
           listProjectEdgeEvidence(verifiedProject, 500),
         ])
       : [[], []];
-  const [packageFindings, findingObservations] =
+  const [rawPackageFindings, findingObservations] =
     advisories.length > 0
       ? await Promise.all([
-          listProjectPackageFindings(verifiedProject, 200),
+          listProjectPackageFindings(verifiedProject, 201),
           listProjectFindingObservations(verifiedProject, 300),
         ])
       : [[], []];
+  const findingsTruncated = rawPackageFindings.length > 200 || advisories.length >= 200;
+  const packageFindings = rawPackageFindings.slice(0, 200);
 
-  const gateVerifiedByTrigger = auditPage.events.some(
-    (e) => e.action_type === 'WORKFLOW_GATE_PASSED' || e.action_type === 'WORKFLOW_GATE_BLOCKED',
-  );
+  const combinedGateEvents = gateAuditEvents.length > 0 ? gateAuditEvents : auditPage.events;
+  const gateVerification = evaluateProjectWorkflowGateEvidence({
+    projectKey: verifiedProject,
+    projectAccessible: workflowMeta.projectAccessible,
+    statusCount: workflowMeta.statusCount,
+    projectStyle: workflowMeta.projectStyle,
+    policyCorrupt: Boolean(safePolicyRead.policyCorrupt),
+    auditEvents: combinedGateEvents,
+  });
 
   const releaseGateEvaluation =
     issueKey && verifiedProject !== 'GLOBAL' && initialDataset.lots.length > 0
@@ -269,6 +402,7 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
     edgeEvidence,
     advisories,
     packageFindings,
+    findingsTruncated,
     findingObservations,
     vulnerabilityPolicy: safePolicyRead.policy,
     ...(safePolicyRead.policyCorrupt
@@ -286,7 +420,10 @@ resolver.define('getDashboardState', async (req: Request<Record<string, unknown>
       validatorKey: 'recalltwin-release-gate',
       projectAccessible: workflowMeta.projectAccessible,
       statusCount: workflowMeta.statusCount,
-      verifiedRuntimeCheck: gateVerifiedByTrigger,
+      projectStyle: workflowMeta.projectStyle,
+      verifiedRuntimeCheck: gateVerification.verifiedRuntimeCheck,
+      lastVerifiedAt: gateVerification.lastVerifiedAt,
+      verificationReason: gateVerification.verificationReason,
     },
     twg,
   };
@@ -686,7 +823,17 @@ resolver.define('getSbomWebhookAction', async (req: Request<Record<string, unkno
   const payload = (req.payload ?? {}) as { reveal?: boolean; rotate?: boolean };
   if (payload.reveal || payload.rotate) {
     await requireJiraProjectPermission(verifiedProject, ['EDIT_ISSUES'], 'getSbomWebhookAction');
-    return getSbomWebhookConfig(true, Boolean(payload.rotate), verifiedProject);
+    const config = await getSbomWebhookConfig(true, Boolean(payload.rotate), verifiedProject);
+    if (payload.rotate) {
+      await recordAuditEvent(
+        verifiedProject,
+        accountId,
+        'WEBHOOK_SECRET_ROTATED',
+        `Rotated CI/CD webhook secret for ${verifiedProject}`,
+        verifiedProject,
+      );
+    }
+    return config;
   }
   return peekSbomWebhookConfig(verifiedProject);
 });

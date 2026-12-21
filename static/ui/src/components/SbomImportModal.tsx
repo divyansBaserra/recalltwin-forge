@@ -1,7 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
-
-export const MAX_SBOM_UPLOAD_BYTES = 65_536;
-const SUPPORTED_CYCLONEDX_VERSIONS = new Set(['1.4', '1.5', '1.6']);
+import {
+  buildSampleCycloneDxSbomJson,
+  downloadSampleCycloneDxSbom,
+  inspectClientCycloneDxSummary,
+  MAX_SBOM_UPLOAD_BYTES,
+  SAMPLE_SBOM_FILENAME,
+  validateClientCycloneDxJson,
+} from '../utils/sbomImport';
+export type { ClientCycloneDxSummary } from '../utils/sbomImport';
+export {
+  buildSampleCycloneDxSbomJson,
+  downloadSampleCycloneDxSbom,
+  inspectClientCycloneDxSummary,
+  MAX_SBOM_UPLOAD_BYTES,
+  SAMPLE_SBOM_FILENAME,
+  validateClientCycloneDxJson,
+};
 
 interface Props {
   busy: boolean;
@@ -10,101 +24,17 @@ interface Props {
   onSubmit: (rawBody: string) => Promise<void>;
 }
 
-function sanitizeUiError(msg: string): string {
-  const firstLine = msg.split(/\r?\n/)[0]?.trim() ?? '';
-  return firstLine.slice(0, 280) || 'Unable to process CycloneDX SBOM payload.';
-}
-
-export function buildSampleCycloneDxSbomJson(): string {
-  const randomPart =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now().toString(16)}-4000-8000-000000000001`;
-  return JSON.stringify(
-    {
-      bomFormat: 'CycloneDX',
-      specVersion: '1.5',
-      serialNumber: `urn:uuid:${randomPart}`,
-      version: 1,
-      metadata: {
-        component: {
-          type: 'application',
-          name: 'sample-web-service',
-          version: '1.0.0',
-          'bom-ref': 'service-root',
-        },
-      },
-      components: [
-        {
-          type: 'library',
-          name: 'express',
-          version: '4.19.2',
-          purl: 'pkg:npm/express@4.19.2',
-          'bom-ref': 'pkg-express-4.19.2',
-        },
-        {
-          type: 'library',
-          name: 'lodash',
-          version: '4.17.21',
-          purl: 'pkg:npm/lodash@4.17.21',
-          'bom-ref': 'pkg-lodash-4.17.21',
-        },
-      ],
-      dependencies: [
-        {
-          ref: 'service-root',
-          dependsOn: ['pkg-express-4.19.2', 'pkg-lodash-4.17.21'],
-        },
-      ],
-    },
-    null,
-    2,
-  );
-}
-
-export function downloadSampleCycloneDxSbom(): void {
-  const content = buildSampleCycloneDxSbomJson();
-  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'sample-cyclonedx-1.5.json';
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-export function validateClientCycloneDxJson(rawText: string): string | null {
-  const trimmed = rawText.trim();
-  if (!trimmed) {
-    return 'Select a CycloneDX JSON file or paste a valid CycloneDX 1.4–1.6 JSON payload.';
-  }
-  const byteLen = new TextEncoder().encode(rawText).length;
-  if (byteLen > MAX_SBOM_UPLOAD_BYTES) {
-    return `SBOM payload is ${byteLen.toLocaleString()} bytes, exceeding the ${MAX_SBOM_UPLOAD_BYTES.toLocaleString()}-byte limit.`;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    return 'Invalid file: expected valid JSON.';
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return 'Unsupported format: expected CycloneDX 1.4–1.6 JSON.';
-  }
-  const doc = parsed as Record<string, unknown>;
-  if (
-    doc.spdxVersion !== undefined ||
-    doc.SPDXID !== undefined ||
-    doc.bomFormat !== 'CycloneDX' ||
-    typeof doc.specVersion !== 'string' ||
-    !SUPPORTED_CYCLONEDX_VERSIONS.has(doc.specVersion)
-  ) {
-    return 'Unsupported format: expected CycloneDX 1.4–1.6 JSON.';
-  }
-  if (!Array.isArray(doc.components) || doc.components.length === 0) {
-    return 'No packages found in this SBOM file.';
-  }
-  return null;
+function sanitizeUiError(msg: string): { summary: string; detail: string | null } {
+  const lines = msg
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const firstLine = (lines[0] ?? '').slice(0, 280);
+  const extra = lines.slice(1).join(' ').trim().slice(0, 400);
+  return {
+    summary: firstLine || 'Unable to process CycloneDX SBOM payload. Verify the JSON format and try again.',
+    detail: extra || (msg.length > 280 ? msg.slice(0, 600) : null),
+  };
 }
 
 export const SbomImportModal: React.FC<Props> = ({ busy, submitError, onClose, onSubmit }) => {
@@ -112,10 +42,16 @@ export const SbomImportModal: React.FC<Props> = ({ busy, submitError, onClose, o
   const [fileName, setFileName] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const browseButtonRef = useRef<HTMLButtonElement | null>(null);
   const inFlightRef = useRef<boolean>(false);
 
   const isLocked = busy || submitting;
+
+  useEffect(() => {
+    browseButtonRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (evt: KeyboardEvent) => {
@@ -127,8 +63,7 @@ export const SbomImportModal: React.FC<Props> = ({ busy, submitError, onClose, o
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isLocked, onClose]);
 
-  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+  async function processSelectedFile(file: File | undefined) {
     if (!file) return;
     if (!file.name.toLowerCase().endsWith('.json')) {
       setLocalError('Unsupported file type. Select a CycloneDX .json or .cdx.json file.');
@@ -137,7 +72,7 @@ export const SbomImportModal: React.FC<Props> = ({ busy, submitError, onClose, o
     }
     if (file.size > MAX_SBOM_UPLOAD_BYTES) {
       setLocalError(
-        `File "${file.name}" is ${file.size.toLocaleString()} bytes, exceeding the ${MAX_SBOM_UPLOAD_BYTES.toLocaleString()}-byte limit.`,
+        `File "${file.name}" is ${file.size.toLocaleString()} bytes, exceeding the ${MAX_SBOM_UPLOAD_BYTES.toLocaleString()}-byte (64 KB) import limit. Trim non-essential metadata before importing.`,
       );
       setFileName(null);
       return;
@@ -148,9 +83,24 @@ export const SbomImportModal: React.FC<Props> = ({ busy, submitError, onClose, o
       setFileName(file.name);
       setLocalError(validateClientCycloneDxJson(content));
     } catch {
-      setLocalError(`Unable to read "${file.name}".`);
+      setLocalError(`Unable to read "${file.name}". Check file permissions and try again.`);
       setFileName(null);
     }
+  }
+
+  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    await processSelectedFile(file);
+    e.target.value = '';
+  }
+
+  async function handleDrop(e: React.DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    if (isLocked) return;
+    const file = e.dataTransfer?.files?.[0];
+    await processSelectedFile(file);
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -174,27 +124,29 @@ export const SbomImportModal: React.FC<Props> = ({ busy, submitError, onClose, o
     }
   }
 
-  const displayedError = localError ?? (submitError ? sanitizeUiError(submitError) : null);
-  const byteSize = rawBody ? new TextEncoder().encode(rawBody).length : 0;
+  const parsedServerError = submitError ? sanitizeUiError(submitError) : null;
+  const displayedError = localError ?? parsedServerError?.summary ?? null;
+  const clientSummary = rawBody.trim() ? inspectClientCycloneDxSummary(rawBody) : null;
+  const byteSize = clientSummary?.byteLength ?? 0;
 
   return (
     <div
       className="rt-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Import CycloneDX SBOM"
+      aria-label="Import SBOM"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isLocked) onClose();
       }}
     >
-      <div className="rt-modal">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+      <div className="rt-modal" aria-busy={isLocked}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500, color: 'var(--rt-ink)' }}>
-              Import package list (CycloneDX SBOM)
+              Import SBOM
             </h2>
             <p className="rt-subtitle" style={{ margin: '4px 0 0' }}>
-              Supports CycloneDX 1.4, 1.5, and 1.6 JSON files up to {MAX_SBOM_UPLOAD_BYTES.toLocaleString()} bytes
+              Upload a CycloneDX JSON file (versions 1.4, 1.5, or 1.6 up to 64 KB) or paste JSON below.
             </p>
           </div>
           <button className="rt-btn rt-btn-compact" type="button" disabled={isLocked} onClick={onClose}>
@@ -202,37 +154,129 @@ export const SbomImportModal: React.FC<Props> = ({ busy, submitError, onClose, o
           </button>
         </div>
 
+        {isLocked && (
+          <div className="rt-banner" role="status" style={{ marginBottom: 12 }}>
+            Validating CycloneDX SBOM and updating project releases...
+          </div>
+        )}
+
         {displayedError && (
-          <div className="rt-banner rt-banner-error" role="alert">
-            {displayedError}
+          <div className="rt-banner rt-banner-error" role="alert" style={{ display: 'grid', gap: 6 }}>
+            <div>{displayedError}</div>
+            {!localError && parsedServerError?.detail && (
+              <details style={{ fontSize: 12, color: 'var(--rt-ink-subtle)' }}>
+                <summary style={{ cursor: 'pointer', fontWeight: 500 }}>Technical details</summary>
+                <div style={{ marginTop: 4, fontFamily: "'JetBrains Mono', ui-monospace, monospace", wordBreak: 'break-word' }}>
+                  {parsedServerError.detail}
+                </div>
+              </details>
+            )}
+          </div>
+        )}
+
+        {!displayedError && !isLocked && clientSummary?.valid && (
+          <div className="rt-banner" role="status" style={{ marginBottom: 12 }}>
+            Ready to import · CycloneDX {clientSummary.specVersion} · {clientSummary.componentCount}{' '}
+            {clientSummary.componentCount === 1 ? 'package' : 'packages'}
+            {clientSummary.dependencyCount > 0
+              ? ` · ${clientSummary.dependencyCount} dependency ${clientSummary.dependencyCount === 1 ? 'group' : 'groups'}`
+              : ''}{' '}
+            ({byteSize.toLocaleString()} bytes)
           </div>
         )}
 
         <form onSubmit={(e) => void handleSubmit(e)} style={{ display: 'grid', gap: 12 }}>
           <div className="rt-field">
-            <span>Upload CycloneDX JSON File</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span>Upload CycloneDX JSON file</span>
+            <div
+              className={`rt-dropzone ${isDragging ? 'rt-dropzone-active' : ''} ${displayedError ? 'rt-dropzone-error' : ''}`}
+              onDragEnter={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!isLocked) setIsDragging(true);
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!isLocked) setIsDragging(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDragging(false);
+              }}
+              onDrop={(e) => void handleDrop(e)}
+            >
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".json,application/json"
+                accept=".json,.cdx.json,application/json"
                 aria-label="CycloneDX JSON file"
+                className="rt-sr-only"
                 disabled={isLocked}
                 onChange={(e) => void handleFileChange(e)}
               />
-              {fileName && (
-                <span className="rt-mono-chip">
-                  {fileName} ({byteSize.toLocaleString()} B)
-                </span>
-              )}
+              <div style={{ display: 'grid', gap: 4 }}>
+                <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--rt-ink)' }}>
+                  {fileName
+                    ? `Selected file: ${fileName}`
+                    : isDragging
+                      ? 'Drop CycloneDX JSON file here'
+                      : 'Drag and drop a CycloneDX JSON file here, or choose a file'}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--rt-ink-muted)' }}>
+                  Accepts .json or .cdx.json (CycloneDX 1.4–1.6, max {MAX_SBOM_UPLOAD_BYTES.toLocaleString()} bytes). Duplicate imports are safely skipped.
+                </div>
+              </div>
+              <div className="rt-actions" style={{ gap: 8 }}>
+                <button
+                  ref={browseButtonRef}
+                  type="button"
+                  className="rt-btn rt-btn-compact"
+                  disabled={isLocked}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {fileName ? 'Replace file' : 'Choose JSON file'}
+                </button>
+                {(fileName || rawBody.trim().length > 0) && (
+                  <button
+                    type="button"
+                    className="rt-btn rt-btn-compact"
+                    disabled={isLocked}
+                    onClick={() => {
+                      setRawBody('');
+                      setFileName(null);
+                      setLocalError(null);
+                    }}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
+          <div className="rt-sample-callout">
+            <div style={{ fontSize: 12, color: 'var(--rt-ink-subtle)' }}>
+              <strong style={{ color: 'var(--rt-ink)' }}>Need an example file?</strong>{' '}
+              Download <span className="rt-mono-chip">sample-cyclonedx-1.5.json</span> (example CycloneDX 1.5 test data — not real customer inventory).
+            </div>
+            <button
+              type="button"
+              className="rt-link-btn"
+              style={{ fontSize: 12.5, flexShrink: 0 }}
+              disabled={isLocked}
+              onClick={() => downloadSampleCycloneDxSbom()}
+            >
+              Download sample SBOM
+            </button>
+          </div>
+
           <label className="rt-field">
-            <span>Or Paste CycloneDX JSON ({byteSize.toLocaleString()} / {MAX_SBOM_UPLOAD_BYTES.toLocaleString()} bytes)</span>
+            <span>Or paste CycloneDX JSON ({byteSize.toLocaleString()} / {MAX_SBOM_UPLOAD_BYTES.toLocaleString()} bytes)</span>
             <textarea
               className="rt-input"
-              style={{ minHeight: 180, fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontSize: 12, padding: 10 }}
+              style={{ minHeight: 160, fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontSize: 12, padding: 10 }}
               placeholder='{"bomFormat":"CycloneDX","specVersion":"1.5","serialNumber":"urn:uuid:...","version":1,"components":[...]}'
               aria-label="CycloneDX JSON payload"
               disabled={isLocked}
@@ -250,7 +294,7 @@ export const SbomImportModal: React.FC<Props> = ({ busy, submitError, onClose, o
               Cancel
             </button>
             <button className="rt-btn rt-btn-primary" type="submit" disabled={isLocked || !rawBody.trim()}>
-              {isLocked ? 'Importing package list...' : 'Import package list'}
+              {isLocked ? 'Importing SBOM...' : 'Import SBOM'}
             </button>
           </div>
         </form>

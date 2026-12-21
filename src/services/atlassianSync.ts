@@ -383,27 +383,51 @@ export async function checkUserJiraPermission(
   }
 }
 
+export type JiraProjectStyle = 'team-managed' | 'company-managed' | 'unknown';
+
+function resolveJiraProjectStyle(raw: unknown): JiraProjectStyle {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return 'unknown';
+  }
+  const obj = raw as { style?: unknown; simplified?: unknown };
+  if (obj.style === 'next-gen' || obj.simplified === true) {
+    return 'team-managed';
+  }
+  if (obj.style === 'classic' || (obj.simplified === false && typeof obj.style === 'string')) {
+    return 'company-managed';
+  }
+  return 'unknown';
+}
+
 /**
  * Inspects Jira project status & workflow readiness for administrator guidance.
  */
 export async function inspectJiraWorkflowReadiness(
   projectKey?: string,
-): Promise<{ projectAccessible: boolean; statusCount: number }> {
+): Promise<{ projectAccessible: boolean; statusCount: number; projectStyle: JiraProjectStyle }> {
   const cleanProject = projectKey?.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 20);
-  if (!cleanProject) {
-    return { projectAccessible: false, statusCount: 0 };
+  if (!cleanProject || cleanProject === 'GLOBAL') {
+    return { projectAccessible: false, statusCount: 0, projectStyle: 'unknown' };
   }
   try {
-    const res = await api.asUser().requestJira(route`/rest/api/3/project/${cleanProject}/statuses`);
-    if (!res.ok) {
-      return { projectAccessible: false, statusCount: 0 };
+    const [statusesRes, projectRes] = await Promise.all([
+      api.asUser().requestJira(route`/rest/api/3/project/${cleanProject}/statuses`),
+      api.asUser().requestJira(route`/rest/api/3/project/${cleanProject}`).catch(() => null),
+    ]);
+    let projectStyle: JiraProjectStyle = 'unknown';
+    if (projectRes?.ok) {
+      const projectBody = await projectRes.json().catch(() => null);
+      projectStyle = resolveJiraProjectStyle(projectBody);
     }
-    const body = (await res.json()) as Array<{ statuses?: unknown[] }>;
+    if (!statusesRes.ok) {
+      return { projectAccessible: false, statusCount: 0, projectStyle };
+    }
+    const body = (await statusesRes.json()) as Array<{ statuses?: unknown[] }>;
     const count = Array.isArray(body)
       ? body.reduce((acc, row) => acc + (Array.isArray(row.statuses) ? row.statuses.length : 0), 0)
       : 0;
-    return { projectAccessible: true, statusCount: count };
+    return { projectAccessible: true, statusCount: count, projectStyle };
   } catch {
-    return { projectAccessible: false, statusCount: 0 };
+    return { projectAccessible: false, statusCount: 0, projectStyle: 'unknown' };
   }
 }

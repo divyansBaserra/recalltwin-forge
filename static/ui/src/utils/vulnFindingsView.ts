@@ -160,6 +160,43 @@ export function togglePolicySeverity(
   return POLICY_SEVERITY_OPTIONS.map((o) => o.value).filter((sev) => set.has(sev));
 }
 
+export function normalizePolicySeverities(
+  severities: ReadonlyArray<VulnerabilitySeverity>,
+): VulnerabilitySeverity[] {
+  const set = new Set<VulnerabilitySeverity>(severities);
+  return POLICY_SEVERITY_OPTIONS.map((o) => o.value).filter((sev) => set.has(sev));
+}
+
+export function havePolicyDraftChanges(
+  draft: VulnerabilityGatePolicy,
+  baseline: VulnerabilityGatePolicy,
+): boolean {
+  if (draft.mode !== baseline.mode) return true;
+  if (Boolean(draft.blockOnUnknownApplicability) !== Boolean(baseline.blockOnUnknownApplicability)) {
+    return true;
+  }
+  const a = normalizePolicySeverities(draft.blockOnAffectedSeverities);
+  const b = normalizePolicySeverities(baseline.blockOnAffectedSeverities);
+  if (a.length !== b.length) return true;
+  return a.some((sev, idx) => sev !== b[idx]);
+}
+
+export function validatePolicyDraft(
+  draft: VulnerabilityGatePolicy,
+): { valid: true } | { valid: false; error: string } {
+  if (
+    draft.mode === 'ENFORCE_POLICY' &&
+    normalizePolicySeverities(draft.blockOnAffectedSeverities).length === 0 &&
+    !draft.blockOnUnknownApplicability
+  ) {
+    return {
+      valid: false,
+      error: 'Select at least one severity or unconfirmed applicability before saving Block releases mode.',
+    };
+  }
+  return { valid: true };
+}
+
 export interface PolicyViewState {
   status: 'READY' | 'CORRUPT' | 'UNAVAILABLE';
   savedPolicy: VulnerabilityGatePolicy | null;

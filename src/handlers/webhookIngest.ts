@@ -22,6 +22,7 @@ import { syncLotsToTeamworkGraph } from '../services/twgService';
 import { ingestCycloneDxSbom, MAX_SBOM_RAW_BODY_BYTES, PartialSbomIngestionError } from '../services/sbomIngestService';
 
 const SBOM_SECRET_KVS_KEY = 'sbom:ingestSecret';
+const SBOM_META_KVS_KEY = 'sbom:ingestMeta';
 const MAX_BODY_BYTES = MAX_SBOM_RAW_BODY_BYTES;
 const MAX_COMPONENTS_PER_WEBHOOK = 10;
 
@@ -30,6 +31,7 @@ export interface SbomWebhookConfig {
   tokenPreview: string;
   token?: string;
   configured?: boolean;
+  configuredAt?: string | null;
 }
 
 function slugId(prefix: string, raw: string): string {
@@ -73,6 +75,16 @@ function sbomSecretKvsKey(scope: string): string {
   return `${SBOM_SECRET_KVS_KEY}:${scope}`;
 }
 
+function sbomMetaKvsKey(scope: string): string {
+  return `${SBOM_META_KVS_KEY}:${scope}`;
+}
+
+function normalizeValidIso(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const ms = Date.parse(raw);
+  return Number.isNaN(ms) ? null : raw;
+}
+
 function parseTokenProjectPrefix(candidate: string): string | null {
   const dotIdx = candidate.indexOf('.');
   if (dotIdx <= 0) {
@@ -113,14 +125,17 @@ export async function getOrCreateSbomSecret(
     }
   }
   const secret = `${scope}.${randomBytes(24).toString('hex')}`;
+  const configuredAt = new Date().toISOString();
   await kvs.setSecret(key, secret);
+  await Promise.resolve(kvs.set(sbomMetaKvsKey(scope), { configuredAt })).catch(() => {});
   return secret;
 }
 
 export async function peekSbomWebhookConfig(projectKey: string): Promise<SbomWebhookConfig> {
   const scope = requireSbomProjectScope(projectKey);
-  const [existing, url] = await Promise.all([
+  const [existing, meta, url] = await Promise.all([
     kvs.getSecret<string>(sbomSecretKvsKey(scope)),
+    Promise.resolve(kvs.get<{ configuredAt?: unknown }>(sbomMetaKvsKey(scope))).catch(() => null),
     resolveWebhookUrl(),
   ]);
   const hasSecret =
@@ -128,6 +143,7 @@ export async function peekSbomWebhookConfig(projectKey: string): Promise<SbomWeb
   return {
     url,
     configured: hasSecret,
+    configuredAt: hasSecret ? normalizeValidIso(meta?.configuredAt) : null,
     tokenPreview: hasSecret
       ? formatTokenPreview(existing)
       : 'Not configured (click Reveal token or Rotate secret to provision)',
@@ -139,11 +155,16 @@ export async function getSbomWebhookConfig(
   forceRotate: boolean = false,
   projectKey?: string,
 ): Promise<SbomWebhookConfig> {
-  const secret = await getOrCreateSbomSecret(forceRotate, projectKey);
-  const url = await resolveWebhookUrl();
+  const scope = requireSbomProjectScope(projectKey);
+  const secret = await getOrCreateSbomSecret(forceRotate, scope);
+  const [url, meta] = await Promise.all([
+    resolveWebhookUrl(),
+    Promise.resolve(kvs.get<{ configuredAt?: unknown }>(sbomMetaKvsKey(scope))).catch(() => null),
+  ]);
   return {
     url,
     configured: true,
+    configuredAt: normalizeValidIso(meta?.configuredAt),
     tokenPreview: formatTokenPreview(secret),
     ...(includeSecret ? { token: secret } : {}),
   };

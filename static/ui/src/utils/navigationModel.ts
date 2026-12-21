@@ -6,6 +6,8 @@ import type {
   LotEdge,
   PackageFindingRecord,
   PackageIdentityRecord,
+  SbomDocumentRecord,
+  WorkflowGateStatus,
 } from '../types';
 import { formatPackageDisplayName } from './editorialFormat';
 
@@ -369,6 +371,65 @@ export function getScopedLinkedJiraIssues(params: {
   return issues;
 }
 
+export interface LinkedJiraOverflowSummary {
+  primary: ScopedLinkedJiraIssue | null;
+  extraCount: number;
+  allIssues: ReadonlyArray<ScopedLinkedJiraIssue>;
+}
+
+/**
+ * Summarizes scoped linked Jira issues for compact table display (primary badge + +N overflow).
+ */
+export function formatLinkedJiraOverflow(
+  issues: ReadonlyArray<ScopedLinkedJiraIssue>,
+): LinkedJiraOverflowSummary {
+  return {
+    primary: issues[0] ?? null,
+    extraCount: Math.max(0, issues.length - 1),
+    allIssues: issues,
+  };
+}
+
+export const STACKED_MASTER_DETAIL_MAX_WIDTH = 1080;
+
+export function isStackedMasterDetailViewport(viewportWidth: number): boolean {
+  return Number.isFinite(viewportWidth) && viewportWidth <= STACKED_MASTER_DETAIL_MAX_WIDTH;
+}
+
+export interface OwnerAssignmentViewState {
+  hasLinkedIssues: boolean;
+  canAssign: boolean;
+  unavailableReason: string | null;
+}
+
+/**
+ * Explains why Jira owner assignment is unavailable when no Jira issue is linked yet.
+ */
+export function resolveOwnerAssignmentState(params: {
+  linkedIssueCount: number;
+  rankedSmesCount: number;
+}): OwnerAssignmentViewState {
+  if (params.linkedIssueCount <= 0) {
+    return {
+      hasLinkedIssues: false,
+      canAssign: false,
+      unavailableReason: 'Link or create a Jira issue first so RecallTwin can assign an owner in Jira.',
+    };
+  }
+  if (params.rankedSmesCount <= 0) {
+    return {
+      hasLinkedIssues: true,
+      canAssign: false,
+      unavailableReason: 'No Jira project assignees loaded yet. Open the linked Jira issue to assign an owner directly.',
+    };
+  }
+  return {
+    hasLinkedIssues: true,
+    canAssign: true,
+    unavailableReason: null,
+  };
+}
+
 /**
  * Formats deployment counts grammatically and flags the 1-unit / $1 SBOM ingestion default.
  */
@@ -495,7 +556,7 @@ export function buildCommandPaletteItems(params: {
   items.push({
     id: 'action-import-sbom',
     category: 'ACTION',
-    title: 'Import CycloneDX SBOM',
+    title: 'Import SBOM',
     subtitle: 'Upload or paste CycloneDX 1.4-1.6 JSON packages and advisories',
     keywords: 'import sbom cyclonedx upload json package list',
     actionId: 'IMPORT_SBOM',
@@ -551,4 +612,651 @@ export function filterCommandPaletteItems(
       return terms.every((t) => hay.includes(t));
     })
     .slice(0, 18);
+}
+
+export interface CreateReleaseDraft {
+  packageName: string;
+  version?: string;
+  status: 'AT_RISK' | 'QUARANTINED' | 'CLEARED';
+  issueKey?: string;
+  autoCreateIssue?: boolean;
+  releaseCode?: string;
+  displayName?: string;
+  purl?: string;
+  unitCount?: string;
+  unitCostUsd?: string;
+  useNewSupplier: boolean;
+  supplierId?: string;
+  newSupplierName?: string;
+  newSupplierRegion?: string;
+  useNewAssembly: boolean;
+  assemblyId?: string;
+  newAssemblyName?: string;
+  newAssemblyStandard?: 'PCI_DSS_4_0' | 'SOC2_TYPE_II' | 'ISO_27001';
+  newAssemblySlaPerDay?: string;
+  qaNote?: string;
+}
+
+export interface CreateReleaseSubmissionPayload {
+  lotCode: string;
+  partNumber: string;
+  partName: string;
+  purl?: string;
+  firmwareVersion?: string;
+  status: 'AT_RISK' | 'QUARANTINED' | 'CLEARED';
+  unitCount: number;
+  unitCostUsd: number;
+  supplierId?: string;
+  newSupplierName?: string;
+  newSupplierRegion?: string;
+  assemblyId?: string;
+  newAssemblyName?: string;
+  newAssemblyStandard?: 'PCI_DSS_4_0' | 'SOC2_TYPE_II' | 'ISO_27001' | 'FDA_21_CFR_820' | 'ISO_26262' | 'AS9100';
+  newAssemblySlaPerDay?: number;
+  issueKey?: string;
+  autoCreateCapa?: boolean;
+  qaNote?: string;
+}
+
+export type CreateReleaseValidationResult =
+  | { ok: true; payload: CreateReleaseSubmissionPayload }
+  | { ok: false; error: string; revealAdvanced: boolean };
+
+/**
+ * Builds a valid backend release code slug when the user leaves the advanced Release ID field blank.
+ */
+export function deriveDefaultReleaseCode(packageName: string, version?: string): string {
+  const pkgSlug = packageName
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_.:-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const verSlug = (version ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_.:-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const base = [pkgSlug || 'PACKAGE', verSlug].filter(Boolean).join('-');
+  const candidate = `REL-${base}`.slice(0, 48).replace(/-+$/g, '');
+  return /^[A-Za-z0-9_.:-]{1,48}$/.test(candidate) ? candidate : `REL-${Date.now().toString(36).toUpperCase()}`;
+}
+
+/**
+ * Validates simplified + Add release inputs and preserves strict numeric/PURL/Jira constraints.
+ */
+export function buildCreateReleaseSubmission(
+  draft: CreateReleaseDraft,
+  options: { hasExistingSuppliers: boolean },
+): CreateReleaseValidationResult {
+  const packageName = draft.packageName.trim();
+  if (!packageName) {
+    return { ok: false, error: 'Package name is required.', revealAdvanced: false };
+  }
+  if (packageName.length > 48) {
+    return { ok: false, error: 'Package name must be 48 characters or fewer.', revealAdvanced: false };
+  }
+
+  const version = (draft.version ?? '').trim();
+  if (version.length > 48) {
+    return { ok: false, error: 'Version must be 48 characters or fewer.', revealAdvanced: false };
+  }
+
+  const rawIssueKey = (draft.issueKey ?? '').trim().toUpperCase();
+  if (rawIssueKey && !/^[A-Z][A-Z0-9_]{1,15}-\d{1,8}$/.test(rawIssueKey)) {
+    return {
+      ok: false,
+      error: 'Jira issue key must match PROJECT-123 format (e.g. KAN-9).',
+      revealAdvanced: false,
+    };
+  }
+
+  const manualCode = (draft.releaseCode ?? '').trim();
+  if (manualCode && !/^[A-Za-z0-9_.:-]{1,48}$/.test(manualCode)) {
+    return {
+      ok: false,
+      error: 'Release ID may only include letters, numbers, hyphens, underscores, dots, or colons.',
+      revealAdvanced: true,
+    };
+  }
+  const lotCode = manualCode || deriveDefaultReleaseCode(packageName, version);
+  const partName = (draft.displayName ?? '').trim() || packageName;
+  if (partName.length > 120) {
+    return { ok: false, error: 'Display name must be 120 characters or fewer.', revealAdvanced: true };
+  }
+
+  const trimmedPurl = (draft.purl ?? '').trim();
+  if (trimmedPurl && !trimmedPurl.startsWith('pkg:')) {
+    return {
+      ok: false,
+      error: 'Package URL / PURL must start with "pkg:" (e.g. pkg:npm/%40core/rate-limiter@2.1.0).',
+      revealAdvanced: true,
+    };
+  }
+
+  const rawUnits = (draft.unitCount ?? '').trim();
+  const rawCost = (draft.unitCostUsd ?? '').trim();
+  let unitCount = 1;
+  let unitCostUsd = 1;
+  if (rawUnits.length > 0 || rawCost.length > 0) {
+    const parsedUnits = Number(rawUnits);
+    if (!rawUnits || !Number.isFinite(parsedUnits) || !Number.isInteger(parsedUnits) || parsedUnits <= 0 || parsedUnits > 1_000_000) {
+      return {
+        ok: false,
+        error: 'Tracked deployments must be a positive whole number up to 1,000,000.',
+        revealAdvanced: true,
+      };
+    }
+    const parsedCost = Number(rawCost);
+    if (!rawCost || !Number.isFinite(parsedCost) || parsedCost <= 0 || parsedCost > 1_000_000) {
+      return {
+        ok: false,
+        error: 'Per-unit estimate (USD) must be a positive number up to 1,000,000.',
+        revealAdvanced: true,
+      };
+    }
+    unitCount = parsedUnits;
+    unitCostUsd = Math.round(parsedCost * 100) / 100;
+  }
+
+  let supplierId: string | undefined;
+  let newSupplierName: string | undefined;
+  let newSupplierRegion: string | undefined;
+  if (draft.useNewSupplier) {
+    const supName = (draft.newSupplierName ?? '').trim();
+    if (!supName) {
+      return { ok: false, error: 'Registry or source name is required when adding a new source.', revealAdvanced: true };
+    }
+    newSupplierName = supName;
+    newSupplierRegion = (draft.newSupplierRegion ?? '').trim() || undefined;
+  } else if (options.hasExistingSuppliers && draft.supplierId) {
+    supplierId = draft.supplierId;
+  } else {
+    newSupplierName = 'Manual package entry';
+  }
+
+  let assemblyId: string | undefined;
+  let newAssemblyName: string | undefined;
+  let newAssemblyStandard: CreateReleaseDraft['newAssemblyStandard'];
+  let newAssemblySlaPerDay: number | undefined;
+  if (draft.useNewAssembly) {
+    const asmName = (draft.newAssemblyName ?? '').trim();
+    if (asmName) {
+      const rawSla = (draft.newAssemblySlaPerDay ?? '').trim();
+      const parsedSla = Number(rawSla);
+      if (!rawSla || !Number.isFinite(parsedSla) || parsedSla < 1 || parsedSla > 500_000) {
+        return {
+          ok: false,
+          error: 'Daily SLA penalty must be a positive number between $1 and $500,000.',
+          revealAdvanced: true,
+        };
+      }
+      newAssemblyName = asmName;
+      newAssemblyStandard = draft.newAssemblyStandard ?? 'PCI_DSS_4_0';
+      newAssemblySlaPerDay = Math.round(parsedSla * 100) / 100;
+    }
+  } else if (draft.assemblyId) {
+    assemblyId = draft.assemblyId;
+  }
+
+  return {
+    ok: true,
+    payload: {
+      lotCode,
+      partNumber: packageName,
+      partName,
+      purl: trimmedPurl || undefined,
+      firmwareVersion: version || undefined,
+      status: draft.status,
+      unitCount,
+      unitCostUsd,
+      supplierId,
+      newSupplierName,
+      newSupplierRegion,
+      assemblyId,
+      newAssemblyName,
+      newAssemblyStandard,
+      newAssemblySlaPerDay,
+      issueKey: rawIssueKey || undefined,
+      autoCreateCapa: !rawIssueKey && Boolean(draft.autoCreateIssue),
+      qaNote: (draft.qaNote ?? '').trim() || undefined,
+    },
+  };
+}
+
+export const INTEGRATION_VERIFICATION_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
+
+export type IntegrationBadgeTone = 'CLEARED' | 'INFO' | 'AT_RISK' | 'NEUTRAL';
+
+export interface JiraIntegrationStatusView {
+  issuePanel: {
+    connected: boolean;
+    badgeLabel: 'Connected' | 'Unavailable';
+    tone: 'INFO' | 'NEUTRAL';
+    linkedIssueCount: number;
+    summary: string;
+  };
+  workflowBlocking: {
+    active: boolean;
+    badgeLabel: 'Active' | 'Not active' | 'Not verified' | 'Not recently verified';
+    tone: 'CLEARED' | 'AT_RISK' | 'NEUTRAL';
+    summary: string;
+    limitationNote: string | null;
+    lastVerifiedAt: string | null;
+  };
+}
+
+export interface WebhookIntegrationStatusView {
+  state: 'LOADING' | 'UNAVAILABLE' | 'NOT_CONFIGURED' | 'SETUP_REQUIRED' | 'PENDING_DEPLOY' | 'CONFIGURED' | 'VERIFIED';
+  badgeLabel: string;
+  tone: IntegrationBadgeTone;
+  summary: string;
+  hasUrl: boolean;
+  hasSecret: boolean;
+  lastVerifiedAt: string | null;
+}
+
+interface TimestampedIso {
+  iso: string;
+  ms: number;
+}
+
+function parseValidTimestamp(candidate: string | undefined | null, nowMs: number): number | null {
+  if (!candidate || typeof candidate !== 'string') return null;
+  const ms = Date.parse(candidate);
+  if (Number.isNaN(ms) || ms > nowMs + CLOCK_SKEW_TOLERANCE_MS) return null;
+  return ms;
+}
+
+function pickLatestTimestampEntry(
+  candidates: Array<string | undefined | null>,
+  nowMs: number,
+): TimestampedIso | null {
+  let best: TimestampedIso | null = null;
+  for (const candidate of candidates) {
+    const ms = parseValidTimestamp(candidate, nowMs);
+    if (ms !== null && (best === null || ms > best.ms)) {
+      best = { iso: candidate!, ms };
+    }
+  }
+  return best;
+}
+
+function extractGateEventIssueProjectKey(detail: string): string | null {
+  const m = /(?:cleared for|transition on)\s+([A-Z][A-Z0-9_]{0,19})-\d+/i.exec(detail);
+  return m ? m[1].toUpperCase() : null;
+}
+
+function referencesForeignProject(detail: string | undefined, scope: string): boolean {
+  if (!detail || !scope || scope === 'GLOBAL') return false;
+  const detailProject = extractGateEventIssueProjectKey(detail);
+  return Boolean(detailProject && detailProject !== scope.toUpperCase());
+}
+
+/**
+ * Separates Jira Issue Panel presence from authoritative runtime workflow blocking evidence.
+ */
+export function deriveJiraIntegrationStatuses(input: {
+  projectKey?: string;
+  workflowGateStatus?: WorkflowGateStatus;
+  artifacts?: LinkedArtifact[];
+  auditEvents?: AuditEventRow[];
+  nowMs?: number;
+}): JiraIntegrationStatusView {
+  const nowMs = input.nowMs ?? Date.now();
+  const scope = (input.projectKey ?? '').trim();
+  const upperScope = scope.toUpperCase();
+  const hasRealProject = Boolean(scope && upperScope !== 'GLOBAL');
+  const accessible = Boolean(hasRealProject && input.workflowGateStatus?.projectAccessible);
+  const linkedIssueKeys = new Set(
+    (input.artifacts ?? [])
+      .filter((a) => a.kind === 'JIRA_ISSUE' && Boolean(a.externalKey?.trim()))
+      .map((a) => a.externalKey.trim().toUpperCase()),
+  );
+  const linkedIssueCount = linkedIssueKeys.size;
+
+  const issuePanel = accessible
+    ? {
+        connected: true,
+        badgeLabel: 'Connected' as const,
+        tone: 'INFO' as const,
+        linkedIssueCount,
+        summary:
+          linkedIssueCount > 0
+            ? `Shows release verdicts on ${scope} Jira issues (${linkedIssueCount} linked ${linkedIssueCount === 1 ? 'issue' : 'issues'}). Does not block transitions on its own.`
+            : `Available on ${scope} Jira issues once a release is linked. Does not block transitions on its own.`,
+      }
+    : {
+        connected: false,
+        badgeLabel: 'Unavailable' as const,
+        tone: 'NEUTRAL' as const,
+        linkedIssueCount,
+        summary: hasRealProject
+          ? `Unable to confirm Jira project permissions for ${scope}.`
+          : 'Open RecallTwin inside a Jira project to connect the Issue Panel.',
+      };
+
+  const stateCount = input.workflowGateStatus?.statusCount ?? 0;
+  const projectStyle = input.workflowGateStatus?.projectStyle ?? 'unknown';
+
+  const gateEvents = hasRealProject
+    ? (input.auditEvents ?? []).filter(
+        (evt) =>
+          (evt.action_type === 'WORKFLOW_GATE_PASSED' || evt.action_type === 'WORKFLOW_GATE_BLOCKED') &&
+          !referencesForeignProject(evt.detail, upperScope),
+      )
+    : [];
+  const auditGate = pickLatestTimestampEntry(
+    gateEvents.map((e) => e.created_at),
+    nowMs,
+  );
+  const backendGateMs = parseValidTimestamp(input.workflowGateStatus?.lastVerifiedAt, nowMs);
+  const backendGate =
+    backendGateMs !== null && input.workflowGateStatus?.lastVerifiedAt
+      ? { iso: input.workflowGateStatus.lastVerifiedAt, ms: backendGateMs }
+      : null;
+  const backendReason = input.workflowGateStatus?.verificationReason;
+  // When backend explicitly resolved NOT_VERIFIED via its targeted gate/invalidation query,
+  // don't let paginated older audit rows override that authoritative verdict.
+  const latestGate =
+    backendReason === 'NOT_VERIFIED'
+      ? null
+      : backendGate && (!auditGate || backendGate.ms >= auditGate.ms)
+        ? backendGate
+        : auditGate;
+
+  const latestInvalidation = pickLatestTimestampEntry(
+    (input.auditEvents ?? [])
+      .filter(
+        (evt) =>
+          evt.action_type === 'VULNERABILITY_POLICY_UPDATED' ||
+          evt.action_type === 'WORKSPACE_RESET',
+      )
+      .map((e) => e.created_at),
+    nowMs,
+  );
+
+  const lastVerifiedAt = latestGate?.iso ?? null;
+
+  if (projectStyle === 'team-managed') {
+    return {
+      issuePanel,
+      workflowBlocking: {
+        active: false,
+        badgeLabel: 'Not active',
+        tone: 'NEUTRAL',
+        summary: `Team-managed Jira projects (${scope || 'this project'}) do not support Forge workflow validators.`,
+        limitationNote:
+          'Automated workflow blocking is unavailable here; release gate checks remain advisory in the Jira Issue Panel.',
+        lastVerifiedAt,
+      },
+    };
+  }
+
+  const invalidatedByConfigChange = Boolean(
+    backendReason === 'INVALIDATED_BY_CONFIG' ||
+      (latestGate && latestInvalidation && latestGate.ms <= latestInvalidation.ms),
+  );
+  const isRecentGateEvidence = Boolean(
+    latestGate &&
+      backendReason !== 'STALE_AGE' &&
+      nowMs - latestGate.ms <= INTEGRATION_VERIFICATION_MAX_AGE_MS,
+  );
+  const verifiedCurrent = Boolean(
+    accessible &&
+      stateCount > 0 &&
+      input.workflowGateStatus?.verifiedRuntimeCheck &&
+      latestGate &&
+      isRecentGateEvidence &&
+      !invalidatedByConfigChange,
+  );
+
+  if (verifiedCurrent) {
+    return {
+      issuePanel,
+      workflowBlocking: {
+        active: true,
+        badgeLabel: 'Active',
+        tone: 'CLEARED',
+        summary: `Recent runtime workflow validator check confirmed across ${stateCount} workflow ${stateCount === 1 ? 'state' : 'states'}.`,
+        limitationNote: null,
+        lastVerifiedAt,
+      },
+    };
+  }
+
+  if (latestGate) {
+    const reasonText = invalidatedByConfigChange
+      ? `Release gate configuration changed after the last runtime workflow check for ${scope || 'this project'}.`
+      : !isRecentGateEvidence
+        ? `Last recorded runtime workflow check for ${scope || 'this project'} is older than 14 days.`
+        : `Runtime workflow validator could not be confirmed for the current ${scope || 'project'} configuration.`;
+    const guidance =
+      projectStyle === 'company-managed'
+        ? 'Confirm "RecallTwin Release Gate Validator" is active in Project Settings -> Workflows and run a test transition.'
+        : 'Team-managed projects only support Issue Panel checks; company-managed projects require binding the validator in Project Settings -> Workflows and running a test transition.';
+    return {
+      issuePanel,
+      workflowBlocking: {
+        active: false,
+        badgeLabel: 'Not recently verified',
+        tone: 'AT_RISK',
+        summary: reasonText,
+        limitationNote: guidance,
+        lastVerifiedAt,
+      },
+    };
+  }
+
+  if (projectStyle === 'company-managed') {
+    return {
+      issuePanel,
+      workflowBlocking: {
+        active: false,
+        badgeLabel: 'Not verified',
+        tone: 'AT_RISK',
+        summary: `No runtime workflow validator execution recorded for ${scope || 'this project'} (${stateCount} workflow ${stateCount === 1 ? 'state' : 'states'} detected).`,
+        limitationNote:
+          'Add "RecallTwin Release Gate Validator" to a workflow transition in Project Settings -> Workflows and test a ticket move to verify blocking.',
+        lastVerifiedAt,
+      },
+    };
+  }
+
+  return {
+    issuePanel,
+    workflowBlocking: {
+      active: false,
+      badgeLabel: 'Not verified',
+      tone: 'NEUTRAL',
+      summary: 'No runtime workflow validator execution recorded yet.',
+      limitationNote:
+        'Team-managed projects only support advisory Issue Panel checks. Company-managed projects can bind "RecallTwin Release Gate Validator" in Project Settings -> Workflows.',
+      lastVerifiedAt,
+    },
+  };
+}
+
+/**
+ * Derives truthful CI/CD webhook status from persisted configuration and current runtime evidence.
+ */
+export function deriveWebhookIntegrationStatus(input: {
+  projectKey?: string;
+  webhookInfo: {
+    url: string | null;
+    configured?: boolean;
+    configuredAt?: string | null;
+    tokenPreview?: string;
+    token?: string;
+  } | null;
+  loading?: boolean;
+  loadError?: string | null;
+  auditEvents?: AuditEventRow[];
+  sbomDocuments?: SbomDocumentRecord[];
+  nowMs?: number;
+}): WebhookIntegrationStatusView {
+  const nowMs = input.nowMs ?? Date.now();
+  const scope = (input.projectKey ?? '').trim();
+  const upperScope = scope.toUpperCase();
+  const displayScope = scope || 'this project';
+
+  const latestDelivery =
+    scope && upperScope !== 'GLOBAL'
+      ? pickLatestTimestampEntry(
+          [
+            ...(input.auditEvents ?? [])
+              .filter(
+                (e) =>
+                  e.actor_account_id === 'ci-sbom-webhook' &&
+                  !e.action_type.includes('FAIL') &&
+                  !e.action_type.includes('PARTIAL') &&
+                  !/\b(failed|partial)\b/i.test(e.detail ?? '') &&
+                  !referencesForeignProject(e.detail, upperScope),
+              )
+              .map((e) => e.created_at),
+            ...(input.sbomDocuments ?? [])
+              .filter(
+                (d) =>
+                  d.ingestedBy === 'ci-sbom-webhook' &&
+                  d.lifecycleState === 'COMPLETED' &&
+                  (!d.projectKey || d.projectKey.toUpperCase() === upperScope),
+              )
+              .map((d) => d.updatedAt || d.createdAt),
+          ],
+          nowMs,
+        )
+      : null;
+
+  const lastVerifiedAt = latestDelivery?.iso ?? null;
+
+  if (input.loading && !input.webhookInfo) {
+    return {
+      state: 'LOADING',
+      badgeLabel: 'Checking',
+      tone: 'NEUTRAL',
+      summary: `Checking saved CI/CD webhook settings for ${displayScope}.`,
+      hasUrl: false,
+      hasSecret: false,
+      lastVerifiedAt,
+    };
+  }
+
+  if (input.loadError && !input.webhookInfo) {
+    return {
+      state: 'UNAVAILABLE',
+      badgeLabel: 'Unavailable',
+      tone: 'NEUTRAL',
+      summary: input.loadError,
+      hasUrl: false,
+      hasSecret: false,
+      lastVerifiedAt,
+    };
+  }
+
+  const info = input.webhookInfo;
+  const hasUrl = typeof info?.url === 'string' && info.url.trim().length > 0;
+  const hasSecret = Boolean(info?.configured || info?.token);
+
+  if (hasSecret && hasUrl) {
+    const configuredAtMs = parseValidTimestamp(info?.configuredAt, nowMs);
+    const latestInvalidation = pickLatestTimestampEntry(
+      [
+        info?.configuredAt,
+        ...(input.auditEvents ?? [])
+          .filter(
+            (e) =>
+              e.action_type === 'WEBHOOK_SECRET_ROTATED' ||
+              e.action_type === 'WORKSPACE_RESET',
+          )
+          .map((e) => e.created_at),
+      ],
+      nowMs,
+    );
+
+    const invalidatedBySecretOrReset = Boolean(
+      latestDelivery &&
+        latestInvalidation &&
+        latestDelivery.ms <= latestInvalidation.ms,
+    );
+    const isRecentDelivery = Boolean(
+      latestDelivery && nowMs - latestDelivery.ms <= INTEGRATION_VERIFICATION_MAX_AGE_MS,
+    );
+    const verifiedCurrent = Boolean(
+      latestDelivery &&
+        isRecentDelivery &&
+        configuredAtMs !== null &&
+        !invalidatedBySecretOrReset,
+    );
+
+    if (verifiedCurrent) {
+      return {
+        state: 'VERIFIED',
+        badgeLabel: 'Active',
+        tone: 'CLEARED',
+        summary: 'Webhook endpoint and current project token are saved, with recent CI/CD delivery verified.',
+        hasUrl,
+        hasSecret,
+        lastVerifiedAt,
+      };
+    }
+
+    let configuredSummary = `Webhook endpoint and token are saved for ${displayScope}. No automated CI/CD delivery has been recorded yet.`;
+    if (configuredAtMs === null) {
+      configuredSummary = latestDelivery
+        ? 'Configured — awaiting a verifiable post-upgrade delivery. Past deliveries could not be verified against the current secret age; keep your existing secret or rotate once to track verified deliveries.'
+        : `Configured — awaiting a verifiable post-upgrade delivery for ${displayScope}. Legacy secret has no recorded creation timestamp; rotate secret once to confirm fresh deliveries.`;
+    } else if (latestDelivery) {
+      if (invalidatedBySecretOrReset) {
+        configuredSummary =
+          'Webhook endpoint and token are configured, but the last recorded delivery predates the current secret or workspace reset.';
+      } else if (!isRecentDelivery) {
+        configuredSummary =
+          'Webhook endpoint and token are configured, but the last recorded delivery is older than 14 days. Send a test scan to confirm current delivery.';
+      }
+    }
+
+    return {
+      state: 'CONFIGURED',
+      badgeLabel: 'Configured',
+      tone: 'INFO',
+      summary: configuredSummary,
+      hasUrl,
+      hasSecret,
+      lastVerifiedAt,
+    };
+  }
+
+  if (hasUrl && !hasSecret) {
+    return {
+      state: 'SETUP_REQUIRED',
+      badgeLabel: 'Setup ready',
+      tone: 'AT_RISK',
+      summary: 'Webtrigger endpoint is ready, but no webhook token has been generated yet.',
+      hasUrl,
+      hasSecret,
+      lastVerifiedAt,
+    };
+  }
+
+  if (!hasUrl && hasSecret) {
+    return {
+      state: 'PENDING_DEPLOY',
+      badgeLabel: 'Pending deploy',
+      tone: 'AT_RISK',
+      summary: 'Webhook token is saved, but no live Forge webtrigger URL is provisioned in this environment.',
+      hasUrl,
+      hasSecret,
+      lastVerifiedAt,
+    };
+  }
+
+  return {
+    state: 'NOT_CONFIGURED',
+    badgeLabel: 'Not configured',
+    tone: 'NEUTRAL',
+    summary: 'No webhook token or deployed webtrigger URL is configured yet.',
+    hasUrl,
+    hasSecret,
+    lastVerifiedAt,
+  };
 }

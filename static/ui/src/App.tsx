@@ -21,8 +21,10 @@ import {
   formatImpactTier,
   formatLotStatus,
   formatPackageDisplayName,
+  formatPackageParts,
 } from './utils/editorialFormat';
 import {
+  classifyIssuePanelError,
   MAX_BULK_HOLD_SELECTION,
   parsePartialBulkHoldError,
   summarizeBulkHoldOutcome,
@@ -68,12 +70,16 @@ export const App: React.FC = () => {
   const [delayDays, setDelayDays] = useState<number>(7);
   const [scopePct, setScopePct] = useState<number>(100);
   const [simulation, setSimulation] = useState<SimulationDelta | null>(null);
+  const [simulationError, setSimulationError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('GRAPH');
   const [releaseHealthFilter, setReleaseHealthFilter] = useState<ReleaseHealthFilter>('ALL');
   const [findingSeverityFilter, setFindingSeverityFilter] = useState<SeverityFilter>('ALL');
   const [findingsFilterText, setFindingsFilterText] = useState<string | undefined>(undefined);
   const [focusedFindingId, setFocusedFindingId] = useState<string | null>(null);
   const [auditFilterText, setAuditFilterText] = useState<string | undefined>(undefined);
+  const [auditFilterToken, setAuditFilterToken] = useState<number>(0);
+  const [activityFocusTarget, setActivityFocusTarget] = useState<'SBOM_DOCUMENTS' | null>(null);
+  const [activityFocusToken, setActivityFocusToken] = useState<number>(0);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
   const [externalGraphTrigger, setExternalGraphTrigger] = useState<number>(0);
   const [externalSimulatorTrigger, setExternalSimulatorTrigger] = useState<number>(0);
@@ -91,6 +97,12 @@ export const App: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
   const [rovoAvailable, setRovoAvailable] = useState<boolean>(false);
+  const [confirmEmptyDemo, setConfirmEmptyDemo] = useState<boolean>(false);
+  const [policyHasUnsavedChanges, setPolicyHasUnsavedChanges] = useState<boolean>(false);
+  const [pendingPolicyLeaveAction, setPendingPolicyLeaveAction] = useState<{
+    destinationLabel: string;
+    run: () => void;
+  } | null>(null);
   const refreshSeqRef = useRef<number>(0);
   const lastRefreshMsRef = useRef<number>(0);
   const selectedLotIdRef = useRef<string>('');
@@ -109,17 +121,38 @@ export const App: React.FC = () => {
     setActiveTab(nextTab);
   }
 
+  function guardPolicyLeave(destinationLabel: string, action: () => void) {
+    if (resolveWorkspaceForTab(activeTab) === 'SECURITY' && policyHasUnsavedChanges) {
+      setPendingPolicyLeaveAction({ destinationLabel, run: action });
+      return;
+    }
+    action();
+  }
+
+  function openActivityTab(filter = '', focusTarget: 'SBOM_DOCUMENTS' | null = null) {
+    setAuditFilterText(filter);
+    setAuditFilterToken((n) => n + 1);
+    setActivityFocusTarget(focusTarget);
+    if (focusTarget) {
+      setActivityFocusToken((n) => n + 1);
+    }
+    selectTab('AUDIT');
+  }
+
   function selectWorkspace(workspace: WorkspaceKey) {
     if (workspace === 'SECURITY') {
       selectTab('VULNS', activeTab !== 'VULNS');
       return;
     }
     if (workspace === 'ACTIVITY') {
-      setAuditFilterText('');
-      selectTab('AUDIT');
+      guardPolicyLeave('Activity & setup', () => {
+        openActivityTab('');
+      });
       return;
     }
-    selectTab('GRAPH');
+    guardPolicyLeave('Releases', () => {
+      selectTab('GRAPH');
+    });
   }
 
   function emitLiveUpdate(action: string, title: string, type: 'info' | 'success' | 'warning' | 'error' = 'info') {
@@ -292,6 +325,20 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  const isSecurityWorkspaceActive = resolveWorkspaceForTab(activeTab) === 'SECURITY';
+  useEffect(() => {
+    if (!policyHasUnsavedChanges || !isSecurityWorkspaceActive) {
+      setPendingPolicyLeaveAction(null);
+      return;
+    }
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [policyHasUnsavedChanges, isSecurityWorkspaceActive]);
+
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => {
@@ -338,6 +385,24 @@ export const App: React.FC = () => {
       await router.open(url);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to navigate to Atlassian target.');
+    }
+  }
+
+  async function handleOpenCommandCenter(options?: { tab?: 'GRAPH' | 'VULNS'; lotId?: string }) {
+    try {
+      const qs = new URLSearchParams();
+      if (options?.tab) qs.set('tab', options.tab);
+      if (options?.lotId) qs.set('lot', options.lotId);
+      const search = qs.toString();
+      const moduleTarget = ((NavigationTarget as Record<string, string>).Module ?? 'module') as typeof NavigationTarget.Module;
+      await router.open({
+        target: moduleTarget,
+        moduleKey: 'recalltwin-command-center',
+        ...(state?.projectKey && state.projectKey !== 'GLOBAL' ? { projectKey: state.projectKey } : {}),
+        ...(search ? { path: `?${search}` } : {}),
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to open RecallTwin Command Center.');
     }
   }
 
@@ -422,12 +487,21 @@ export const App: React.FC = () => {
       const pkgLabel = res.componentCount === 1 ? 'package' : 'packages';
       const actionLabel =
         res.status === 'SKIPPED_COMPLETED'
-          ? 'SBOM already imported'
+          ? 'Duplicate SBOM skipped: already imported'
           : res.status === 'RETRY_COMPLETED'
             ? 'Recovered SBOM import'
             : 'Imported SBOM';
+      const detailSuffix =
+        res.status === 'SKIPPED_COMPLETED'
+          ? `${res.componentCount} ${pkgLabel} unchanged`
+          : `${res.componentCount} ${pkgLabel}`;
       setNotice({
-        text: `${actionLabel} (${res.componentCount} ${pkgLabel}).`,
+        text: `${actionLabel} (${detailSuffix}).`,
+        durationMs: 5000,
+        actionLabel: 'View SBOMs',
+        onAction: () => {
+          openActivityTab('');
+        },
       });
       emitLiveUpdate('SBOM_INGESTED', `SBOM ${res.sbomId} (${res.componentCount} components)`, 'success');
       selectTab('GRAPH');
@@ -519,7 +593,9 @@ export const App: React.FC = () => {
     }
   }
 
-  async function handleSaveVulnerabilityPolicy(policy: VulnerabilityGatePolicy) {
+  async function handleSaveVulnerabilityPolicy(
+    policy: VulnerabilityGatePolicy,
+  ): Promise<{ ok: boolean; error?: string }> {
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -529,6 +605,8 @@ export const App: React.FC = () => {
       const sevSummary = res.policy.blockOnAffectedSeverities.length > 0
         ? res.policy.blockOnAffectedSeverities.join(', ')
         : 'none';
+      setPolicyHasUnsavedChanges(false);
+      setPendingPolicyLeaveAction(null);
       setNotice({
         text:
           res.policy.mode === 'ENFORCE_POLICY'
@@ -536,9 +614,14 @@ export const App: React.FC = () => {
             : 'Release gate saved: Warn only.',
       });
       await refreshDashboard(selectedLotId);
+      return { ok: true };
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to save vulnerability policy.');
+      const message = err instanceof Error && err.message.trim()
+        ? err.message
+        : 'Failed to save vulnerability policy.';
+      setErrorMsg(message);
       setBusy(false);
+      return { ok: false, error: message };
     }
   }
 
@@ -799,8 +882,12 @@ export const App: React.FC = () => {
   }
 
   function handleSimulate(scenario: 'QUARANTINE_NOW' | 'REROUTE_BACKUP' | 'DELAYED_RECALL') {
-    if (!state || !localBlast) return;
+    if (!state || !localBlast) {
+      setSimulationError('Release dependency impact is not available yet. Try refreshing the project.');
+      return;
+    }
     setErrorMsg(null);
+    setSimulationError(null);
     try {
       setSimulation(
         simulateMitigation(localBlast, state.dataset.lots, state.dataset.suppliers, {
@@ -811,7 +898,9 @@ export const App: React.FC = () => {
         }),
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Simulation failed.');
+      const msg = err instanceof Error ? err.message : 'Simulation failed.';
+      setSimulationError(msg);
+      setErrorMsg(msg);
     }
   }
 
@@ -875,6 +964,47 @@ export const App: React.FC = () => {
   }
 
   if (!state) {
+    if (moduleKey === 'recalltwin-issue-panel') {
+      if (errorMsg) {
+        const classified = classifyIssuePanelError(errorMsg);
+        return (
+          <div className="rt-issue-shell">
+            <div className="rt-issue-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <strong style={{ fontSize: 13.5, color: 'var(--rt-ink)' }}>{classified.title}</strong>
+                <span className="rt-badge rt-badge-QUARANTINED">
+                  {classified.kind === 'PERMISSION_DENIED' ? 'Permission denied' : 'Load error'}
+                </span>
+              </div>
+              <div className="rt-banner rt-banner-error" role="alert" style={{ marginBottom: 0 }}>
+                {classified.summary}
+              </div>
+              <p style={{ margin: 0, fontSize: 12, color: 'var(--rt-ink-subtle)' }}>
+                {classified.guidance}
+              </p>
+              <button
+                type="button"
+                className="rt-btn rt-btn-primary rt-btn-compact"
+                disabled={busy}
+                onClick={() => void refreshDashboard()}
+              >
+                {busy ? 'Retrying...' : 'Retry loading release gate'}
+              </button>
+            </div>
+          </div>
+        );
+      }
+      return (
+        <div className="rt-issue-shell" aria-label="Loading RecallTwin release gate" aria-busy="true">
+          <div className="rt-issue-card">
+            <div className="rt-skeleton-bar" style={{ width: '58%', height: 16 }} />
+            <div className="rt-skeleton-bar" style={{ width: '88%', height: 34 }} />
+            <div className="rt-skeleton-bar" style={{ width: '72%', height: 14 }} />
+          </div>
+        </div>
+      );
+    }
+
     return (
       <main className="rt-page" style={{ maxWidth: 1120 }}>
         {errorMsg ? (
@@ -930,12 +1060,19 @@ export const App: React.FC = () => {
         linkLotId={linkLotId}
         onChangeLinkLotId={setLinkLotId}
         onLinkCurrentIssue={handleLinkCurrentIssue}
+        onSelectLinkedLot={async (lotId) => {
+          setSelectedLotId(lotId);
+          setSelectedNodeId(lotId);
+          setConfirmHoldAction(null);
+          await refreshDashboard(lotId);
+        }}
         confirmHoldAction={confirmHoldAction}
         onSetConfirmHoldAction={setConfirmHoldAction}
-        onStatusChange={(status) => handleStatusChange(status)}
+        onStatusChange={(status, lotId) => handleStatusChange(status, lotId)}
         onAssignLead={handleAssignSme}
         onPublishSummary={handlePublishDossier}
         onSeedDemo={handleSeedDemo}
+        onOpenCommandCenter={handleOpenCommandCenter}
         onOpenSafeUrl={openSafeUrl}
         busy={busy}
         errorMsg={errorMsg}
@@ -967,11 +1104,14 @@ export const App: React.FC = () => {
   function handleSelectPaletteItem(item: CommandPaletteItem) {
     setCommandPaletteOpen(false);
     if (item.category === 'RELEASE' && item.lotId) {
-      setReleaseHealthFilter('ALL');
-      setSelectedLotId(item.lotId);
-      setSelectedNodeId(item.lotId);
-      setSimulation(null);
-      selectTab('GRAPH');
+      const targetId = item.lotId;
+      guardPolicyLeave('Releases', () => {
+        setReleaseHealthFilter('ALL');
+        setSelectedLotId(targetId);
+        setSelectedNodeId(targetId);
+        setSimulation(null);
+        selectTab('GRAPH');
+      });
       return;
     }
     if (item.category === 'FINDING' && item.findingId) {
@@ -988,23 +1128,33 @@ export const App: React.FC = () => {
       return;
     }
     if (item.actionId === 'DEPENDENCY_GRAPH') {
-      selectTab('GRAPH');
-      setExternalGraphTrigger((n) => n + 1);
+      guardPolicyLeave('Dependency graph', () => {
+        selectTab('GRAPH');
+        setExternalGraphTrigger((n) => n + 1);
+      });
       return;
     }
     if (item.actionId === 'COMPARE_OPTIONS') {
-      selectTab('GRAPH');
-      setExternalSimulatorTrigger((n) => n + 1);
+      guardPolicyLeave('Fix options', () => {
+        selectTab('GRAPH');
+        setExternalSimulatorTrigger((n) => n + 1);
+      });
       return;
     }
     if (item.actionId === 'CREATE_JIRA_TASK') {
-      selectTab('GRAPH');
-      setExternalConfirmTaskTrigger((n) => n + 1);
+      guardPolicyLeave('Releases', () => {
+        selectTab('GRAPH');
+        setExternalConfirmTaskTrigger((n) => n + 1);
+      });
       return;
     }
     if (item.actionId === 'VIEW_AUDIT_LOG') {
-      setAuditFilterText(currentLot?.lotCode ?? '');
-      selectTab('AUDIT');
+      guardPolicyLeave('Activity & setup', () => {
+        const readableFilter = currentLot
+          ? formatPackageParts(currentLot, currentIdentity).baseName || currentLot.lotCode
+          : '';
+        openActivityTab(readableFilter);
+      });
     }
   }
 
@@ -1097,7 +1247,7 @@ export const App: React.FC = () => {
                   setShowSbomModal(true);
                 }}
               >
-                + Upload package file
+                + Import SBOM
               </button>
             )}
           </div>
@@ -1105,6 +1255,40 @@ export const App: React.FC = () => {
       </header>
 
       <main className="rt-page">
+        {pendingPolicyLeaveAction && (
+          <div
+            className="rt-banner rt-banner-warning"
+            role="alertdialog"
+            aria-label="Unsaved release gate policy changes"
+          >
+            <span>
+              You have unsaved release gate policy edits. Discard changes and open{' '}
+              <strong>{pendingPolicyLeaveAction.destinationLabel}</strong>?
+            </span>
+            <div className="rt-banner-actions">
+              <button
+                type="button"
+                className="rt-btn rt-btn-compact"
+                onClick={() => setPendingPolicyLeaveAction(null)}
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                className="rt-btn rt-btn-compact rt-btn-danger"
+                onClick={() => {
+                  const next = pendingPolicyLeaveAction.run;
+                  setPolicyHasUnsavedChanges(false);
+                  setPendingPolicyLeaveAction(null);
+                  next();
+                }}
+              >
+                Discard &amp; continue
+              </button>
+            </div>
+          </div>
+        )}
+
         {errorMsg && (
           <div className="rt-banner rt-banner-error" role="alert">
             {errorMsg}
@@ -1177,6 +1361,7 @@ export const App: React.FC = () => {
             vulnerabilityPolicyCorrupt={state.vulnerabilityPolicyCorrupt}
             vulnerabilityPolicyError={state.vulnerabilityPolicyError}
             workflowGateStatus={state.workflowGateStatus}
+            auditEvents={state.auditEvents}
             projectKey={state.projectKey}
             twg={state.twg}
             artifacts={state.dataset.artifacts}
@@ -1188,27 +1373,33 @@ export const App: React.FC = () => {
             busy={busy}
             loading={busy}
             onSaveVulnerabilityPolicy={handleSaveVulnerabilityPolicy}
+            onUnsavedPolicyChange={setPolicyHasUnsavedChanges}
             onTriageFinding={handleTriageFinding}
-            onFocusLot={(lotId) => {
-              setSelectedLotId(lotId);
-              setSelectedNodeId(lotId);
-              setSimulation(null);
-              selectTab('GRAPH');
-            }}
-            onOpenFixOptions={(lotId) => {
-              setSelectedLotId(lotId);
-              setSelectedNodeId(lotId);
-              setSimulation(null);
-              selectTab('SIMULATOR');
-            }}
+            onFocusLot={(lotId) =>
+              guardPolicyLeave('Releases', () => {
+                setSelectedLotId(lotId);
+                setSelectedNodeId(lotId);
+                setSimulation(null);
+                selectTab('GRAPH');
+              })
+            }
+            onOpenFixOptions={(lotId) =>
+              guardPolicyLeave('Fix options', () => {
+                setSelectedLotId(lotId);
+                setSelectedNodeId(lotId);
+                setSimulation(null);
+                selectTab('SIMULATOR');
+              })
+            }
             onOpenSbomImport={() => {
               setSbomModalError(null);
               setShowSbomModal(true);
             }}
-            onOpenScanHistory={() => {
-              setAuditFilterText('');
-              selectTab('AUDIT');
-            }}
+            onOpenScanHistory={() =>
+              guardPolicyLeave('Activity & setup', () => {
+                openActivityTab('', 'SBOM_DOCUMENTS');
+              })
+            }
           />
         )}
 
@@ -1225,11 +1416,16 @@ export const App: React.FC = () => {
             auditEvents={state.auditEvents}
             auditTotalCount={state.auditTotalCount}
             auditHasMore={state.auditHasMore}
+            workflowGateStatus={state.workflowGateStatus}
             twg={state.twg}
             busy={busy}
             loading={busy}
             hasWorkspaceData={hasWorkspaceData}
             initialAuditFilter={auditFilterText}
+            auditFilterToken={auditFilterToken}
+            focusTarget={activityFocusTarget}
+            focusTargetToken={activityFocusToken}
+            onConsumeFocusTarget={() => setActivityFocusTarget(null)}
             onOpenSbomImport={() => {
               setSbomModalError(null);
               setShowSbomModal(true);
@@ -1262,8 +1458,12 @@ export const App: React.FC = () => {
               edgeEvidence={state.edgeEvidence ?? []}
               advisories={state.advisories ?? []}
               packageFindings={state.packageFindings ?? []}
+              findingsTruncated={Boolean(
+                state.findingsTruncated || state.releaseGateEvaluation?.findingsTruncated,
+              )}
               vulnerabilityPolicy={state.vulnerabilityPolicy}
               vulnerabilityPolicyCorrupt={state.vulnerabilityPolicyCorrupt}
+              vulnerabilityPolicyError={state.vulnerabilityPolicyError}
               auditEvents={state.auditEvents}
               twg={state.twg}
               blast={blast}
@@ -1271,6 +1471,7 @@ export const App: React.FC = () => {
               delayDays={delayDays}
               scopePct={scopePct}
               simulation={simulation}
+              simulationError={simulationError}
               comparisons={scenarioComparisons}
               busy={busy}
               loading={busy}
@@ -1292,6 +1493,7 @@ export const App: React.FC = () => {
                 setSelectedLotId(lotId);
                 setSelectedNodeId(lotId);
                 setSimulation(null);
+                setSimulationError(null);
               }}
               onSelectNode={(nodeId) => setSelectedNodeId(nodeId)}
               onChangeMaxHops={(hops) => setMaxHops(hops)}
@@ -1337,8 +1539,7 @@ export const App: React.FC = () => {
               onInspectFinding={handleInspectFinding}
               onOpenCommandPalette={() => setCommandPaletteOpen(true)}
               onOpenActivityLog={(lotFilter) => {
-                setAuditFilterText(lotFilter ?? '');
-                selectTab('AUDIT');
+                openActivityTab(lotFilter ?? '');
               }}
               onOpenSbomImport={() => {
                 setSbomModalError(null);
@@ -1352,36 +1553,71 @@ export const App: React.FC = () => {
             />
             {lots.length === 0 && (
               <div className="rt-card" style={{ maxWidth: 560, margin: '0 auto', width: '100%' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-                  <div>
-                    <h3 style={{ margin: '0 0 2px', fontSize: 13.5, fontWeight: 600, color: 'var(--rt-ink)' }}>
-                      Optional demo dataset
-                    </h3>
-                    <p style={{ fontSize: 12, color: 'var(--rt-ink-muted)', margin: 0 }}>
-                      Load 4 sample packages for exploration only.
-                    </p>
+                <div style={{ display: 'grid', gap: 12 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+                    <div style={{ minWidth: 220, flex: '1 1 260px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <h3 style={{ margin: 0, fontSize: 13.5, fontWeight: 600, color: 'var(--rt-ink)' }}>
+                          Optional demo dataset
+                        </h3>
+                        <span className="rt-badge rt-badge-NEUTRAL">Example data only</span>
+                      </div>
+                      <p style={{ fontSize: 12, color: 'var(--rt-ink-muted)', margin: '4px 0 0' }}>
+                        Load 4 sample packages, demo services, and sample dependencies in {state.projectKey ?? 'this project'} for exploration only (not real project inventory).
+                      </p>
+                    </div>
+                    <div className="rt-actions" style={{ gap: 8 }}>
+                      <button
+                        type="button"
+                        className="rt-btn rt-btn-compact"
+                        disabled={busy}
+                        onClick={() => {
+                          setCreateModalError(null);
+                          setShowCreateModal(true);
+                        }}
+                      >
+                        + Add release
+                      </button>
+                      {!confirmEmptyDemo && (
+                        <button
+                          type="button"
+                          className="rt-btn rt-btn-compact"
+                          disabled={busy}
+                          onClick={() => setConfirmEmptyDemo(true)}
+                        >
+                          Load Demo Dataset
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="rt-actions" style={{ gap: 8 }}>
-                    <button
-                      type="button"
-                      className="rt-btn rt-btn-compact"
-                      disabled={busy}
-                      onClick={() => {
-                        setCreateModalError(null);
-                        setShowCreateModal(true);
-                      }}
-                    >
-                      + Add release
-                    </button>
-                    <button
-                      type="button"
-                      className="rt-btn rt-btn-compact"
-                      disabled={busy}
-                      onClick={() => void handleSeedDemo(false)}
-                    >
-                      Load Demo Dataset
-                    </button>
-                  </div>
+                  {confirmEmptyDemo && (
+                    <div className="rt-confirm-box" role="region" aria-label="Confirm loading example dataset">
+                      <span>
+                        Load 4 sample packages and demo services into <strong>{state.projectKey ?? 'this project'}</strong> for sandbox exploration?
+                      </span>
+                      <div className="rt-actions">
+                        <button
+                          type="button"
+                          className="rt-btn rt-btn-compact rt-btn-primary"
+                          disabled={busy}
+                          onClick={() => {
+                            setConfirmEmptyDemo(false);
+                            void handleSeedDemo(false);
+                          }}
+                        >
+                          Confirm &amp; load demo data
+                        </button>
+                        <button
+                          type="button"
+                          className="rt-btn rt-btn-compact"
+                          disabled={busy}
+                          onClick={() => setConfirmEmptyDemo(false)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
