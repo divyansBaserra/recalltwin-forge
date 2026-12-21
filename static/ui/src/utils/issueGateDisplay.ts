@@ -1,4 +1,8 @@
-import type { IssueReleaseGateEvaluation } from '../../../../src/domain/types';
+import type {
+  BlastRadiusInput,
+  ComponentLot,
+  IssueReleaseGateEvaluation,
+} from '../../../../src/domain/types';
 
 export const MAX_BULK_HOLD_SELECTION = 10;
 
@@ -148,5 +152,131 @@ export function parsePartialBulkHoldError(
     failedCount,
     succeededCodes,
     message: `${prefix} ${raw}`,
+  };
+}
+
+/**
+ * Resolves all unique package releases linked to a specific Jira issue within the active project.
+ */
+export function resolveLinkedLotsForIssue(params: {
+  issueKey?: string | null;
+  linkedLotId?: string | null;
+  dataset: Pick<BlastRadiusInput, 'lots' | 'artifacts' | 'edges'>;
+}): ComponentLot[] {
+  const lotsById = new Map(params.dataset.lots.map((l) => [l.id, l]));
+  const result: ComponentLot[] = [];
+  const seen = new Set<string>();
+
+  const normalizedKey = (params.issueKey ?? '').trim().toUpperCase();
+  if (normalizedKey) {
+    const issueArtifactIds = new Set(
+      params.dataset.artifacts
+        .filter((a) => a.kind === 'JIRA_ISSUE' && a.externalKey.trim().toUpperCase() === normalizedKey)
+        .map((a) => a.id),
+    );
+    for (const edge of params.dataset.edges) {
+      if (edge.relation !== 'TRACKED_IN_JIRA' || !issueArtifactIds.has(edge.targetId)) continue;
+      const lot = lotsById.get(edge.sourceId);
+      if (lot && !seen.has(lot.id)) {
+        seen.add(lot.id);
+        result.push(lot);
+      }
+    }
+  }
+
+  if (params.linkedLotId && !seen.has(params.linkedLotId)) {
+    const fallback = lotsById.get(params.linkedLotId);
+    if (fallback) {
+      seen.add(fallback.id);
+      result.push(fallback);
+    }
+  }
+
+  return result;
+}
+
+export interface IssuePanelErrorClassification {
+  kind: 'PERMISSION_DENIED' | 'ERROR';
+  title: string;
+  summary: string;
+  guidance: string;
+}
+
+export function classifyIssuePanelError(errorMsg?: string | null): IssuePanelErrorClassification {
+  const clean = (errorMsg ?? '').trim() || 'Unable to load Jira issue release gate details.';
+  const isPerm =
+    /permission|not authorized|unauthorized|forbidden|\b403\b|BROWSE_PROJECTS|EDIT_ISSUES/i.test(clean);
+  if (isPerm) {
+    return {
+      kind: 'PERMISSION_DENIED',
+      title: 'Missing Jira permissions',
+      summary: clean,
+      guidance:
+        'Ask a Jira project admin for project browse or issue edit access to view or update RecallTwin release checks.',
+    };
+  }
+  return {
+    kind: 'ERROR',
+    title: 'Unable to load release gate details',
+    summary: clean,
+    guidance: 'Try reloading the panel. Opening this panel is read-only and never changes release status.',
+  };
+}
+
+export interface IssueGateNarrative {
+  headline: string;
+  whyText: string;
+  nextStepText: string;
+}
+
+export function buildIssueGateNarrative(params: {
+  issueKey?: string;
+  gateView: IssueGatePresentation;
+  inspectedLot?: ComponentLot;
+  linkedCount: number;
+  linkedReleaseLabel: string;
+}): IssueGateNarrative {
+  const { issueKey, gateView, inspectedLot, linkedCount, linkedReleaseLabel } = params;
+  const issueRef = issueKey ?? 'this issue';
+  const openVulnCount =
+    (gateView.vulnerabilityCounts?.affected ?? 0) + (gateView.vulnerabilityCounts?.unknown ?? 0);
+
+  if (gateView.badgeLabel === 'Status unavailable') {
+    return {
+      headline: `Release gate status could not be confirmed for ${issueRef}`,
+      whyText: gateView.reason ?? 'Authoritative release-gate evaluation is unavailable.',
+      nextStepText: 'Reload this panel or open RecallTwin Command Center before approving release transitions.',
+    };
+  }
+
+  if (gateView.badgeLabel === 'Blocked' || gateView.badgeLabel === 'Indeterminate · Blocked') {
+    const isPolicyCorrupt = gateView.policyCorrupt;
+    const isHoldBlocked = inspectedLot?.status === 'QUARANTINED' || /hold/i.test(gateView.reason ?? '');
+    return {
+      headline: `Release gate blocked for ${issueRef}`,
+      whyText: gateView.reason ?? `${linkedReleaseLabel} did not clear release checks.`,
+      nextStepText: isPolicyCorrupt
+        ? 'Open Security & policy in RecallTwin and save a valid release gate policy.'
+        : isHoldBlocked
+          ? 'Review why the linked release is on hold before removing the hold or shipping.'
+          : openVulnCount > 0
+            ? 'Review blocking security findings or update the release version before shipping.'
+            : 'Open release details in RecallTwin to resolve the blocking condition.',
+    };
+  }
+
+  return {
+    headline:
+      linkedCount > 1
+        ? `All ${linkedCount} linked releases pass checks for ${issueRef}`
+        : `Release checks pass for ${linkedReleaseLabel}`,
+    whyText:
+      gateView.warnings.length > 0
+        ? `No blocking holds are active. Advisory note: ${gateView.warnings.join(' · ')}`
+        : 'No manual holds or blocking policy violations apply to the linked package.',
+    nextStepText:
+      openVulnCount > 0
+        ? 'Review non-blocking security items in RecallTwin or place this release on hold if remediation is needed.'
+        : 'No action required here. Viewing this panel does not approve or change Jira issue status.',
   };
 }

@@ -27,6 +27,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
   const [activeIndex, setActiveIndex] = useState<number>(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const visibleItems = useMemo(
     () => filterCommandPaletteItems(items, query),
@@ -58,6 +59,11 @@ export const CommandPaletteModal: React.FC<Props> = ({
       setActiveIndex(Math.max(0, visibleItems.length - 1));
     }
   }, [visibleItems.length, activeIndex]);
+
+  useEffect(() => {
+    if (!open) return;
+    optionRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [open, activeIndex, visibleItems.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -170,6 +176,9 @@ export const CommandPaletteModal: React.FC<Props> = ({
                     <div className="rt-palette-group">{CATEGORY_HEADING[item.category]}</div>
                   )}
                   <button
+                    ref={(el) => {
+                      optionRefs.current[idx] = el;
+                    }}
                     type="button"
                     role="option"
                     aria-selected={isSelected}

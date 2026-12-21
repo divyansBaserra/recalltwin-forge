@@ -32,11 +32,14 @@ import {
   toggleBoundedBulkSelection,
 } from '../utils/issueGateDisplay';
 import {
+  formatLinkedJiraOverflow,
   getContextualHoldAction,
   getScopedLinkedJiraIssues,
+  isStackedMasterDetailViewport,
   RELEASE_HEALTH_STATES,
   ReleaseHealthFilter,
   ReleaseSubView,
+  resolveOwnerAssignmentState,
   resolveReleaseVerdict,
 } from '../utils/navigationModel';
 import { SeverityFilter } from '../utils/vulnFindingsView';
@@ -72,8 +75,10 @@ interface Props {
   edgeEvidence: EdgeEvidenceRecord[];
   advisories: AdvisoryRecord[];
   packageFindings: PackageFindingRecord[];
+  findingsTruncated?: boolean;
   vulnerabilityPolicy?: VulnerabilityGatePolicy;
   vulnerabilityPolicyCorrupt?: boolean;
+  vulnerabilityPolicyError?: string;
   auditEvents: AuditEventRow[];
   twg: TwgContextSnapshot;
   blast: BlastRadiusResult | null;
@@ -81,6 +86,7 @@ interface Props {
   delayDays: number;
   scopePct: number;
   simulation: SimulationDelta | null;
+  simulationError?: string | null;
   comparisons: SimulationDelta[];
   busy: boolean;
   loading?: boolean;
@@ -143,8 +149,10 @@ export const ReleasesWorkspace: React.FC<Props> = ({
   edgeEvidence,
   advisories,
   packageFindings,
+  findingsTruncated = false,
   vulnerabilityPolicy,
   vulnerabilityPolicyCorrupt = false,
+  vulnerabilityPolicyError,
   auditEvents,
   twg,
   blast,
@@ -152,6 +160,7 @@ export const ReleasesWorkspace: React.FC<Props> = ({
   delayDays,
   scopePct,
   simulation,
+  simulationError = null,
   comparisons,
   busy,
   loading = false,
@@ -180,7 +189,7 @@ export const ReleasesWorkspace: React.FC<Props> = ({
   onScopePctChange,
   onExportReport,
   onOpenSecurityInbox,
-  onInspectFinding: _onInspectFinding,
+  onInspectFinding,
   onOpenCommandPalette,
   onOpenActivityLog,
   onOpenSbomImport,
@@ -212,7 +221,23 @@ export const ReleasesWorkspace: React.FC<Props> = ({
   const [scanError, setScanError] = useState<string | null>(null);
   const overflowRef = useRef<HTMLDivElement | null>(null);
   const ownerSectionRef = useRef<HTMLDivElement | null>(null);
+  const linkedIssuesRowRef = useRef<HTMLDivElement | null>(null);
   const focusOwnerOnOpenRef = useRef<boolean>(false);
+  const focusLinkedIssuesRef = useRef<boolean>(false);
+  const [revealLinkedTick, setRevealLinkedTick] = useState<number>(0);
+
+  useEffect(() => {
+    if (!focusLinkedIssuesRef.current) return;
+    focusLinkedIssuesRef.current = false;
+    const container = linkedIssuesRowRef.current;
+    if (!container) return;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    container.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'center' });
+    container.querySelector<HTMLElement>('button, a')?.focus();
+  }, [selectedLotId, revealLinkedTick]);
 
   useEffect(() => {
     if (!showOwnerTools || !focusOwnerOnOpenRef.current) return;
@@ -273,9 +298,18 @@ export const ReleasesWorkspace: React.FC<Props> = ({
         setShowMoreMenu(false);
       }
     };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !commandPaletteOpen) {
+        setShowMoreMenu(false);
+      }
+    };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, [showMoreMenu]);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [showMoreMenu, commandPaletteOpen]);
 
   useEffect(() => {
     if ((!showGraphModal && !showSimulator) || commandPaletteOpen) return;
@@ -460,6 +494,10 @@ export const ReleasesWorkspace: React.FC<Props> = ({
   const holdAction = getContextualHoldAction(currentLot?.status);
   const holdButtonLabel = currentLot?.status === 'QUARANTINED' ? 'Remove hold' : 'Put on hold';
   const activeIssue = currentLinkedIssues.find((i) => i.externalKey === targetIssueKey) ?? currentLinkedIssues[0];
+  const ownerAssignmentState = resolveOwnerAssignmentState({
+    linkedIssueCount: currentLinkedIssues.length,
+    rankedSmesCount: twg.rankedSmes.length,
+  });
   const siblingExposed = telemetry?.siblingCorrelations ?? [];
   const unquarantinedSiblingIds = siblingExposed.filter((s) => s.status !== 'QUARANTINED').map((s) => s.lotId);
 
@@ -533,6 +571,32 @@ export const ReleasesWorkspace: React.FC<Props> = ({
     }
   }
 
+  function openLinkingWorkflow() {
+    focusOwnerOnOpenRef.current = true;
+    if (showOwnerTools && ownerSectionRef.current) {
+      focusOwnerOnOpenRef.current = false;
+      ownerSectionRef.current.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+      ownerSectionRef.current.querySelector<HTMLElement>('button, select, input')?.focus();
+    } else {
+      setShowOwnerTools(true);
+    }
+    if (projectKey && projectKey !== 'GLOBAL' && !scannedIssues && !scanningIssues) {
+      void handleScanIssues();
+    }
+  }
+
+  function handleRevealAllLinkedIssues(lotId: string) {
+    onSelectLot(lotId);
+    const isStacked =
+      typeof window !== 'undefined' &&
+      ((typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1080px)').matches) ||
+        isStackedMasterDetailViewport(window.innerWidth));
+    if (isStacked) {
+      focusLinkedIssuesRef.current = true;
+      setRevealLinkedTick((n) => n + 1);
+    }
+  }
+
   if (dataset.lots.length === 0) {
     if (loading) {
       return (
@@ -580,6 +644,9 @@ export const ReleasesWorkspace: React.FC<Props> = ({
               Download sample SBOM
             </button>
           </div>
+          <p style={{ margin: '10px 0 0', fontSize: 12, color: 'var(--rt-ink-muted)' }}>
+            Sample file (sample-cyclonedx-1.5.json) is example test data, not real project inventory.
+          </p>
         </section>
       </div>
     );
@@ -658,6 +725,8 @@ export const ReleasesWorkspace: React.FC<Props> = ({
           <button
             type="button"
             className="rt-kbd-btn"
+            aria-label="Open command palette"
+            aria-keyshortcuts="Control+k Meta+k"
             onClick={onOpenCommandPalette}
             title="Open command palette (Ctrl+K or Cmd+K)"
           >
@@ -669,7 +738,7 @@ export const ReleasesWorkspace: React.FC<Props> = ({
       {/* 60/40 MASTER-DETAIL SPLIT */}
       <div className="rt-master-detail">
         {/* LEFT TABLE CARD */}
-        <section className="rt-sheet" aria-label="Package releases list">
+        <section className="rt-sheet rt-releases-sheet" aria-label="Package releases list">
           {checkedIds.length > 0 && (
             <div className="rt-bulk-bar">
               <span>
@@ -734,6 +803,58 @@ export const ReleasesWorkspace: React.FC<Props> = ({
             </div>
           )}
 
+          {visibleLots.length > 0 && (
+            <div className="rt-mobile-table-bar">
+              <label className="rt-mobile-select-all">
+                <input
+                  type="checkbox"
+                  aria-label={`Select up to ${MAX_BULK_HOLD_SELECTION} visible releases (compact view)`}
+                  checked={
+                    visibleLots.length > 0 &&
+                    visibleLots.slice(0, MAX_BULK_HOLD_SELECTION).every((l) => checkedIds.includes(l.id))
+                  }
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      const batch = selectVisibleBulkBatch(visibleLots.map((l) => l.id));
+                      setCheckedIds(batch.selectedIds);
+                      setBulkCapHit(batch.capped);
+                    } else {
+                      setCheckedIds([]);
+                      setBulkCapHit(false);
+                    }
+                  }}
+                />
+                <span>Select all</span>
+              </label>
+
+              <div className="rt-mobile-sort-group">
+                <select
+                  className="rt-select rt-mobile-sort-select"
+                  aria-label="Sort releases by"
+                  value={sortField}
+                  onChange={(e) => {
+                    const next = e.target.value as 'STATUS' | 'NAME' | 'SERVICES';
+                    setSortField(next);
+                    setSortAsc(next !== 'SERVICES');
+                  }}
+                >
+                  <option value="STATUS">Sort: Status</option>
+                  <option value="NAME">Sort: Package</option>
+                  <option value="SERVICES">Sort: Services</option>
+                </select>
+                <button
+                  type="button"
+                  className="rt-icon-square-btn rt-mobile-sort-dir"
+                  aria-label={sortAsc ? 'Sort ascending' : 'Sort descending'}
+                  title={sortAsc ? 'Ascending order (toggle)' : 'Descending order (toggle)'}
+                  onClick={() => setSortAsc((prev) => !prev)}
+                >
+                  {sortAsc ? '↑' : '↓'}
+                </button>
+              </div>
+            </div>
+          )}
+
           {visibleLots.length === 0 ? (
             <div style={{ padding: 28, textAlign: 'center', color: 'var(--rt-ink-subtle)', fontSize: 13, display: 'grid', gap: 10, justifyItems: 'center' }}>
               <span>No releases match the current filter.</span>
@@ -753,10 +874,10 @@ export const ReleasesWorkspace: React.FC<Props> = ({
             </div>
           ) : (
             <div className="rt-table-scroll" tabIndex={0} role="region" aria-label="Tracked package releases">
-              <table className="rt-table">
+              <table className="rt-table rt-releases-table">
                 <thead>
                   <tr>
-                    <th scope="col" style={{ width: 36 }}>
+                    <th scope="col" className="rt-rel-col-check">
                       <input
                         type="checkbox"
                         aria-label={`Select up to ${MAX_BULK_HOLD_SELECTION} visible releases`}
@@ -805,7 +926,8 @@ export const ReleasesWorkspace: React.FC<Props> = ({
                       (f) => f.applicabilityStatus === 'AFFECTED' || f.applicabilityStatus === 'UNKNOWN',
                     ).length;
                     const linked = linkedJiraByLotId.get(lot.id) ?? [];
-                    const primaryIssue = linked[0];
+                    const linkedSummary = formatLinkedJiraOverflow(linked);
+                    const primaryIssue = linkedSummary.primary;
                     const ownerDisplay = primaryIssue?.ownerName
                       ? resolveActorDisplay(primaryIssue.ownerName, actorMap)
                       : null;
@@ -818,25 +940,27 @@ export const ReleasesWorkspace: React.FC<Props> = ({
                         aria-selected={isSelected}
                         onClick={() => onSelectLot(lot.id)}
                       >
-                        <td onClick={(e) => e.stopPropagation()}>
-                          <input
-                            type="checkbox"
-                            aria-label={`Select ${parts.baseName}`}
-                            checked={checkedIds.includes(lot.id)}
-                            disabled={!checkedIds.includes(lot.id) && checkedIds.length >= MAX_BULK_HOLD_SELECTION}
-                            onChange={() => {
-                              setBulkCapHit(false);
-                              setCheckedIds((prev) => toggleBoundedBulkSelection(prev, lot.id));
-                            }}
-                          />
+                        <td className="rt-rel-cell-check" onClick={(e) => e.stopPropagation()}>
+                          <label className="rt-checkbox-hit">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${parts.baseName}`}
+                              checked={checkedIds.includes(lot.id)}
+                              disabled={!checkedIds.includes(lot.id) && checkedIds.length >= MAX_BULK_HOLD_SELECTION}
+                              onChange={() => {
+                                setBulkCapHit(false);
+                                setCheckedIds((prev) => toggleBoundedBulkSelection(prev, lot.id));
+                              }}
+                            />
+                          </label>
                         </td>
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
+                        <td className="rt-rel-cell-pkg">
+                          <div className="rt-pkg-cell-wrap">
                             <PackageEcosystemIcon ecosystem={parts.ecosystem} size={18} />
                             <button
                               type="button"
-                              className="rt-link-btn"
-                              style={{ color: 'var(--rt-ink)', fontWeight: 600 }}
+                              className="rt-link-btn rt-pkg-name-btn"
+                              title={parts.version ? `${parts.baseName} (${parts.version})` : parts.baseName}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onSelectLot(lot.id);
@@ -847,36 +971,60 @@ export const ReleasesWorkspace: React.FC<Props> = ({
                             {parts.version && <span className="rt-version-pill">{parts.version}</span>}
                           </div>
                         </td>
-                        <td>
+                        <td className="rt-rel-cell-status">
                           <span className={`rt-badge rt-badge-${lot.status}`}>
                             {formatStatusLozengeLabel(lot.status)}
                           </span>
                         </td>
-                        <td style={{ fontSize: 13, color: 'var(--rt-ink-subtle)', whiteSpace: 'nowrap' }}>
-                          {servicesCount} {servicesCount === 1 ? 'service' : 'services'} • {openCves} {openCves === 1 ? 'alert' : 'alerts'}
+                        <td className="rt-rel-cell-services" data-label="Services">
+                          <span className="rt-services-summary">
+                            <span>{servicesCount} {servicesCount === 1 ? 'service' : 'services'}</span>
+                            <span aria-hidden="true"> • </span>
+                            <span>{openCves} {openCves === 1 ? 'alert' : 'alerts'}</span>
+                          </span>
                         </td>
-                        <td>
+                        <td className="rt-rel-cell-jira" data-label="Jira">
                           {primaryIssue ? (
-                            <button
-                              type="button"
-                              className="rt-badge rt-badge-INFO"
-                              style={{ border: 'none', cursor: 'pointer' }}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void onOpenSafeUrl(`/browse/${primaryIssue.externalKey}`);
-                              }}
-                            >
-                              {primaryIssue.externalKey}
-                            </button>
+                            <div className="rt-jira-cell-badges">
+                              <button
+                                type="button"
+                                className="rt-badge rt-badge-INFO rt-badge-action"
+                                aria-label={`Open Jira issue ${primaryIssue.externalKey}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void onOpenSafeUrl(`/browse/${primaryIssue.externalKey}`);
+                                }}
+                              >
+                                {primaryIssue.externalKey}
+                              </button>
+                              {linkedSummary.extraCount > 0 && (
+                                <button
+                                  type="button"
+                                  className="rt-badge rt-badge-NEUTRAL rt-badge-action"
+                                  title={linkedSummary.allIssues.map((iss) => iss.externalKey).join(', ')}
+                                  aria-label={`View all ${linkedSummary.allIssues.length} linked Jira issues for ${parts.baseName}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleRevealAllLinkedIssues(lot.id);
+                                  }}
+                                >
+                                  +{linkedSummary.extraCount}
+                                </button>
+                              )}
+                            </div>
                           ) : (
                             <span style={{ color: 'var(--rt-ink-muted)' }}>—</span>
                           )}
                         </td>
-                        <td>
+                        <td className="rt-rel-cell-owner" data-label="Assigned">
                           <button
                             type="button"
                             className="rt-inline-owner-btn"
-                            title="Manage owner and Jira link"
+                            title={
+                              ownerDisplay
+                                ? `${ownerDisplay.displayName} — Manage owner and Jira link`
+                                : 'Manage owner and Jira link'
+                            }
                             onClick={(e) => {
                               e.stopPropagation();
                               onSelectLot(lot.id);
@@ -1284,6 +1432,37 @@ export const ReleasesWorkspace: React.FC<Props> = ({
                 </span>
               </div>
 
+              <div ref={linkedIssuesRowRef} className="rt-meta-row rt-meta-row-top">
+                <span className="rt-meta-label">Linked Jira issues</span>
+                <div className="rt-meta-value" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                  {currentLinkedIssues.length === 0 ? (
+                    <span style={{ color: 'var(--rt-ink-muted)', fontWeight: 400 }}>None linked</span>
+                  ) : (
+                    currentLinkedIssues.map((iss) => (
+                      <button
+                        key={iss.externalKey}
+                        type="button"
+                        className="rt-badge rt-badge-INFO rt-badge-action"
+                        title={iss.title ? `${iss.externalKey}: ${iss.title}` : `Open ${iss.externalKey} in Jira`}
+                        aria-label={`Open Jira issue ${iss.externalKey}`}
+                        onClick={() => void onOpenSafeUrl(`/browse/${iss.externalKey}`)}
+                      >
+                        {iss.externalKey}
+                      </button>
+                    ))
+                  )}
+                  <button
+                    type="button"
+                    className="rt-link-btn"
+                    style={{ fontSize: 12.5 }}
+                    disabled={busy}
+                    onClick={openLinkingWorkflow}
+                  >
+                    + Link Jira issue
+                  </button>
+                </div>
+              </div>
+
               <div className="rt-meta-row">
                 <span className="rt-meta-label">Owner</span>
                 <span className="rt-meta-value">
@@ -1291,11 +1470,21 @@ export const ReleasesWorkspace: React.FC<Props> = ({
                     (() => {
                       const owner = resolveActorDisplay(activeIssue.ownerName, actorMap);
                       return (
-                        <ActorAvatarBadge
-                          displayName={owner.displayName}
-                          initials={owner.initials}
-                          isSystem={owner.isSystem}
-                        />
+                        <span style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                          <ActorAvatarBadge
+                            displayName={owner.displayName}
+                            initials={owner.initials}
+                            isSystem={owner.isSystem}
+                          />
+                          <button
+                            type="button"
+                            className="rt-link-btn"
+                            style={{ fontSize: 12.5 }}
+                            onClick={() => setShowOwnerTools((prev) => !prev)}
+                          >
+                            {showOwnerTools ? 'Close' : 'Change'}
+                          </button>
+                        </span>
                       );
                     })()
                   ) : (
@@ -1338,43 +1527,94 @@ export const ReleasesWorkspace: React.FC<Props> = ({
                   </button>
                 </div>
 
-                {currentLinkedIssues.length > 1 && (
-                  <select
-                    className="rt-select"
-                    aria-label="Target Jira Issue"
-                    value={activeIssue?.externalKey ?? ''}
-                    onChange={(e) => setTargetIssueKey(e.target.value)}
-                  >
-                    {currentLinkedIssues.map((iss) => (
-                      <option key={iss.externalKey} value={iss.externalKey}>
-                        {iss.externalKey} ({iss.ownerName ?? 'Unassigned'})
-                      </option>
-                    ))}
-                  </select>
-                )}
-
-                {activeIssue && twg.rankedSmes.length > 0 && (
-                  <div style={{ display: 'grid', gap: 6 }}>
-                    <div className="rt-prop-label">Assign lead on {activeIssue.externalKey}</div>
-                    <div className="rt-actions" style={{ gap: 6 }}>
-                      {twg.rankedSmes.slice(0, 3).map((sme) => (
+                {currentLinkedIssues.length > 0 && activeIssue ? (
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    {currentLinkedIssues.length > 1 && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <select
+                          className="rt-select"
+                          aria-label="Target Jira Issue"
+                          style={{ flex: '1 1 180px' }}
+                          value={activeIssue.externalKey}
+                          onChange={(e) => setTargetIssueKey(e.target.value)}
+                        >
+                          {currentLinkedIssues.map((iss) => (
+                            <option key={iss.externalKey} value={iss.externalKey}>
+                              {iss.externalKey} ({iss.ownerName ?? 'Unassigned'})
+                            </option>
+                          ))}
+                        </select>
                         <button
-                          key={sme.accountId}
                           type="button"
                           className="rt-btn rt-btn-compact"
-                          disabled={busy}
-                          title={`${sme.teamName} — ${sme.rationale} (fit score ${sme.suitabilityScore}/100, ${sme.activeJiraCount} open)`}
-                          onClick={() => void onAssignSme(sme.accountId, sme.displayName, sme.rationale, activeIssue.externalKey)}
+                          onClick={() => void onOpenSafeUrl(`/browse/${activeIssue.externalKey}`)}
                         >
-                          Assign {sme.displayName}
+                          Open {activeIssue.externalKey}
                         </button>
-                      ))}
-                    </div>
+                      </div>
+                    )}
+
+                    {ownerAssignmentState.canAssign ? (
+                      <div style={{ display: 'grid', gap: 6 }}>
+                        <div className="rt-prop-label">Assign lead on {activeIssue.externalKey}</div>
+                        <div className="rt-actions" style={{ gap: 6 }}>
+                          {twg.rankedSmes.slice(0, 3).map((sme) => (
+                            <button
+                              key={sme.accountId}
+                              type="button"
+                              className="rt-btn rt-btn-compact"
+                              disabled={busy}
+                              title={`${sme.teamName} — ${sme.rationale} (fit score ${sme.suitabilityScore}/100, ${sme.activeJiraCount} open)`}
+                              onClick={() => void onAssignSme(sme.accountId, sme.displayName, sme.rationale, activeIssue.externalKey)}
+                            >
+                              Assign {sme.displayName}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rt-inline-notice" role="status">
+                        <span>{ownerAssignmentState.unavailableReason}</span>
+                        <div className="rt-actions" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="rt-btn rt-btn-compact"
+                            onClick={() => void onOpenSafeUrl(`/browse/${activeIssue.externalKey}`)}
+                          >
+                            Open {activeIssue.externalKey}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="rt-inline-notice" role="status">
+                    <span>{ownerAssignmentState.unavailableReason}</span>
+                    {projectKey && projectKey !== 'GLOBAL' && (
+                      <div className="rt-actions" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className="rt-btn rt-btn-compact"
+                          disabled={scanningIssues || busy}
+                          onClick={() => void handleScanIssues()}
+                        >
+                          {scanningIssues ? 'Searching Jira...' : `Find ${projectKey} issues to link`}
+                        </button>
+                        <button
+                          type="button"
+                          className="rt-btn rt-btn-compact"
+                          disabled={busy || creatingTasks}
+                          onClick={() => setConfirmTasks(true)}
+                        >
+                          Create Jira task
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
                 <div className="rt-actions" style={{ gap: 8 }}>
-                  {projectKey && (
+                  {projectKey && activeIssue && (
                     <button
                       type="button"
                       className="rt-btn rt-btn-compact"
@@ -1580,7 +1820,7 @@ export const ReleasesWorkspace: React.FC<Props> = ({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: 'var(--rt-ink)' }}>
-                  Fix options — {currentLotLabel}
+                  Release gate simulator &amp; fix options — {currentLotLabel}
                 </h2>
               </div>
               <button
@@ -1593,17 +1833,37 @@ export const ReleasesWorkspace: React.FC<Props> = ({
             </div>
             <SimulationPanel
               targetLotId={currentLot.id}
+              targetLot={currentLot}
               targetLotCode={currentLot.lotCode}
               targetLotLabel={currentLotLabel}
+              blast={blast}
+              packageIdentities={packageIdentities}
+              advisories={advisories}
+              packageFindings={packageFindings}
+              findingsTruncated={findingsTruncated}
+              vulnerabilityPolicy={vulnerabilityPolicy}
+              vulnerabilityPolicyCorrupt={vulnerabilityPolicyCorrupt}
+              vulnerabilityPolicyError={vulnerabilityPolicyError}
+              linkedIssueKeys={currentLinkedIssues.map((i) => i.externalKey)}
               delayDays={delayDays}
               onDelayDaysChange={onDelayDaysChange}
               scopePct={scopePct}
               onScopePctChange={onScopePctChange}
               simulation={simulation}
+              simulationError={simulationError}
               comparisons={comparisons}
               telemetry={telemetry}
               busy={busy}
               onSimulate={onSimulate}
+              onInspectFinding={(finding, lotCode) => {
+                setShowSimulator(false);
+                onInspectFinding(finding, lotCode);
+              }}
+              onOpenPolicySettings={() => {
+                setShowSimulator(false);
+                onOpenSecurityInbox();
+              }}
+              onInspectRelease={() => setShowSimulator(false)}
             />
           </div>
         </div>

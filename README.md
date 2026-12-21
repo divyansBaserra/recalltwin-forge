@@ -29,9 +29,19 @@ flowchart LR
 
 | Workspace | Purpose | Key capabilities |
 | :--- | :--- | :--- |
-| **Releases** | Monitor release readiness | Health filters (`On hold`, `Needs review`, `Ready`), package table, inspector, dependency graph, fix-option simulator, owner assignment, Jira task creation |
-| **Security & policy** | Triage advisories and set gate rules | Filterable findings by severity and review status, applicability decisions, `Warn only` / `Block releases` policy toggle |
-| **Activity & setup** | Audit and integration setup | Project audit trail, CycloneDX SBOM import history, CI/CD webhook secret rotation, MCP preview, Teamwork Graph sync |
+| **Releases** | Monitor release readiness | Health filters (`On hold`, `Needs review`, `Ready`), package table, inspector, interactive dependency graph, read-only gate simulator & fix options, owner assignment, Jira task creation |
+| **Security & policy** | Triage advisories and set gate rules | Filterable findings by severity and review status (`Needs review`, `Confirmed`, `Fixed`, `Not affected`), SBOM scan history link, `Warn only` / `Block releases` policy toggle |
+| **Activity & setup** | Audit and integration setup | Project audit trail (`CSV` export), CycloneDX SBOM documents & scan history, CI/CD webhook secret setup, integration health status, Teamwork Graph sync, MCP/Rovo preview |
+
+---
+
+## Verified workflow (`KAN` reference scenario)
+
+1. **Ingest CycloneDX 1.4–1.6 SBOMs:** Importing `sbom-express-lodash.json` (or triggering `recalltwin-sbom-ingest`) populates `Express 4.18.2` (`On hold`, manually held) and `Lodash 4.17.21` (`Ready`).
+2. **Trace dependency blast radius:** Opening **Dependencies** on `Express 4.18.2` maps downstream edges to `recalltwin-wave76-e2e` and linked Jira work items (`KAN-10`, `KAN-11`, `KAN-12`, `KAN-3`, `KAN-4`, `KAN-9`).
+3. **Simulate gate & fix options (read-only):** **Release gate simulator & fix options** shows why `Express 4.18.2` would fail a gate check (`Express 4.18.2 is on manual release hold`) and compares modeled mitigation options without modifying release status, Jira issues, or audit logs.
+4. **Review policy & audit history:** **Security & policy** tracks findings (`Warn only` active) and links directly via **View SBOM scan history** to **Activity & setup**, showing the 7-event project audit log and recorded CycloneDX `1.5` SBOM import.
+5. **Surface status inside Jira (`KAN-9`):** The **RecallTwin Release Gate** issue panel on `KAN-9` surfaces `Blocked` (`CDX-EXPRESS-D628327CF1AB`, `On hold`), the affected service, policy state, and release actions without leaving Jira.
 
 ---
 
@@ -85,8 +95,9 @@ npm run lint            # Run Forge CLI linter
 
 ---
 
-## Deployment notes
+## Deployment & workflow limitations
 
 - `manifest.yml` runs entirely on Atlassian Forge (`nodejs24.x`, Forge SQL, Forge KVS, Rovo, and MCP) with no external paid APIs.
 - Teamwork Graph connector sync and external MCP tool execution require enabling the corresponding app/connector toggles in **Atlassian Administration** on the target site.
-- Team-managed Jira projects display live gate verdicts in the **RecallTwin Release Gate** issue panel; `jira:workflowValidator` transition blocking applies to company-managed workflows.
+- **Company-managed vs. team-managed enforcement:** `jira:issuePanel` (**RecallTwin Release Gate**) is read-only and evaluates linked package state in-place across projects. Automated Jira workflow transition blocking (`jira:workflowValidator` — `recalltwin-release-gate`) applies only when bound to a **company-managed (classic)** Jira workflow; on **team-managed** projects (such as `KAN` in the demo), automated workflow transition blocking is inactive and teams rely on issue-panel visibility and `Warn only` advisories.
+- Privacy & legal notices: [`PRIVACY.md`](PRIVACY.md) · [`TERMS.md`](TERMS.md).

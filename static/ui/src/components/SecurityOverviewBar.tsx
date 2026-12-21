@@ -86,7 +86,7 @@ export const SecurityOverviewBar: React.FC<Props> = ({
               className="rt-btn rt-btn-compact"
               onClick={onOpenSbomImport}
             >
-              Import SBOM
+              + Import SBOM
             </button>
           )}
         </div>

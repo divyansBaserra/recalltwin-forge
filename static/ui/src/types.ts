@@ -91,11 +91,16 @@ export interface AuditEventRow {
   created_at: string;
 }
 
+export type JiraProjectStyle = 'team-managed' | 'company-managed' | 'unknown';
+
 export interface WorkflowGateStatus {
   validatorKey: string;
   projectAccessible: boolean;
   statusCount: number;
+  projectStyle?: JiraProjectStyle;
   verifiedRuntimeCheck: boolean;
+  lastVerifiedAt?: string | null;
+  verificationReason?: 'INVALIDATED_BY_CONFIG' | 'STALE_AGE' | 'TEAM_MANAGED' | 'POLICY_CORRUPT' | 'NOT_VERIFIED' | null;
 }
 
 export interface DashboardState {
@@ -112,6 +117,7 @@ export interface DashboardState {
   edgeEvidence?: EdgeEvidenceRecord[];
   advisories?: AdvisoryRecord[];
   packageFindings?: PackageFindingRecord[];
+  findingsTruncated?: boolean;
   findingObservations?: FindingObservationRecord[];
   vulnerabilityPolicy?: VulnerabilityGatePolicy;
   vulnerabilityPolicyCorrupt?: boolean;
